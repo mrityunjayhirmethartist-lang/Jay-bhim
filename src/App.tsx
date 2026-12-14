@@ -26,12 +26,12 @@ import {
   SubscriptionPlanPage,
   WalletTransactionsPage,
   OthersPage,
-  YouTubePage,
   ManageArtistsPage,
   SmartLinksPage,
   OtherRequestsPage,
   AdminDashboardPage
 } from './pages/dashboard/DashboardModules';
+import { YouTubePage } from './pages/dashboard/YouTubePage';
 import { SmartLandingPage } from './pages/SmartLandingPage';
 import { GoogleDrivePage } from './pages/dashboard/GoogleDrivePage';
 import { GoogleSheetsPage } from './pages/dashboard/GoogleSheetsPage';

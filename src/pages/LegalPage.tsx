@@ -2,29 +2,106 @@ import React from 'react';
 import { useRouter } from '../context/RouterContext';
 import { PublicHeader } from '../components/layout/PublicHeader';
 import { PublicFooter } from '../components/layout/PublicFooter';
-import { Shield, FileText, CheckCircle2 } from 'lucide-react';
+
+interface PolicySection {
+  heading: string;
+  paragraphs?: string[];
+  bullets?: string[];
+  text?: string;
+}
+
+interface PolicyDocument {
+  title: string;
+  updated: string;
+  intro?: string[];
+  sections: PolicySection[];
+}
 
 export const LegalPage: React.FC = () => {
   const { path, navigate } = useRouter();
 
-  const getPolicyDetails = () => {
+  const getPolicyDetails = (): PolicyDocument => {
     switch (path) {
       case '/privacy':
         return {
           title: 'Privacy Policy',
-          updated: 'January 2026',
+          updated: 'December 13, 2026',
+          intro: [
+            'At Rudra Atma Music, accessible through our website, we respect the privacy of our visitors. This Privacy Policy explains what information may be collected, how it may be used, and what choices visitors may have.'
+          ],
           sections: [
             {
               heading: '1. Information We Collect',
-              text: 'We collect account identification details including your name, email address, country of residence, billing details, and artist metadata required to register sound recordings with streaming platforms and barcode registries. We do not store unencrypted passwords or payment card details.'
+              paragraphs: [
+                'We may collect information that visitors voluntarily provide, such as their email address or other details when contacting us.',
+                'Certain technical information may also be collected automatically, including browser type, device information, IP address, pages visited, and general usage data.'
+              ]
             },
             {
-              heading: '2. Use of Information',
-              text: 'Information is utilized exclusively to manage your music distribution, process royalty payouts, fulfill statutory tax reporting, deliver in-app notifications regarding release status decisions, and authenticate your account.'
+              heading: '2. How We Use Information',
+              paragraphs: ['We may use collected information to:'],
+              bullets: [
+                'Respond to inquiries and messages.',
+                'Maintain and improve our website.',
+                'Understand website traffic and visitor behavior.',
+                'Protect our website against spam, fraud, and misuse.',
+                'Comply with applicable legal requirements.'
+              ]
             },
             {
-              heading: '3. Data Sharing with Streaming Destinations',
-              text: 'To deliver your music to platforms such as Spotify, Apple Music, and YouTube, we transmit necessary metadata (artist names, track titles, ISRC/UPC barcodes, songwriting credits). Personal banking information is shared securely only with verified payment settlement gateways.'
+              heading: '3. Cookies',
+              paragraphs: [
+                'Our website or third-party services may use cookies and similar technologies to improve functionality, understand visitor activity, and provide relevant services.',
+                'Visitors can manage cookies through their browser settings.'
+              ]
+            },
+            {
+              heading: '4. Google AdSense and Advertising',
+              paragraphs: [
+                'We may use third-party advertising services, including Google AdSense, to display advertisements.',
+                'Third-party advertising providers may use cookies or similar technologies to serve advertisements based on visits to this and other websites, subject to their applicable policies and user choices.',
+                "Visitors can learn more about Google's advertising practices and manage advertising settings through Google's advertising privacy resources."
+              ]
+            },
+            {
+              heading: '5. Third-Party Services',
+              paragraphs: [
+                'Our website may use third-party services for analytics, advertising, embedded media, or other website functionality.',
+                'These services may collect information according to their own privacy policies. We encourage visitors to review the relevant third-party policies.'
+              ]
+            },
+            {
+              heading: '6. Data Security',
+              paragraphs: [
+                'We take reasonable steps to protect information. However, no internet transmission or electronic storage method can be guaranteed to be completely secure.'
+              ]
+            },
+            {
+              heading: "7. Children's Privacy",
+              paragraphs: [
+                'Our website is not intended to knowingly collect personal information from children in violation of applicable laws. If you believe a child has provided personal information improperly, contact us.'
+              ]
+            },
+            {
+              heading: '8. Your Privacy Choices',
+              paragraphs: [
+                'Depending on applicable law, you may have rights to request access, correction, or deletion of personal information.',
+                'To submit a privacy-related request, contact us.'
+              ]
+            },
+            {
+              heading: '9. Changes to This Privacy Policy',
+              paragraphs: [
+                'We may update this Privacy Policy when necessary. Any changes will be published on this page with an updated revision date.'
+              ]
+            },
+            {
+              heading: '10. Contact Us',
+              paragraphs: [
+                'For privacy-related questions or requests, contact:',
+                'Email: rudraatmamusic@gmail.com',
+                'Website: Rudra Atma Music'
+              ]
             }
           ]
         };
@@ -80,20 +157,81 @@ export const LegalPage: React.FC = () => {
       case '/terms':
       default:
         return {
-          title: 'Terms & Conditions',
-          updated: 'January 2026',
+          title: 'Terms and Conditions',
+          updated: 'December 13, 2026',
+          intro: [
+            'Welcome to Rudra Atma Music. By accessing or using our website, you agree to these Terms and Conditions. If you do not agree, please discontinue using the website.'
+          ],
           sections: [
             {
-              heading: '1. Acceptance of Terms',
-              text: 'By registering an account with Rudraatma Music or submitting content for digital distribution, you agree to comply with these terms, our Privacy Policy, and individual platform delivery guidelines.'
+              heading: '1. Website Use',
+              paragraphs: [
+                'Visitors agree to use this website only for lawful purposes and in a way that does not interfere with the rights or experience of others.'
+              ]
             },
             {
-              heading: '2. User Accounts & Verification',
-              text: 'Accounts must be registered with accurate personal information and activated via our secure email verification OTP. You are responsible for safeguarding your session credentials.'
+              heading: '2. Intellectual Property',
+              paragraphs: [
+                'Unless otherwise stated, website text, branding, graphics, and original materials are protected by applicable intellectual property laws.',
+                'You may not reproduce, distribute, modify, or commercially exploit protected materials without appropriate permission.',
+                'Music and other third-party materials remain the property of their respective rights holders.'
+              ]
             },
             {
-              heading: '3. Prohibited Content',
-              text: 'Submitting unauthorized third-party audio, uncleared samples, hate speech, or intentionally misleading metadata (spoofing artist names) will result in immediate suspension and release takedown.'
+              heading: '3. Music and Distribution',
+              paragraphs: [
+                'Rudra Atma Music manages music distribution activities. Availability, ownership, licensing, and usage rights may vary by individual music release.',
+                'Access to information about a release does not automatically grant permission to reproduce, download, distribute, or commercially use that music.'
+              ]
+            },
+            {
+              heading: '4. Third-Party Links',
+              paragraphs: [
+                'Our website may contain links to external websites or third-party services. We do not control and are not responsible for their content, policies, or practices.'
+              ]
+            },
+            {
+              heading: '5. User Conduct',
+              paragraphs: ['You agree not to:'],
+              bullets: [
+                'Use the website for unlawful activities.',
+                'Attempt unauthorized access to the website.',
+                'Distribute harmful software or malicious content.',
+                'Misuse website forms or communication channels.',
+                'Violate copyright or intellectual property rights.'
+              ]
+            },
+            {
+              heading: '6. Disclaimer',
+              paragraphs: [
+                'Website information is provided for general informational purposes. We do not guarantee that all information will always be complete, accurate, or available.'
+              ]
+            },
+            {
+              heading: '7. Limitation of Liability',
+              paragraphs: [
+                'To the extent permitted by applicable law, Rudra Atma Music shall not be liable for losses arising from the use of or inability to use the website.',
+                'Nothing in these terms excludes liability that cannot legally be excluded.'
+              ]
+            },
+            {
+              heading: '8. Changes to These Terms',
+              paragraphs: [
+                'We may update these Terms and Conditions when necessary. Updated terms will be published on this page.'
+              ]
+            },
+            {
+              heading: '9. Governing Law',
+              paragraphs: [
+                'These Terms and Conditions are subject to applicable laws. Any legal matters will be handled in accordance with applicable jurisdictional requirements.'
+              ]
+            },
+            {
+              heading: '10. Contact',
+              paragraphs: [
+                'For questions about these Terms and Conditions, contact:',
+                'rudraatmamusic@gmail.com'
+              ]
             }
           ]
         };
@@ -111,7 +249,7 @@ export const LegalPage: React.FC = () => {
           {/* Subnav between policies */}
           <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-8 border-b border-slate-900 text-xs">
             {[
-              { path: '/terms', label: 'Terms & Conditions' },
+              { path: '/terms', label: 'Terms and Conditions' },
               { path: '/privacy', label: 'Privacy Policy' },
               { path: '/refund-policy', label: 'Refund Policy' },
               { path: '/cancellation-policy', label: 'Subscription Cancellation' },
@@ -140,28 +278,63 @@ export const LegalPage: React.FC = () => {
                 {policy.title}
               </h1>
               <div className="text-xs text-slate-400 font-mono mt-1">
-                Last Revised: {policy.updated} · Rudraatma Music Legal Operations
+                Last Updated: {policy.updated} · Rudra Atma Music
               </div>
             </div>
 
             <div className="space-y-6 text-xs sm:text-sm text-slate-300 leading-relaxed font-sans">
+              {policy.intro?.map((paragraph, idx) => (
+                <p key={`intro-${idx}`}>{paragraph}</p>
+              ))}
+
               {policy.sections.map((sec, idx) => (
-                <div key={idx} className="space-y-2">
+                <div key={idx} className="space-y-2.5">
                   <h2 className="text-base font-bold text-white font-display">
                     {sec.heading}
                   </h2>
-                  <p>{sec.text}</p>
+                  {sec.text && <p>{sec.text}</p>}
+                  {sec.paragraphs?.map((pText, pIdx) => (
+                    <p key={pIdx}>
+                      {pText === 'Email: rudraatmamusic@gmail.com' ? (
+                        <>
+                          Email:{' '}
+                          <a
+                            href="mailto:rudraatmamusic@gmail.com"
+                            className="text-blue-400 hover:underline font-medium"
+                          >
+                            rudraatmamusic@gmail.com
+                          </a>
+                        </>
+                      ) : pText === 'rudraatmamusic@gmail.com' ? (
+                        <a
+                          href="mailto:rudraatmamusic@gmail.com"
+                          className="text-blue-400 hover:underline font-medium"
+                        >
+                          rudraatmamusic@gmail.com
+                        </a>
+                      ) : (
+                        pText
+                      )}
+                    </p>
+                  ))}
+                  {sec.bullets && sec.bullets.length > 0 && (
+                    <ul className="list-disc pl-5 space-y-1.5 text-slate-300">
+                      {sec.bullets.map((bullet, bIdx) => (
+                        <li key={bIdx}>{bullet}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               ))}
             </div>
 
             <div className="pt-6 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
-              <span>Questions regarding compliance?</span>
+              <span>Questions or legal inquiries?</span>
               <button
                 onClick={() => navigate('/contact')}
                 className="text-blue-400 hover:underline"
               >
-                Contact Legal Desk
+                Contact Us
               </button>
             </div>
           </div>

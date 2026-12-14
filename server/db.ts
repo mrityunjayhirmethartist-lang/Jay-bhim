@@ -476,6 +476,39 @@ async function runMigrations(): Promise<void> {
       sent_at TIMESTAMPTZ
     );
     CREATE INDEX IF NOT EXISTS idx_email_queue_status ON email_queue (status, created_at ASC);
+
+    -- ======================== YOUTUBE OAUTH 2.0 CONNECTIONS & CSRF STATES ========================
+    CREATE TABLE IF NOT EXISTS youtube_connections (
+      user_id TEXT PRIMARY KEY,
+      access_token TEXT NOT NULL,
+      refresh_token TEXT,
+      token_type TEXT,
+      scope TEXT,
+      expiry_date BIGINT,
+      channel_id TEXT,
+      channel_title TEXT,
+      channel_thumbnail TEXT,
+      channel_custom_url TEXT,
+      subscriber_count BIGINT,
+      video_count BIGINT,
+      view_count BIGINT,
+      status TEXT NOT NULL DEFAULT 'connected',
+      last_error TEXT,
+      connected_at BIGINT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_youtube_connections_channel ON youtube_connections (channel_id);
+
+    CREATE TABLE IF NOT EXISTS oauth_states (
+      state TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      provider TEXT NOT NULL DEFAULT 'youtube',
+      redirect_uri TEXT NOT NULL,
+      app_origin TEXT,
+      expires_at BIGINT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS idx_oauth_states_expires ON oauth_states (expires_at);
   `);
 
   console.log('[Rudraatma DB] PostgreSQL migrations and indexes verified.');
@@ -1480,5 +1513,215 @@ export async function dbGetEmailQueueStats(): Promise<{ queued: number; sent: nu
     }))
   };
 }
+
+// ======================== YOUTUBE OAUTH 2.0 & STATE STORAGE ========================
+
+export interface YoutubeConnectionRecord {
+  userId: string;
+  accessToken: string;
+  refreshToken?: string;
+  tokenType?: string;
+  scope?: string;
+  expiryDate?: number;
+  channelId?: string;
+  channelTitle?: string;
+  channelThumbnail?: string;
+  channelCustomUrl?: string;
+  subscriberCount?: number;
+  videoCount?: number;
+  viewCount?: number;
+  status: 'connected' | 'needs_reconnect' | 'error';
+  lastError?: string;
+  connectedAt: number;
+  updatedAt?: string;
+}
+
+export interface OAuthStateRecord {
+  state: string;
+  userId: string;
+  provider: string;
+  redirectUri: string;
+  appOrigin?: string;
+  expiresAt: number;
+}
+
+const inMemoryYoutubeConnections = new Map<string, YoutubeConnectionRecord>();
+const inMemoryOAuthStates = new Map<string, OAuthStateRecord>();
+
+export async function dbSaveOAuthState(record: OAuthStateRecord): Promise<void> {
+  const now = Date.now();
+  for (const [k, v] of inMemoryOAuthStates.entries()) {
+    if (v.expiresAt <= now) inMemoryOAuthStates.delete(k);
+  }
+  inMemoryOAuthStates.set(record.state, record);
+  if (!pool) return;
+
+  await pool.query('DELETE FROM oauth_states WHERE expires_at <= $1', [now]);
+  await pool.query(
+    `INSERT INTO oauth_states (state, user_id, provider, redirect_uri, app_origin, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (state) DO UPDATE SET
+       user_id = EXCLUDED.user_id,
+       provider = EXCLUDED.provider,
+       redirect_uri = EXCLUDED.redirect_uri,
+       app_origin = EXCLUDED.app_origin,
+       expires_at = EXCLUDED.expires_at`,
+    [
+      record.state,
+      record.userId,
+      record.provider,
+      record.redirectUri,
+      record.appOrigin || null,
+      record.expiresAt
+    ]
+  );
+}
+
+export async function dbConsumeOAuthState(state: string, provider: string): Promise<OAuthStateRecord | null> {
+  if (!state || !provider) return null;
+  const now = Date.now();
+
+  if (!pool) {
+    const found = inMemoryOAuthStates.get(state);
+    inMemoryOAuthStates.delete(state);
+    if (!found || found.provider !== provider || found.expiresAt <= now) {
+      return null;
+    }
+    return found;
+  }
+
+  inMemoryOAuthStates.delete(state);
+  const res = await pool.query(
+    `DELETE FROM oauth_states
+     WHERE state = $1 AND provider = $2
+     RETURNING state, user_id, provider, redirect_uri, app_origin, expires_at`,
+    [state, provider]
+  );
+  if (res.rows.length === 0) return null;
+  const row = res.rows[0];
+  const expiresAt = Number(row.expires_at);
+  if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+    return null;
+  }
+  return {
+    state: row.state,
+    userId: row.user_id,
+    provider: row.provider,
+    redirectUri: row.redirect_uri,
+    appOrigin: row.app_origin || undefined,
+    expiresAt
+  };
+}
+
+export async function dbSaveYoutubeConnection(conn: YoutubeConnectionRecord): Promise<void> {
+  const existing = inMemoryYoutubeConnections.get(conn.userId);
+  const merged: YoutubeConnectionRecord = {
+    userId: conn.userId,
+    accessToken: conn.accessToken,
+    refreshToken: conn.refreshToken || existing?.refreshToken,
+    tokenType: conn.tokenType ?? existing?.tokenType,
+    scope: conn.scope ?? existing?.scope,
+    expiryDate: conn.expiryDate ?? existing?.expiryDate,
+    channelId: conn.channelId ?? existing?.channelId,
+    channelTitle: conn.channelTitle ?? existing?.channelTitle,
+    channelThumbnail: conn.channelThumbnail ?? existing?.channelThumbnail,
+    channelCustomUrl: conn.channelCustomUrl ?? existing?.channelCustomUrl,
+    subscriberCount: conn.subscriberCount ?? existing?.subscriberCount,
+    videoCount: conn.videoCount ?? existing?.videoCount,
+    viewCount: conn.viewCount ?? existing?.viewCount,
+    status: conn.status,
+    lastError: conn.lastError,
+    connectedAt: conn.connectedAt,
+    updatedAt: new Date().toISOString()
+  };
+  inMemoryYoutubeConnections.set(conn.userId, merged);
+
+  if (!pool) return;
+  await pool.query(
+    `INSERT INTO youtube_connections (
+       user_id, access_token, refresh_token, token_type, scope, expiry_date,
+       channel_id, channel_title, channel_thumbnail, channel_custom_url,
+       subscriber_count, video_count, view_count, status, last_error, connected_at, updated_at
+     )
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
+     ON CONFLICT (user_id) DO UPDATE SET
+       access_token = EXCLUDED.access_token,
+       refresh_token = COALESCE(NULLIF(EXCLUDED.refresh_token, ''), youtube_connections.refresh_token),
+       token_type = COALESCE(EXCLUDED.token_type, youtube_connections.token_type),
+       scope = COALESCE(EXCLUDED.scope, youtube_connections.scope),
+       expiry_date = COALESCE(EXCLUDED.expiry_date, youtube_connections.expiry_date),
+       channel_id = COALESCE(EXCLUDED.channel_id, youtube_connections.channel_id),
+       channel_title = COALESCE(EXCLUDED.channel_title, youtube_connections.channel_title),
+       channel_thumbnail = COALESCE(EXCLUDED.channel_thumbnail, youtube_connections.channel_thumbnail),
+       channel_custom_url = COALESCE(EXCLUDED.channel_custom_url, youtube_connections.channel_custom_url),
+       subscriber_count = COALESCE(EXCLUDED.subscriber_count, youtube_connections.subscriber_count),
+       video_count = COALESCE(EXCLUDED.video_count, youtube_connections.video_count),
+       view_count = COALESCE(EXCLUDED.view_count, youtube_connections.view_count),
+       status = EXCLUDED.status,
+       last_error = EXCLUDED.last_error,
+       connected_at = EXCLUDED.connected_at,
+       updated_at = NOW()`,
+    [
+      merged.userId,
+      merged.accessToken,
+      merged.refreshToken || null,
+      merged.tokenType || null,
+      merged.scope || null,
+      merged.expiryDate ?? null,
+      merged.channelId || null,
+      merged.channelTitle || null,
+      merged.channelThumbnail || null,
+      merged.channelCustomUrl || null,
+      merged.subscriberCount ?? null,
+      merged.videoCount ?? null,
+      merged.viewCount ?? null,
+      merged.status || 'connected',
+      merged.lastError || null,
+      merged.connectedAt
+    ]
+  );
+}
+
+export async function dbGetYoutubeConnection(userId: string): Promise<YoutubeConnectionRecord | null> {
+  if (!userId) return null;
+  if (!pool) {
+    return inMemoryYoutubeConnections.get(userId) || null;
+  }
+
+  const res = await pool.query(
+    `SELECT * FROM youtube_connections WHERE user_id = $1 LIMIT 1`,
+    [userId]
+  );
+  if (res.rows.length === 0) return null;
+  const r = res.rows[0];
+  const record: YoutubeConnectionRecord = {
+    userId: r.user_id,
+    accessToken: r.access_token,
+    refreshToken: r.refresh_token || undefined,
+    tokenType: r.token_type || undefined,
+    scope: r.scope || undefined,
+    expiryDate: r.expiry_date !== null && r.expiry_date !== undefined ? Number(r.expiry_date) : undefined,
+    channelId: r.channel_id || undefined,
+    channelTitle: r.channel_title || undefined,
+    channelThumbnail: r.channel_thumbnail || undefined,
+    channelCustomUrl: r.channel_custom_url || undefined,
+    subscriberCount: r.subscriber_count !== null && r.subscriber_count !== undefined ? Number(r.subscriber_count) : undefined,
+    videoCount: r.video_count !== null && r.video_count !== undefined ? Number(r.video_count) : undefined,
+    viewCount: r.view_count !== null && r.view_count !== undefined ? Number(r.view_count) : undefined,
+    status: (r.status as YoutubeConnectionRecord['status']) || 'connected',
+    lastError: r.last_error || undefined,
+    connectedAt: Number(r.connected_at),
+    updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : undefined
+  };
+  inMemoryYoutubeConnections.set(userId, record);
+  return record;
+}
+
+export async function dbDeleteYoutubeConnection(userId: string): Promise<void> {
+  inMemoryYoutubeConnections.delete(userId);
+  if (!pool) return;
+  await pool.query('DELETE FROM youtube_connections WHERE user_id = $1', [userId]);
+}
+
 
 

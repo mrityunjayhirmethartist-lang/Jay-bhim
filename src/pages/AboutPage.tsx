@@ -3,7 +3,7 @@ import { useRouter } from '../context/RouterContext';
 import { PublicHeader } from '../components/layout/PublicHeader';
 import { PublicFooter } from '../components/layout/PublicFooter';
 import labVisualPath from '../assets/images/modern_artist_audio_lab_1791846330662.jpg';
-import { Disc3, ShieldCheck, CheckCircle2, ArrowRight } from 'lucide-react';
+import { CheckCircle2, Mail } from 'lucide-react';
 
 export const AboutPage: React.FC = () => {
   const { navigate } = useRouter();
@@ -15,57 +15,88 @@ export const AboutPage: React.FC = () => {
       <main className="flex-1">
         {/* Banner */}
         <section className="py-16 sm:py-20 border-b border-slate-900 bg-gradient-to-b from-[#090e1a] to-[#070b14]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 max-w-3xl">
-            <span className="text-xs font-mono uppercase tracking-widest text-blue-400">
-              Our Ethos & Principles
-            </span>
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white font-display mt-2">
-              About RUDRAATMA Music Distribution
-            </h1>
-            <p className="text-base text-slate-300 mt-4 leading-relaxed">
-              Rudraatma Music provides independent recording artists, producers, and Rudraatma Music Label partners with modern music distribution infrastructure, rigorous metadata compliance, and transparent royalty reporting.
-            </p>
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="max-w-3xl space-y-4">
+              <span className="text-xs font-mono uppercase tracking-widest text-blue-400">
+                About Us
+              </span>
+              <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white font-display">
+                Welcome to Rudra Atma Music
+              </h1>
+              <p className="text-base text-slate-300 leading-relaxed">
+                Rudra Atma Music is an independent music-focused platform dedicated to music lovers and audiences who enjoy discovering and exploring music.
+              </p>
+              <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
+                Our goal is to provide visitors with a simple, informative, and user-friendly experience while sharing music-related content and updates.
+              </p>
+              <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
+                We believe music connects people, emotions, and cultures. Through Rudra Atma Music, we aim to build a platform where visitors can explore music and stay connected with musical content.
+              </p>
+            </div>
           </div>
         </section>
 
         {/* Content Section */}
         <section className="py-16">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-              <div className="lg:col-span-7 space-y-6 text-sm text-slate-300 leading-relaxed">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
+              <div className="lg:col-span-7 space-y-7 text-sm text-slate-300 leading-relaxed">
                 <div>
                   <h2 className="text-xl font-bold text-white font-display mb-2">
                     Our Mission
                   </h2>
                   <p>
-                    The modern digital music landscape is saturated with distributors that obscure pricing, hide unannounced fee hikes, or make exaggerated claims of instantaneous playlist placement. Our mission is to restore professional clarity: providing verified distribution workflows, reliable barcode generation, clean artist dashboards, and straightforward ledger accounting in Indian Rupees (INR).
+                    Our mission is to support music discovery, provide useful music-related information, and create a reliable online experience for our visitors.
                   </p>
                 </div>
 
                 <div>
                   <h2 className="text-xl font-bold text-white font-display mb-2">
-                    Artist-Centric Sovereignty
+                    Music Distribution
                   </h2>
                   <p>
-                    We operate purely as an administrative distributor and technical conduit. Artists and labels retain 100% of their copyrights, master recordings, and creative decisions. When you submit music through Rudraatma Music, you grant us only a non-exclusive license to deliver your sound files and metadata to designated digital streaming partners.
+                    Rudra Atma Music manages its music distribution activities. Information about individual releases, artists, and distribution arrangements should be verified through the relevant release details.
                   </p>
                 </div>
 
-                <div className="pt-2 border-t border-slate-800 space-y-2.5">
-                  <h3 className="text-xs font-mono uppercase tracking-wider text-blue-400 font-semibold">
-                    Core Operational Commitments
-                  </h3>
-                  {[
-                    'Zero fabricated vanity metrics or unverified royalty claims',
-                    'Direct accounting ledger with bank transfer (IMPS) and UPI settlements',
-                    'Proactive technical inspection on audio specs and cover graphics',
-                    'Transparent one-time release fees and disclosed monthly allowances'
-                  ].map((item, idx) => (
-                    <div key={idx} className="flex items-center gap-2.5 text-xs text-slate-200">
-                      <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
-                      <span>{item}</span>
-                    </div>
-                  ))}
+                <div className="pt-4 border-t border-slate-800 space-y-3">
+                  <h2 className="text-xl font-bold text-white font-display">
+                    Our Commitment
+                  </h2>
+                  <p className="text-sm text-slate-300">We aim to:</p>
+                  <div className="space-y-2.5">
+                    {[
+                      'Provide useful and relevant information.',
+                      'Respect intellectual property and copyright.',
+                      'Maintain transparent communication.',
+                      'Improve our website and visitor experience.'
+                    ].map((item, idx) => (
+                      <div key={idx} className="flex items-center gap-2.5 text-sm text-slate-200">
+                        <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
+                        <span>{item}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pt-4 border-t border-slate-800 space-y-2">
+                  <h2 className="text-xl font-bold text-white font-display">
+                    Contact Us
+                  </h2>
+                  <p>
+                    For general questions, feedback, business inquiries, or other assistance, contact us at:
+                  </p>
+                  <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#090e1a] border border-slate-800 text-sm">
+                    <Mail className="w-4 h-4 text-blue-400 shrink-0" />
+                    <span className="text-slate-400">Email:</span>
+                    <a
+                      href="mailto:rudraatmamusic@gmail.com"
+                      className="text-white font-medium hover:text-blue-400 transition-colors"
+                    >
+                      rudraatmamusic@gmail.com
+                    </a>
+                  </div>
+                  <p className="pt-2 text-slate-300">Thank you for visiting Rudra Atma Music.</p>
                 </div>
               </div>
 
@@ -73,7 +104,7 @@ export const AboutPage: React.FC = () => {
                 <div className="rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 shadow-xl">
                   <img
                     src={labVisualPath}
-                    alt="Music Producer Audio Lab Workstation at RUDRAATMA Music Distribution"
+                    alt="Music Producer Audio Lab Workstation at Rudra Atma Music"
                     width={800}
                     height={600}
                     loading="lazy"
@@ -82,9 +113,9 @@ export const AboutPage: React.FC = () => {
                     referrerPolicy="no-referrer"
                   />
                   <div className="p-5 bg-[#090e1a] border-t border-slate-800 text-xs">
-                    <span className="font-bold text-white font-display">Dedicated Artist Operations</span>
+                    <span className="font-bold text-white font-display">Rudra Atma Music</span>
                     <p className="text-slate-400 mt-1">
-                      Our desk directly reviews submissions to ensure platform compliance before store delivery.
+                      Independent music discovery, distribution updates, and transparent visitor support.
                     </p>
                   </div>
                 </div>
@@ -97,10 +128,10 @@ export const AboutPage: React.FC = () => {
         <section className="py-14 border-t border-slate-900 bg-[#060912]">
           <div className="max-w-3xl mx-auto px-4 text-center space-y-4">
             <h2 className="text-2xl font-bold text-white font-display">
-              Ready to Work Together?
+              Explore Rudra Atma Music
             </h2>
             <p className="text-xs text-slate-300">
-              Join independent creators releasing music on their own terms.
+              Browse our music distribution services, transparent pricing, and contact options.
             </p>
             <div className="flex flex-wrap justify-center gap-4 pt-2">
               <button
@@ -128,7 +159,7 @@ export const AboutPage: React.FC = () => {
                 onClick={(e) => { e.preventDefault(); navigate('/contact'); }}
                 className="px-5 py-2.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-900 border border-slate-800 rounded-lg transition-colors"
               >
-                Contact Artist Desk
+                Contact Us
               </a>
             </div>
           </div>

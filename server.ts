@@ -35,6 +35,7 @@ import {
   dbSyncAndListPromotions
 } from './server/db';
 import { registerGmailRoutes, UserGmailConnection } from './server/gmail';
+import { registerYoutubeRoutes } from './server/youtube';
 import { saveUploadedMedia, getStoredMedia, getStorageProviderName } from './server/storage';
 import {
   registerSuperAdminRoutes,
@@ -196,7 +197,7 @@ function pushServerLog(entry: Omit<ServerLogEntry, 'id' | 'timestamp'>) {
 }
 
 // Prevent browser/proxy caching of authentication and private dashboard API responses
-app.use(['/api/auth', '/api/dashboard', '/api/admin', '/api/super-admin', '/api/notifications'], (_req, res, next) => {
+app.use(['/api/auth', '/api/dashboard', '/api/admin', '/api/super-admin', '/api/notifications', '/api/youtube'], (_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
   res.setHeader('Expires', '0');
@@ -5365,6 +5366,12 @@ registerGmailRoutes(app, {
   userGmailConnections,
   dbSaveGmailConnection,
   dbDeleteGmailConnection
+});
+
+// Register official YouTube OAuth 2.0 & YouTube Data API v3 routes
+registerYoutubeRoutes(app, {
+  getAuthenticatedUser,
+  isOriginAllowed
 });
 
 // Register Super Admin & KYC/Profile routes

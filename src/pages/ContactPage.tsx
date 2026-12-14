@@ -48,16 +48,31 @@ export const ContactPage: React.FC = () => {
 
       <main className="flex-1 py-12 sm:py-16">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="max-w-3xl mb-10">
+          <div className="max-w-3xl mb-10 space-y-3">
             <span className="text-xs font-mono uppercase tracking-widest text-blue-400">
-              Verified Artist Support
+              Contact Us
             </span>
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white font-display mt-1">
-              Contact Rudraatma Music Desk
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white font-display">
+              Contact Us
             </h1>
-            <p className="text-sm text-slate-300 mt-2">
-              Have questions regarding release delivery timelines, metadata compliance, ISRC assignments, or artist payouts? Our operations desk is available to assist.
+            <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
+              Thank you for visiting Rudra Atma Music.
             </p>
+            <p className="text-sm text-slate-300 leading-relaxed">
+              We value your feedback, questions, and suggestions. If you would like to contact us regarding our website, music-related content, distribution inquiries, copyright concerns, or business opportunities, please reach out using the email below.
+            </p>
+            <div className="pt-1">
+              <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#090e1a] border border-slate-800 text-sm">
+                <Mail className="w-4 h-4 text-blue-400 shrink-0" />
+                <span className="text-slate-400">Email:</span>
+                <a
+                  href="mailto:rudraatmamusic@gmail.com"
+                  className="text-white font-medium hover:text-blue-400 transition-colors"
+                >
+                  rudraatmamusic@gmail.com
+                </a>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
@@ -140,7 +155,7 @@ export const ContactPage: React.FC = () => {
                         value={subject}
                         onChange={(e) => setSubject(e.target.value)}
                         required
-                        placeholder="e.g. Ingestion timeline for upcoming EP"
+                        placeholder="e.g. Distribution inquiry or general feedback"
                         className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
                       />
                     </div>
@@ -154,7 +169,7 @@ export const ContactPage: React.FC = () => {
                         onChange={(e) => setMessage(e.target.value)}
                         required
                         rows={5}
-                        placeholder="Please include release titles or UPC barcodes if applicable to expedite review..."
+                        placeholder="Share details regarding your question, distribution inquiry, copyright concern, or support request..."
                         className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
                       />
                     </div>
@@ -166,7 +181,7 @@ export const ContactPage: React.FC = () => {
                         className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-xl transition-all shadow-md shadow-blue-600/20 disabled:opacity-50"
                       >
                         <Send className="w-3.5 h-3.5" />
-                        <span>{loading ? 'Submitting Message...' : 'Send Message to Desk'}</span>
+                        <span>{loading ? 'Submitting Message...' : 'Send Message'}</span>
                       </button>
                     </div>
                   </form>
@@ -174,20 +189,41 @@ export const ContactPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Sidebar with Verified Contact Info */}
+            {/* Sidebar: Get in Touch & Official Contact Info */}
             <div className="lg:col-span-5 space-y-6">
               <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
+                <h2 className="text-base font-bold text-white font-display">
+                  Get in Touch
+                </h2>
+                <p className="text-xs text-slate-300">You can contact us for:</p>
+                <ul className="space-y-2 text-xs text-slate-300 list-disc pl-4">
+                  <li>General questions and feedback.</li>
+                  <li>Music-related inquiries.</li>
+                  <li>Distribution-related inquiries.</li>
+                  <li>Copyright and intellectual property concerns.</li>
+                  <li>Business and collaboration opportunities.</li>
+                  <li>Website-related support.</li>
+                </ul>
+                <p className="text-xs text-slate-300 leading-relaxed pt-1">
+                  We will do our best to review and respond to genuine inquiries.
+                </p>
+                <p className="text-xs text-slate-400">
+                  Thank you for connecting with Rudra Atma Music.
+                </p>
+              </div>
+
+              <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
                 <h3 className="text-xs font-bold font-mono uppercase tracking-wider text-slate-300">
-                  Verified Contact Information
+                  Official Contact Details
                 </h3>
 
                 <div className="space-y-3.5 text-xs text-slate-300">
                   <div className="flex items-start gap-3">
                     <Mail className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
                     <div>
-                      <div className="text-slate-400">Official Artist Desk Email:</div>
-                      <a href="mailto:support@rudraatmamusic.com" className="text-white font-medium hover:text-blue-400">
-                        support@rudraatmamusic.com
+                      <div className="text-slate-400">Email:</div>
+                      <a href="mailto:rudraatmamusic@gmail.com" className="text-white font-medium hover:text-blue-400">
+                        rudraatmamusic@gmail.com
                       </a>
                     </div>
                   </div>
