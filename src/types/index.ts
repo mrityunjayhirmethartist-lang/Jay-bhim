@@ -87,18 +87,53 @@ export interface PricingPlan {
   popular?: boolean;
 }
 
+export type ReleaseStatus =
+  | 'Draft'
+  | 'Under Review'
+  | 'Changes Requested'
+  | 'Approved'
+  | 'Rejected'
+  | 'Distributed'
+  | 'Submitted'
+  | 'Action Required'
+  | 'Delivered'
+  | 'Live'
+  | 'Takedown Requested';
+
+export interface ReleaseArtistSocialLinks {
+  instagram?: string;
+  youtube?: string;
+  twitter?: string;
+  website?: string;
+}
+
+export interface ReleaseArtistEntry {
+  id?: string;
+  role: 'Primary Artist' | 'Featured Artist' | 'Composer' | 'Lyricist' | 'Producer' | 'Remixer' | string;
+  name: string;
+  spotifyProfile?: string;
+  appleMusicProfile?: string;
+  biography?: string;
+  imageUrl?: string;
+  socialLinks?: ReleaseArtistSocialLinks;
+}
+
 export interface ReleaseTrack {
   trackNumber: number;
   title: string;
+  version?: string;
   isrc?: string;
   primaryArtist: string;
   featuredArtists?: string;
   composer: string;
   lyricist: string;
   producer?: string;
+  musicDirector?: string;
+  language?: string;
   duration?: string;
   audioFileName?: string;
   audioFileUrl?: string;
+  audioFileSize?: number;
   audioQuality?: {
     format: string;
     sampleRate?: number;
@@ -118,30 +153,62 @@ export interface Release {
   userId: string;
   title: string;
   version?: string;
+  aiContentDeclaration?: 'No AI' | 'Partially AI' | 'Entirely AI';
   artist: string;
   featuredArtists?: string;
+  isVariousArtists?: boolean;
   label: string;
   upc: string;
+  catalogNumber?: string;
   type: 'Single' | 'EP' | 'Album';
-  status: 'Draft' | 'Submitted' | 'Under Review' | 'Action Required' | 'Approved' | 'Delivered' | 'Live' | 'Rejected' | 'Takedown Requested';
+  status: ReleaseStatus;
   language: string;
   primaryGenre: string;
   secondaryGenre?: string;
   releaseDate: string;
+  originalReleaseDate?: string;
+  digitalReleaseDate?: string;
+  preOrderDate?: string;
+  timeZone?: string;
+  distributionPlatforms?: string[];
+  productionYear?: number;
+  pLine?: string;
+  cLine?: string;
+  artistDetails?: {
+    primaryArtists: ReleaseArtistEntry[];
+    featuredArtists: ReleaseArtistEntry[];
+  };
   tracks: ReleaseTrack[];
   artworkUrl?: string;
   coverUrl?: string;
   genre?: string;
+  lyrics?: string;
+  lyricsFileUrl?: string;
   copyrightOwner: string;
   copyrightYear: number;
   recordingOwner: string;
   territories: string;
   rightsConfirmed: boolean;
+  rightsDeclarations?: {
+    usesSamples?: boolean;
+    sampleLicenseConfirmed?: boolean;
+    sampleDetails?: string;
+    isRemix?: boolean;
+    remixPermissionConfirmed?: boolean;
+    isCoverSong?: boolean;
+    coverLicenseConfirmed?: boolean;
+    hasCollaborators?: boolean;
+    collaborationConfirmed?: boolean;
+  };
   submittedAt: string;
+  updatedAt?: string;
+  distributedAt?: string;
   lastReviewedAt?: string;
+  reviewedByEmail?: string;
   adminReviewNotes?: string;
   adminRejectReason?: string;
   adminChangesRequired?: string;
+  clientSubmissionToken?: string;
 }
 
 export interface LabelItem {

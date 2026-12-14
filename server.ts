@@ -316,28 +316,36 @@ const audioUpload = multer({
   limits: { fileSize: 150 * 1024 * 1024 }, // 150MB limit
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
-    const allowedExts = ['.wav', '.mp3'];
-    const allowedMimes = ['audio/wav', 'audio/x-wav', 'audio/wave', 'audio/mpeg', 'audio/mp3'];
+    const allowedExts = ['.wav', '.flac', '.mp3'];
+    const allowedMimes = [
+      'audio/wav',
+      'audio/x-wav',
+      'audio/wave',
+      'audio/flac',
+      'audio/x-flac',
+      'audio/mpeg',
+      'audio/mp3'
+    ];
     if (allowedExts.includes(ext) || allowedMimes.includes(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('Invalid audio file format. Only WAV and MP3 files are permitted for release submissions.'));
+      cb(new Error('Invalid audio file format. Only WAV, FLAC, and MP3 files are permitted for release submissions.'));
     }
   }
 });
 
-// Artwork Multer Setup (memoryStorage so files persist to S3 or PostgreSQL)
+// Artwork & Artist Photo Multer Setup (memoryStorage so files persist to S3 or PostgreSQL)
 const artworkUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 25 * 1024 * 1024 }, // 25MB limit
   fileFilter: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
-    const allowedExts = ['.jpg', '.jpeg', '.png'];
-    const allowedMimes = ['image/jpeg', 'image/png'];
+    const allowedExts = ['.jpg', '.jpeg', '.png', '.webp'];
+    const allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
     if (allowedExts.includes(ext) && allowedMimes.includes(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('Invalid cover artwork format. Only high-resolution JPG or PNG images are accepted.'));
+      cb(new Error('Invalid image format. Only high-resolution JPG, PNG, or WEBP images are accepted.'));
     }
   }
 });
@@ -438,9 +446,28 @@ export interface Session {
   lastSeenAt?: number;
 }
 
+export interface ReleaseArtistSocialLinks {
+  instagram?: string;
+  youtube?: string;
+  twitter?: string;
+  website?: string;
+}
+
+export interface ReleaseArtistEntry {
+  id?: string;
+  role: string;
+  name: string;
+  spotifyProfile?: string;
+  appleMusicProfile?: string;
+  biography?: string;
+  imageUrl?: string;
+  socialLinks?: ReleaseArtistSocialLinks;
+}
+
 export interface ReleaseTrack {
   trackNumber: number;
   title: string;
+  version?: string;
   isrc?: string;
   primaryArtist: string;
   featuredArtists?: string;
@@ -448,9 +475,11 @@ export interface ReleaseTrack {
   lyricist: string;
   producer?: string;
   musicDirector?: string;
+  language?: string;
   duration?: string;
   audioFileName?: string;
   audioFileUrl?: string;
+  audioFileSize?: number;
   audioQuality?: {
     format: string;
     sampleRate?: number;
@@ -470,16 +499,42 @@ export interface StoredRelease {
   userId: string;
   title: string;
   version?: string;
+  aiContentDeclaration?: 'No AI' | 'Partially AI' | 'Entirely AI';
   artist: string;
   featuredArtists?: string;
+  isVariousArtists?: boolean;
   label: string;
   upc: string;
+  catalogNumber?: string;
   type: 'Single' | 'EP' | 'Album';
-  status: 'Draft' | 'Submitted' | 'Under Review' | 'Action Required' | 'Approved' | 'Delivered' | 'Live' | 'Rejected' | 'Takedown Requested';
+  status:
+    | 'Draft'
+    | 'Submitted'
+    | 'Under Review'
+    | 'Action Required'
+    | 'Changes Requested'
+    | 'Approved'
+    | 'Distributed'
+    | 'Delivered'
+    | 'Live'
+    | 'Rejected'
+    | 'Takedown Requested';
   language: string;
   primaryGenre: string;
   secondaryGenre?: string;
   releaseDate: string;
+  originalReleaseDate?: string;
+  digitalReleaseDate?: string;
+  preOrderDate?: string;
+  timeZone?: string;
+  distributionPlatforms?: string[];
+  productionYear?: number;
+  pLine?: string;
+  cLine?: string;
+  artistDetails?: {
+    primaryArtists: ReleaseArtistEntry[];
+    featuredArtists: ReleaseArtistEntry[];
+  };
   tracks: ReleaseTrack[];
   artworkUrl?: string;
   lyrics?: string;
@@ -501,10 +556,14 @@ export interface StoredRelease {
   territories: string;
   rightsConfirmed: boolean;
   submittedAt: string;
+  updatedAt?: string;
+  distributedAt?: string;
   lastReviewedAt?: string;
+  reviewedByEmail?: string;
   adminReviewNotes?: string;
   adminRejectReason?: string;
   adminChangesRequired?: string;
+  clientSubmissionToken?: string;
 }
 
 export interface StoredNotification {
@@ -2151,7 +2210,7 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
       allReleases.push(r);
       totalReleases++;
       if (r.status === 'Under Review' || r.status === 'Submitted') inReviewReleases++;
-      if (r.status === 'Approved') approvedReleases++;
+      if (r.status === 'Approved' || r.status === 'Distributed' || r.status === 'Live') approvedReleases++;
     }
   }
 
@@ -2187,17 +2246,17 @@ app.get('/api/admin/overview', requireAdmin, (req, res) => {
   });
 });
 
-// Admin Review Release (Approve / Changes Requested / Reject)
+// Admin Review Release (Approve / Changes Requested / Reject / Mark Distributed)
 app.post('/api/admin/releases/:id/review', requireAdmin, async (req, res) => {
   const user = getAuthenticatedUser(req)!;
   const releaseId = req.params.id;
   const { action, notes, reason } = req.body;
 
-  if (!action || !['approve', 'request_changes', 'reject'].includes(action)) {
-    return res.status(400).json({ error: 'Valid action (approve, request_changes, reject) is required.' });
+  if (!action || !['approve', 'request_changes', 'reject', 'mark_distributed'].includes(action)) {
+    return res.status(400).json({ error: 'Valid action (approve, request_changes, reject, mark_distributed) is required.' });
   }
 
-  if ((action === 'request_changes' || action === 'reject') && (!reason || !reason.trim())) {
+  if ((action === 'request_changes' || action === 'reject') && (!reason || !String(reason).trim())) {
     return res.status(400).json({ error: 'A clear explanation reason is required for this action.' });
   }
 
@@ -2208,22 +2267,42 @@ app.post('/api/admin/releases/:id/review', requireAdmin, async (req, res) => {
 
   const { release, dashboard } = found;
 
+  // Security RBAC rule: Admins cannot approve/reject/review their own releases
+  if (release.userId === user.id) {
+    return res.status(403).json({
+      error: 'Administrators cannot approve, reject, or review their own releases.'
+    });
+  }
+
   // Save previous status
   const previousStatus = release.status;
 
-  // Update status based on action
-  if (action === 'approve') {
+  if (action === 'mark_distributed') {
+    if (previousStatus !== 'Approved' && previousStatus !== 'Distributed') {
+      return res.status(400).json({
+        error: 'Only Approved releases can be marked as Distributed.'
+      });
+    }
+    release.status = 'Distributed';
+    release.distributedAt = new Date().toISOString();
+    release.adminReviewNotes = notes?.trim() || release.adminReviewNotes || 'Release delivered to selected DSP platforms.';
+  } else if (action === 'approve') {
     release.status = 'Approved';
     release.adminReviewNotes = notes?.trim() || 'Release has passed internal technical and metadata review.';
+    release.adminChangesRequired = undefined;
+    release.adminRejectReason = undefined;
   } else if (action === 'request_changes') {
-    release.status = 'Action Required';
-    release.adminChangesRequired = reason.trim();
+    release.status = 'Changes Requested';
+    release.adminChangesRequired = String(reason).trim();
+    release.adminReviewNotes = notes?.trim() || release.adminReviewNotes;
   } else if (action === 'reject') {
     release.status = 'Rejected';
-    release.adminRejectReason = reason.trim();
+    release.adminRejectReason = String(reason).trim();
+    release.adminReviewNotes = notes?.trim() || release.adminReviewNotes;
   }
 
   release.lastReviewedAt = new Date().toISOString();
+  release.reviewedByEmail = user.email;
 
   // Create In-App Notification with 48h expiry
   const notifId = 'notif_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
@@ -2234,10 +2313,14 @@ app.post('/api/admin/releases/:id/review', requireAdmin, async (req, res) => {
   let title = 'Congratulations!';
   let message = 'Your song has been approved! Your release has passed our review. You can check its status and view the next steps in your dashboard.';
 
-  if (action === 'request_changes') {
+  if (action === 'mark_distributed') {
+    notifType = 'approved';
+    title = 'Release Distributed!';
+    message = `Your release "${release.title}" has been dispatched to your selected streaming platforms.`;
+  } else if (action === 'request_changes') {
     notifType = 'changes_requested';
-    title = 'Action Required';
-    message = 'Your release needs a few changes before it can be approved.';
+    title = 'Changes Requested';
+    message = 'Your release needs a few corrections before it can be approved.';
   } else if (action === 'reject') {
     notifType = 'rejected';
     title = 'Release Not Approved';
@@ -2281,7 +2364,7 @@ app.post('/api/admin/releases/:id/review', requireAdmin, async (req, res) => {
     success: true,
     release,
     notification: newNotif,
-    message: `Release "${release.title}" status updated to ${release.status}. 48-hour artist popup notification dispatched.`
+    message: `Release "${release.title}" status updated to ${release.status}.`
   });
 });
 
@@ -3303,6 +3386,53 @@ app.post('/api/dashboard/upload/artwork', (req, res) => {
   });
 });
 
+// Upload Artist Image endpoint (Multer -> S3 or PostgreSQL persistent storage)
+app.post('/api/dashboard/upload/artist-image', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Unauthorized.' });
+
+  const dashboard = getUserDashboard(user.id);
+  const eligibility = evaluateReleaseUploadEligibility(user, dashboard, PLAN_CATALOG);
+  if (!eligibility.eligible) {
+    return res.status(403).json({
+      error: eligibility.blockingMessage || 'Artist image upload is currently locked until onboarding and subscription requirements are met.',
+      eligibility
+    });
+  }
+
+  artworkUpload.single('artistImage')(req, res, async (err: any) => {
+    if (err) {
+      return res.status(400).json({ error: err.message || 'Failed to upload artist image.' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'No artist image file was received.' });
+    }
+
+    try {
+      const file = req.file;
+      const stored = await saveUploadedMedia({
+        userId: user.id,
+        category: 'artwork',
+        originalName: file.originalname,
+        mimeType: file.mimetype || 'image/jpeg',
+        buffer: file.buffer,
+        localUploadDir: artworkUploadDir
+      });
+      return res.json({
+        success: true,
+        fileName: stored.fileName,
+        originalName: file.originalname,
+        size: stored.size,
+        mimetype: stored.mimeType,
+        fileUrl: stored.fileUrl,
+        storageProvider: stored.storageProvider
+      });
+    } catch (uploadErr: any) {
+      return res.status(500).json({ error: uploadErr.message || 'Failed to persist artist image.' });
+    }
+  });
+});
+
 // Stream / download persisted public release media (explicitly forbids private kyc/evidence files)
 app.get('/api/media/:fileId', async (req, res) => {
   try {
@@ -3326,112 +3456,296 @@ app.get('/api/media/:fileId', async (req, res) => {
   }
 });
 
-// Create Full Release (Step 8 submission or Draft save)
+function buildNormalizedReleaseFields(body: any, dashboard: UserDashboardData, existingRelease?: StoredRelease) {
+  const {
+    title,
+    version,
+    aiContentDeclaration,
+    artist,
+    featuredArtists,
+    isVariousArtists,
+    label,
+    type,
+    language,
+    primaryGenre,
+    secondaryGenre,
+    releaseDate,
+    originalReleaseDate,
+    digitalReleaseDate,
+    preOrderDate,
+    timeZone,
+    distributionPlatforms,
+    productionYear,
+    pLine,
+    cLine,
+    catalogNumber,
+    artistDetails,
+    tracks,
+    artworkUrl,
+    copyrightOwner,
+    copyrightYear,
+    recordingOwner,
+    territories,
+    rightsConfirmed,
+    upc,
+    lyrics,
+    lyricsFileUrl,
+    rightsDeclarations,
+    clientSubmissionToken
+  } = body || {};
+
+  const safeTitle = typeof title === 'string' && title.trim() ? title.trim() : existingRelease?.title || 'Untitled Draft';
+  const safeArtist = typeof artist === 'string' && artist.trim() ? artist.trim() : existingRelease?.artist || '';
+  const safeType: 'Single' | 'EP' | 'Album' =
+    type === 'EP' || type === 'Album' ? type : type === 'Single' ? 'Single' : existingRelease?.type || 'Single';
+  const safeAiDecl: 'No AI' | 'Partially AI' | 'Entirely AI' =
+    aiContentDeclaration === 'Partially AI' || aiContentDeclaration === 'Entirely AI'
+      ? aiContentDeclaration
+      : 'No AI';
+  const prodYear = Number(productionYear || copyrightYear || existingRelease?.productionYear || new Date().getFullYear());
+  const effectiveReleaseDate =
+    (typeof digitalReleaseDate === 'string' && digitalReleaseDate.trim()) ||
+    (typeof releaseDate === 'string' && releaseDate.trim()) ||
+    existingRelease?.releaseDate ||
+    new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0];
+
+  const formattedTracks: ReleaseTrack[] =
+    Array.isArray(tracks) && tracks.length > 0
+      ? tracks.map((t: any, idx: number) => ({
+          trackNumber: idx + 1,
+          title: (t.title && String(t.title).trim()) || `${safeTitle} - Track ${idx + 1}`,
+          version: t.version ? String(t.version).trim() : 'Original Mix',
+          isrc: (t.isrc && String(t.isrc).trim()) || `IN-RUD-26-${Math.floor(1000 + Math.random() * 9000)}`,
+          primaryArtist: (t.primaryArtist && String(t.primaryArtist).trim()) || safeArtist,
+          featuredArtists: t.featuredArtists ? String(t.featuredArtists).trim() : '',
+          composer: (t.composer && String(t.composer).trim()) || safeArtist,
+          lyricist: (t.lyricist && String(t.lyricist).trim()) || safeArtist,
+          producer: t.producer ? String(t.producer).trim() : '',
+          musicDirector: t.musicDirector ? String(t.musicDirector).trim() : '',
+          language: (t.language && String(t.language).trim()) || language || 'English',
+          duration: t.duration || '03:30',
+          audioFileName: t.audioFileName || '',
+          audioFileUrl: t.audioFileUrl || '',
+          audioFileSize: typeof t.audioFileSize === 'number' ? t.audioFileSize : undefined,
+          audioQuality: t.audioQuality,
+          explicit: Boolean(t.explicit)
+        }))
+      : existingRelease?.tracks || [];
+
+  const platformsList: string[] = Array.isArray(distributionPlatforms)
+    ? distributionPlatforms.map((p: any) => String(p).trim()).filter(Boolean)
+    : existingRelease?.distributionPlatforms || [];
+
+  return {
+    title: safeTitle,
+    version: typeof version === 'string' ? version.trim() : existingRelease?.version,
+    aiContentDeclaration: safeAiDecl,
+    artist: safeArtist,
+    featuredArtists: typeof featuredArtists === 'string' ? featuredArtists.trim() : existingRelease?.featuredArtists,
+    isVariousArtists: Boolean(isVariousArtists),
+    label: (typeof label === 'string' && label.trim()) || existingRelease?.label || dashboard.labels[0]?.name || 'Independent / Self-Released',
+    upc: (upc && String(upc).trim()) || existingRelease?.upc || '890' + Math.floor(1000000000 + Math.random() * 9000000000),
+    catalogNumber: typeof catalogNumber === 'string' ? catalogNumber.trim() : existingRelease?.catalogNumber,
+    type: safeType,
+    language: (typeof language === 'string' && language.trim()) || existingRelease?.language || 'English',
+    primaryGenre: (typeof primaryGenre === 'string' && primaryGenre.trim()) || existingRelease?.primaryGenre || '',
+    secondaryGenre: typeof secondaryGenre === 'string' ? secondaryGenre.trim() : existingRelease?.secondaryGenre || '',
+    releaseDate: effectiveReleaseDate,
+    originalReleaseDate: typeof originalReleaseDate === 'string' ? originalReleaseDate.trim() : existingRelease?.originalReleaseDate || effectiveReleaseDate,
+    digitalReleaseDate: typeof digitalReleaseDate === 'string' ? digitalReleaseDate.trim() : existingRelease?.digitalReleaseDate || effectiveReleaseDate,
+    preOrderDate: typeof preOrderDate === 'string' ? preOrderDate.trim() : existingRelease?.preOrderDate || '',
+    timeZone: typeof timeZone === 'string' && timeZone.trim() ? timeZone.trim() : existingRelease?.timeZone || 'Listener Local Time',
+    distributionPlatforms: platformsList,
+    productionYear: prodYear,
+    pLine: (typeof pLine === 'string' && pLine.trim()) || existingRelease?.pLine || `℗ ${prodYear} ${safeArtist || 'Artist'}`,
+    cLine: (typeof cLine === 'string' && cLine.trim()) || existingRelease?.cLine || `© ${prodYear} ${(typeof label === 'string' && label.trim()) || safeArtist || 'Artist'}`,
+    artistDetails: artistDetails && typeof artistDetails === 'object' ? artistDetails : existingRelease?.artistDetails,
+    tracks: formattedTracks,
+    artworkUrl: typeof artworkUrl === 'string' ? artworkUrl : existingRelease?.artworkUrl || '',
+    lyrics: typeof lyrics === 'string' ? lyrics : existingRelease?.lyrics,
+    lyricsFileUrl: typeof lyricsFileUrl === 'string' ? lyricsFileUrl : existingRelease?.lyricsFileUrl,
+    rightsDeclarations: rightsDeclarations || existingRelease?.rightsDeclarations,
+    copyrightOwner: (typeof copyrightOwner === 'string' && copyrightOwner.trim()) || (typeof cLine === 'string' && cLine.trim()) || existingRelease?.copyrightOwner || safeArtist || 'Artist',
+    copyrightYear: prodYear,
+    recordingOwner: (typeof recordingOwner === 'string' && recordingOwner.trim()) || (typeof pLine === 'string' && pLine.trim()) || existingRelease?.recordingOwner || safeArtist || 'Artist',
+    territories: (typeof territories === 'string' && territories.trim()) || existingRelease?.territories || 'Worldwide',
+    rightsConfirmed: Boolean(rightsConfirmed),
+    clientSubmissionToken: typeof clientSubmissionToken === 'string' ? clientSubmissionToken : existingRelease?.clientSubmissionToken
+  };
+}
+
+function validateReleaseSubmission(normalized: ReturnType<typeof buildNormalizedReleaseFields>): string[] {
+  const missing: string[] = [];
+  if (!normalized.artworkUrl) missing.push('Cover Artwork');
+  if (!normalized.title || normalized.title === 'Untitled Draft') missing.push('Release Title');
+  if (!normalized.artist) missing.push('Primary Artist');
+  if (!normalized.primaryGenre) missing.push('Genre');
+  if (!normalized.pLine || !normalized.cLine || !normalized.productionYear) missing.push('Copyright / P-Line & C-Line');
+  if (!normalized.digitalReleaseDate && !normalized.releaseDate) missing.push('Release Date');
+  if (!Array.isArray(normalized.distributionPlatforms) || normalized.distributionPlatforms.length === 0) {
+    missing.push('Distribution Platforms (at least 1)');
+  }
+  if (!Array.isArray(normalized.tracks) || normalized.tracks.length === 0) {
+    missing.push('At least 1 Audio Track');
+  } else {
+    normalized.tracks.forEach((tr, idx) => {
+      if (!tr.audioFileUrl) missing.push(`Track ${idx + 1} Audio File`);
+      if (!tr.title || !tr.composer || !tr.lyricist) missing.push(`Track ${idx + 1} Credits & Title`);
+    });
+  }
+  if (!normalized.rightsConfirmed) missing.push('Rights Ownership Confirmation');
+  return missing;
+}
+
+// Create Release (Draft save or Final Submission -> Under Review)
 app.post('/api/dashboard/releases', async (req, res) => {
   const user = getAuthenticatedUser(req);
   if (!user) return res.status(401).json({ error: 'Unauthorized.' });
 
-  const {
-    title, version, artist, featuredArtists, label, type, language,
-    primaryGenre, secondaryGenre, releaseDate, tracks, artworkUrl,
-    copyrightOwner, copyrightYear, recordingOwner, territories, rightsConfirmed,
-    status, upc, lyrics, lyricsFileUrl, rightsDeclarations
-  } = req.body;
-
-  const targetStatus = status === 'Draft' ? 'Draft' : 'Submitted';
-
-  if (!title || !artist || !type) {
-    return res.status(400).json({ error: 'Title, primary artist, and release type are required.' });
-  }
-
-  if (targetStatus === 'Submitted' && !rightsConfirmed) {
-    return res.status(400).json({ error: 'Rights ownership declaration is required.' });
-  }
+  const { status, draftId, clientSubmissionToken } = req.body || {};
+  const targetStatus: 'Draft' | 'Under Review' = status === 'Draft' ? 'Draft' : 'Under Review';
 
   const dashboard = getUserDashboard(user.id);
   const eligibility = evaluateReleaseUploadEligibility(user, dashboard, PLAN_CATALOG);
+
+  // Prevent duplicate submission if clientSubmissionToken already completed
+  if (targetStatus === 'Under Review' && clientSubmissionToken) {
+    const duplicate = dashboard.releases.find(
+      r => r.clientSubmissionToken === clientSubmissionToken && r.status !== 'Draft'
+    );
+    if (duplicate) {
+      return res.status(409).json({
+        error: 'Duplicate submission prevented. This release was already submitted.',
+        release: duplicate
+      });
+    }
+  }
+
+  // If draftId provided, update existing draft cleanly instead of creating a duplicate
+  if (draftId) {
+    const existingIdx = dashboard.releases.findIndex(r => r.id === draftId);
+    if (existingIdx !== -1) {
+      const existing = dashboard.releases[existingIdx];
+      if (existing.userId !== user.id) {
+        return res.status(403).json({ error: 'You do not have permission to update this release.' });
+      }
+      if (existing.status !== 'Draft' && existing.status !== 'Changes Requested' && existing.status !== 'Action Required') {
+        return res.status(409).json({
+          error: `Release "${existing.title}" is already ${existing.status} and cannot be resubmitted here.`,
+          release: existing
+        });
+      }
+
+      const canSubmit = eligibility.eligible || (existing.status === 'Changes Requested' || existing.status === 'Action Required');
+      if (!canSubmit && targetStatus === 'Under Review') {
+        return res.status(403).json({
+          error: eligibility.blockingMessage || 'Release submission requires a verified email, 100% approved Artist Profile, and an active distribution plan.',
+          eligibility
+        });
+      }
+
+      const normalized = buildNormalizedReleaseFields(req.body, dashboard, existing);
+      if (targetStatus === 'Under Review') {
+        const missing = validateReleaseSubmission(normalized);
+        if (missing.length > 0) {
+          return res.status(400).json({
+            error: `Cannot submit release. Missing required information: ${missing.join(', ')}`,
+            missingFields: missing
+          });
+        }
+      }
+
+      const updatedRelease: StoredRelease = {
+        ...existing,
+        ...normalized,
+        status: targetStatus,
+        submittedAt: targetStatus === 'Under Review' ? new Date().toISOString() : existing.submittedAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      dashboard.releases[existingIdx] = updatedRelease;
+      await dbSaveDashboard(user.id, dashboard);
+
+      let aiJob: AiReviewJob | null = null;
+      if (targetStatus === 'Under Review') {
+        const relAudit: AuditLog = {
+          id: 'aud_' + Date.now(),
+          actorEmail: user.email,
+          actorRole: user.role,
+          action: 'RELEASE_SUBMITTED',
+          entityType: 'Release',
+          entityId: updatedRelease.id,
+          details: `Release "${updatedRelease.title}" submitted for review by ${user.fullName}`,
+          timestamp: new Date().toISOString()
+        };
+        auditLogs.push(relAudit);
+        await dbSaveAuditLog(relAudit);
+        if (aiSettings.aiReviewEnabled) {
+          aiJob = enqueueAiReviewJob(aiContext, user.id, updatedRelease.id);
+        }
+      }
+
+      return res.json({
+        success: true,
+        submissionId: 'SUB-' + Date.now().toString().slice(-6),
+        release: updatedRelease,
+        aiJob,
+        message:
+          targetStatus === 'Draft'
+            ? 'Draft saved successfully.'
+            : 'Release submitted successfully and is now Under Review.'
+      });
+    }
+  }
+
   if (!eligibility.eligible) {
     return res.status(403).json({
       error: eligibility.blockingMessage || 'Release submission requires a verified email, 100% approved Artist Profile, and an active distribution plan.',
       eligibility
     });
   }
+
+  const normalized = buildNormalizedReleaseFields(req.body, dashboard);
+  if (targetStatus === 'Under Review') {
+    const missing = validateReleaseSubmission(normalized);
+    if (missing.length > 0) {
+      return res.status(400).json({
+        error: `Cannot submit release. Missing required information: ${missing.join(', ')}`,
+        missingFields: missing
+      });
+    }
+  }
+
   const releaseId = 'rel-' + (dashboard.releases.length + 301) + '-' + Date.now().toString().slice(-4);
-
-  const formattedTracks: ReleaseTrack[] = Array.isArray(tracks) && tracks.length > 0
-    ? tracks.map((t, idx) => ({
-        trackNumber: idx + 1,
-        title: t.title || `${title} - Track ${idx + 1}`,
-        isrc: t.isrc || `IN-RUD-26-${Math.floor(1000 + Math.random() * 9000)}`,
-        primaryArtist: t.primaryArtist || artist,
-        featuredArtists: t.featuredArtists || '',
-        composer: t.composer || artist,
-        lyricist: t.lyricist || artist,
-        producer: t.producer || '',
-        musicDirector: t.musicDirector || '',
-        duration: t.duration || '03:30',
-        audioFileName: t.audioFileName || '',
-        audioFileUrl: t.audioFileUrl || '',
-        audioQuality: t.audioQuality,
-        explicit: Boolean(t.explicit)
-      }))
-    : [{
-        trackNumber: 1,
-        title: title,
-        isrc: `IN-RUD-26-${Math.floor(1000 + Math.random() * 9000)}`,
-        primaryArtist: artist,
-        composer: artist,
-        lyricist: artist,
-        explicit: false
-      }];
-
   const newRelease: StoredRelease = {
     id: releaseId,
     userId: user.id,
-    title: title.trim(),
-    version: version?.trim(),
-    artist: artist.trim(),
-    featuredArtists: featuredArtists?.trim(),
-    label: label?.trim() || (dashboard.labels[0]?.name || 'Independent / Self-Released'),
-    upc: (upc && String(upc).trim()) || '890' + Math.floor(1000000000 + Math.random() * 9000000000),
-    type: type,
+    ...normalized,
     status: targetStatus,
-    language: language || 'English',
-    primaryGenre: primaryGenre || 'Pop',
-    secondaryGenre: secondaryGenre || '',
-    releaseDate: releaseDate || new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0],
-    tracks: formattedTracks,
-    artworkUrl: artworkUrl || '',
-    lyrics: typeof lyrics === 'string' ? lyrics : undefined,
-    lyricsFileUrl: typeof lyricsFileUrl === 'string' ? lyricsFileUrl : undefined,
-    rightsDeclarations: rightsDeclarations || undefined,
-    copyrightOwner: copyrightOwner?.trim() || label || artist,
-    copyrightYear: Number(copyrightYear) || new Date().getFullYear(),
-    recordingOwner: recordingOwner?.trim() || artist,
-    territories: territories || 'Worldwide',
-    rightsConfirmed: Boolean(rightsConfirmed),
-    submittedAt: new Date().toISOString()
+    submittedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
   };
 
   dashboard.releases.unshift(newRelease);
   await dbSaveDashboard(user.id, dashboard);
 
-  const relAudit: AuditLog = {
-    id: 'aud_' + Date.now(),
-    actorEmail: user.email,
-    actorRole: user.role,
-    action: 'RELEASE_SUBMITTED',
-    entityType: 'Release',
-    entityId: releaseId,
-    details: `Release "${newRelease.title}" submitted by ${user.fullName}`,
-    timestamp: new Date().toISOString()
-  };
-  auditLogs.push(relAudit);
-  await dbSaveAuditLog(relAudit);
-
   let aiJob: AiReviewJob | null = null;
-  if (targetStatus === 'Submitted' && aiSettings.aiReviewEnabled) {
-    aiJob = enqueueAiReviewJob(aiContext, user.id, newRelease.id);
+  if (targetStatus === 'Under Review') {
+    const relAudit: AuditLog = {
+      id: 'aud_' + Date.now(),
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'RELEASE_SUBMITTED',
+      entityType: 'Release',
+      entityId: releaseId,
+      details: `Release "${newRelease.title}" submitted for review by ${user.fullName}`,
+      timestamp: new Date().toISOString()
+    };
+    auditLogs.push(relAudit);
+    await dbSaveAuditLog(relAudit);
+
+    if (aiSettings.aiReviewEnabled) {
+      aiJob = enqueueAiReviewJob(aiContext, user.id, newRelease.id);
+    }
   }
 
   return res.json({
@@ -3442,8 +3756,128 @@ app.post('/api/dashboard/releases', async (req, res) => {
     message:
       targetStatus === 'Draft'
         ? 'Draft saved successfully.'
-        : 'Release submitted successfully. Our AI system is analyzing your audio and release information.'
+        : 'Release submitted successfully. Status is now Under Review.'
   });
+});
+
+// Update Draft or Changes Requested Release
+app.put('/api/dashboard/releases/:id', async (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Unauthorized.' });
+
+  const dashboard = getUserDashboard(user.id);
+  const idx = dashboard.releases.findIndex(r => r.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ error: 'Release not found or unauthorized.' });
+  }
+
+  const existing = dashboard.releases[idx];
+  if (existing.userId !== user.id) {
+    return res.status(403).json({ error: 'Forbidden. You can only modify your own releases.' });
+  }
+
+  if (existing.status !== 'Draft' && existing.status !== 'Changes Requested' && existing.status !== 'Action Required') {
+    return res.status(409).json({
+      error: `Release "${existing.title}" is currently ${existing.status} and locked from artist edits.`
+    });
+  }
+
+  const { status } = req.body || {};
+  const targetStatus: 'Draft' | 'Under Review' = status === 'Draft' ? 'Draft' : 'Under Review';
+
+  const eligibility = evaluateReleaseUploadEligibility(user, dashboard, PLAN_CATALOG);
+  const wasResubmission = existing.status === 'Changes Requested' || existing.status === 'Action Required';
+  const eligibleToSubmit =
+    eligibility.eligible ||
+    (wasResubmission &&
+      eligibility.checks.authenticated &&
+      eligibility.checks.emailVerified &&
+      eligibility.checks.profileApproved &&
+      eligibility.checks.subscriptionActive);
+
+  if (targetStatus === 'Under Review' && !eligibleToSubmit) {
+    return res.status(403).json({
+      error: eligibility.blockingMessage || 'Release submission requires verified onboarding and an active distribution plan.',
+      eligibility
+    });
+  }
+
+  const normalized = buildNormalizedReleaseFields(req.body, dashboard, existing);
+  if (targetStatus === 'Under Review') {
+    const missing = validateReleaseSubmission(normalized);
+    if (missing.length > 0) {
+      return res.status(400).json({
+        error: `Cannot submit release. Missing required information: ${missing.join(', ')}`,
+        missingFields: missing
+      });
+    }
+  }
+
+  const updatedRelease: StoredRelease = {
+    ...existing,
+    ...normalized,
+    status: targetStatus,
+    adminChangesRequired: targetStatus === 'Under Review' ? undefined : existing.adminChangesRequired,
+    submittedAt: targetStatus === 'Under Review' ? new Date().toISOString() : existing.submittedAt,
+    updatedAt: new Date().toISOString()
+  };
+
+  dashboard.releases[idx] = updatedRelease;
+  await dbSaveDashboard(user.id, dashboard);
+
+  let aiJob: AiReviewJob | null = null;
+  if (targetStatus === 'Under Review') {
+    const relAudit: AuditLog = {
+      id: 'aud_' + Date.now(),
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: wasResubmission ? 'RELEASE_RESUBMITTED' : 'RELEASE_SUBMITTED',
+      entityType: 'Release',
+      entityId: updatedRelease.id,
+      details: `Release "${updatedRelease.title}" submitted for review by ${user.fullName}`,
+      timestamp: new Date().toISOString()
+    };
+    auditLogs.push(relAudit);
+    await dbSaveAuditLog(relAudit);
+
+    if (aiSettings.aiReviewEnabled) {
+      aiJob = enqueueAiReviewJob(aiContext, user.id, updatedRelease.id);
+    }
+  }
+
+  return res.json({
+    success: true,
+    submissionId: 'SUB-' + Date.now().toString().slice(-6),
+    release: updatedRelease,
+    aiJob,
+    message:
+      targetStatus === 'Draft'
+        ? 'Draft updated successfully.'
+        : 'Release submitted successfully. Status is now Under Review.'
+  });
+});
+
+// Delete Draft Release (only Draft status allowed)
+app.delete('/api/dashboard/releases/:id', async (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Unauthorized.' });
+
+  const dashboard = getUserDashboard(user.id);
+  const idx = dashboard.releases.findIndex(r => r.id === req.params.id);
+  if (idx === -1) {
+    return res.status(404).json({ error: 'Release not found.' });
+  }
+  const existing = dashboard.releases[idx];
+  if (existing.userId !== user.id) {
+    return res.status(403).json({ error: 'Forbidden.' });
+  }
+  if (existing.status !== 'Draft') {
+    return res.status(403).json({ error: 'Only Draft releases can be deleted.' });
+  }
+
+  dashboard.releases.splice(idx, 1);
+  await dbSaveDashboard(user.id, dashboard);
+  return res.json({ success: true, message: 'Draft deleted.' });
 });
 
 // Add Label

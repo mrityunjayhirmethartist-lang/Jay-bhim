@@ -1013,8 +1013,10 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
       .filter(r => {
         if (statusFilter === 'pending') {
           if (r.status !== 'Submitted' && r.status !== 'Under Review') return false;
-        } else if (statusFilter === 'published') {
-          if (r.status !== 'Live' && r.status !== 'Published' && r.status !== 'Delivered') return false;
+        } else if (statusFilter === 'published' || statusFilter === 'distributed') {
+          if (r.status !== 'Distributed' && r.status !== 'Live' && r.status !== 'Published' && r.status !== 'Delivered') return false;
+        } else if (statusFilter === 'changes requested' || statusFilter === 'action required') {
+          if (r.status !== 'Changes Requested' && r.status !== 'Action Required') return false;
         } else if (statusFilter !== 'all' && r.status.toLowerCase() !== statusFilter) {
           return false;
         }
@@ -1048,8 +1050,8 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
     const { id } = req.params;
     const { action, reason, notes } = req.body || {};
 
-    if (!['approve', 'reject', 'request_corrections', 'publish'].includes(action)) {
-      return res.status(400).json({ error: 'Action must be approve, publish, reject, or request_corrections.' });
+    if (!['approve', 'reject', 'request_corrections', 'publish', 'mark_distributed'].includes(action)) {
+      return res.status(400).json({ error: 'Action must be approve, publish, mark_distributed, reject, or request_corrections.' });
     }
     if ((action === 'reject' || action === 'request_corrections') && (!reason || !String(reason).trim())) {
       return res.status(400).json({ error: 'A clear reason is required when rejecting or requesting corrections.' });
@@ -1073,24 +1075,31 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
       return res.status(404).json({ error: 'Release not found.' });
     }
 
+    // Security RBAC rule: Admins cannot review or approve their own releases
+    if (ownerUserId === admin.id) {
+      return res.status(403).json({ error: 'Administrators cannot approve, reject, or review their own releases.' });
+    }
+
     foundRelease.lastReviewedAt = new Date().toISOString();
+    foundRelease.reviewedByEmail = admin.email;
     foundRelease.adminReviewNotes = notes || reason || '';
 
     let notifType: 'approved' | 'rejected' | 'changes_requested' = 'approved';
     let notifTitle = 'Release Approved!';
-    let notifMessage = `Your release "${foundRelease.title}" has been approved by Rudraatma Super Admin.`;
+    let notifMessage = `Your release "${foundRelease.title}" has been approved by Rudraatma Admin.`;
 
     if (action === 'approve') {
       foundRelease.status = 'Approved';
       foundRelease.adminRejectReason = undefined;
       foundRelease.adminChangesRequired = undefined;
-    } else if (action === 'publish') {
-      foundRelease.status = 'Live';
-      foundRelease.publishedAt = new Date().toISOString();
+    } else if (action === 'publish' || action === 'mark_distributed') {
+      foundRelease.status = 'Distributed';
+      foundRelease.distributedAt = new Date().toISOString();
+      foundRelease.publishedAt = foundRelease.distributedAt;
       foundRelease.adminRejectReason = undefined;
       foundRelease.adminChangesRequired = undefined;
-      notifTitle = 'Release Published Live!';
-      notifMessage = `Your release "${foundRelease.title}" is now marked Live by Rudraatma Super Admin.`;
+      notifTitle = 'Release Distributed!';
+      notifMessage = `Your release "${foundRelease.title}" is now marked Distributed across streaming platforms.`;
     } else if (action === 'reject') {
       foundRelease.status = 'Rejected';
       foundRelease.adminRejectReason = String(reason).trim();
@@ -1098,10 +1107,10 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
       notifTitle = 'Release Rejected';
       notifMessage = `Your release "${foundRelease.title}" was rejected: ${foundRelease.adminRejectReason}`;
     } else {
-      foundRelease.status = 'Action Required';
+      foundRelease.status = 'Changes Requested';
       foundRelease.adminChangesRequired = String(reason).trim();
       notifType = 'changes_requested';
-      notifTitle = 'Corrections Requested';
+      notifTitle = 'Changes Requested';
       notifMessage = `Corrections required for "${foundRelease.title}": ${foundRelease.adminChangesRequired}`;
     }
 

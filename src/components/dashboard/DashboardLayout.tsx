@@ -175,7 +175,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, titl
             )}
           </button>
 
-          {user?.role === 'admin' && (
+          {(user?.role === 'admin' || user?.role === 'SUPER_ADMIN') && (
             <button
               onClick={() => navigate('/admin')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-300 bg-emerald-950/60 border border-emerald-800/80 rounded-lg hover:bg-emerald-900/60 transition-colors"

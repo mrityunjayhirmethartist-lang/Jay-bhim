@@ -5,6 +5,7 @@ import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import { LabelItem, ArtistProfile, SupportTicket, SmartLink, SmartLinkStores, Release, OtherRequest, TransactionItem, MonthlyRoyalty } from '../../types';
 import { PRICING_PLANS } from '../../data/pricingData';
 import { apiUrl, parseJsonSafe, formatNetworkError } from '../../utils/api';
+import { AdminReleaseManagement } from '../../components/admin/AdminReleaseManagement';
 import {
   Tag,
   Plus,
@@ -3455,13 +3456,6 @@ export const AdminDashboardPage: React.FC = () => {
   // Audit Logs State
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
 
-  // Review Modal State
-  const [reviewModalOpen, setReviewModalOpen] = useState(false);
-  const [selectedRelease, setSelectedRelease] = useState<any>(null);
-  const [reviewAction, setReviewAction] = useState<'approve' | 'request_changes' | 'reject'>('approve');
-  const [adminNotes, setAdminNotes] = useState('');
-  const [adminReason, setAdminReason] = useState('');
-
   // Grant Subscription Modal State
   const [grantModalOpen, setGrantModalOpen] = useState(false);
   const [selectedCustomerForGrant, setSelectedCustomerForGrant] = useState<any>(null);
@@ -3538,7 +3532,7 @@ export const AdminDashboardPage: React.FC = () => {
     fetchAllData();
   }, [token]);
 
-  if (user?.role !== 'admin') {
+  if (user?.role !== 'admin' && user?.role !== 'SUPER_ADMIN') {
     return (
       <div className="min-h-screen bg-[#070b14] text-white flex items-center justify-center p-4">
         <div className="text-center p-8 bg-slate-900 border border-slate-800 rounded-2xl max-w-md">
@@ -3713,34 +3707,6 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  const handleReviewSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedRelease) return;
-
-    const res = await fetch(apiUrl(`/api/admin/releases/${selectedRelease.id}/review`), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({
-        action: reviewAction,
-        notes: adminNotes,
-        reason: adminReason
-      })
-    });
-
-    const data = await res.json();
-    if (res.ok && data.success) {
-      setActionSuccess(data.message);
-      setAllReleases(prev => prev.map(r => r.id === selectedRelease.id ? data.release : r));
-      setTimeout(() => {
-        setReviewModalOpen(false);
-        setSelectedRelease(null);
-        setActionSuccess(null);
-        setAdminNotes('');
-        setAdminReason('');
-      }, 2000);
-    }
-  };
-
   return (
     <div className="min-h-screen bg-[#060912] text-slate-100 font-sans p-6">
       <div className="max-w-7xl mx-auto space-y-8">
@@ -3794,59 +3760,16 @@ export const AdminDashboardPage: React.FC = () => {
         )}
 
         {/* Releases Queue & Approval Desk */}
-        <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-bold text-white font-display">
-              Submitted Releases Queue (Approve / Request Changes / Reject)
-            </h2>
-            <span className="text-xs font-mono text-slate-400">{allReleases.length} releases logged</span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-800 text-slate-400 font-mono text-[11px]">
-                  <th className="pb-3">Title</th>
-                  <th className="pb-3">Artist</th>
-                  <th className="pb-3">UPC</th>
-                  <th className="pb-3">Type</th>
-                  <th className="pb-3">Current Status</th>
-                  <th className="pb-3 text-right">Review Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60 text-slate-300">
-                {allReleases.map((r) => (
-                  <tr key={r.id}>
-                    <td className="py-3 font-semibold text-white">{r.title}</td>
-                    <td className="py-3">{r.artist}</td>
-                    <td className="py-3 font-mono text-[11px]">{r.upc}</td>
-                    <td className="py-3 font-mono text-[11px]">{r.type}</td>
-                    <td className="py-3">
-                      <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                        r.status === 'Approved' ? 'bg-emerald-950 text-emerald-400' :
-                        r.status === 'Action Required' ? 'bg-orange-950 text-orange-400' :
-                        'bg-amber-950 text-amber-400'
-                      }`}>
-                        {r.status}
-                      </span>
-                    </td>
-                    <td className="py-3 text-right">
-                      <button
-                        onClick={() => {
-                          setSelectedRelease(r);
-                          setReviewModalOpen(true);
-                        }}
-                        className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-semibold text-xs"
-                      >
-                        Review Song
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <AdminReleaseManagement
+          releases={allReleases}
+          token={token}
+          currentUserId={user?.id}
+          onReleaseUpdated={updated => {
+            setAllReleases(prev => prev.map(r => (r.id === updated.id ? updated : r)));
+            fetchAllData();
+          }}
+          onRefresh={fetchAllData}
+        />
 
         {/* User Management List */}
         <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 space-y-4">
@@ -4018,102 +3941,6 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
-
-      {/* Review Modal */}
-      {reviewModalOpen && selectedRelease && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm" onClick={() => setReviewModalOpen(false)} />
-          <div className="relative w-full max-w-lg bg-[#0b1120] border border-slate-800 rounded-2xl p-6 shadow-2xl space-y-4">
-            <h2 className="text-base font-bold text-white font-display">
-              Review Release: {selectedRelease.title} ({selectedRelease.artist})
-            </h2>
-
-            {actionSuccess ? (
-              <div className="p-4 bg-emerald-950/60 border border-emerald-800 text-emerald-300 text-xs rounded-lg text-center">
-                {actionSuccess}
-              </div>
-            ) : (
-              <form onSubmit={handleReviewSubmit} className="space-y-4 text-xs">
-                <div>
-                  <label className="block text-slate-300 font-medium mb-1">Select Action *</label>
-                  <div className="grid grid-cols-3 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setReviewAction('approve')}
-                      className={`p-2 rounded-lg border font-semibold ${
-                        reviewAction === 'approve' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-slate-900 border-slate-800 text-slate-400'
-                      }`}
-                    >
-                      Approve Release
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setReviewAction('request_changes')}
-                      className={`p-2 rounded-lg border font-semibold ${
-                        reviewAction === 'request_changes' ? 'bg-amber-600 text-white border-amber-500' : 'bg-slate-900 border-slate-800 text-slate-400'
-                      }`}
-                    >
-                      Request Changes
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setReviewAction('reject')}
-                      className={`p-2 rounded-lg border font-semibold ${
-                        reviewAction === 'reject' ? 'bg-rose-600 text-white border-rose-500' : 'bg-slate-900 border-slate-800 text-slate-400'
-                      }`}
-                    >
-                      Reject Release
-                    </button>
-                  </div>
-                </div>
-
-                {reviewAction === 'approve' && (
-                  <div>
-                    <label className="block text-slate-300 font-medium mb-1">Optional Reviewer Notes</label>
-                    <textarea
-                      value={adminNotes}
-                      onChange={(e) => setAdminNotes(e.target.value)}
-                      rows={3}
-                      placeholder="e.g. Master passed technical inspection. Dispatched to candidate store endpoints."
-                      className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-white"
-                    />
-                  </div>
-                )}
-
-                {(reviewAction === 'request_changes' || reviewAction === 'reject') && (
-                  <div>
-                    <label className="block text-slate-300 font-medium mb-1">Explanation Reason (Mandatory) *</label>
-                    <textarea
-                      value={adminReason}
-                      onChange={(e) => setAdminReason(e.target.value)}
-                      required
-                      rows={3}
-                      placeholder="Explain required artwork/audio revisions or reason for rejection respectfully..."
-                      className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-white"
-                    />
-                  </div>
-                )}
-
-                <div className="pt-2 flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setReviewModalOpen(false)}
-                    className="px-4 py-2 text-slate-400 hover:text-white"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-lg"
-                  >
-                    Save Decision & Dispatch 48h Artist Popup
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 };

@@ -1701,10 +1701,10 @@ export const SuperAdminDashboardPage: React.FC = () => {
                     >
                       <option value="all">All Releases</option>
                       <option value="pending">Pending / Under Review</option>
+                      <option value="changes requested">Changes Requested</option>
                       <option value="approved">Approved</option>
-                      <option value="published">Published / Live</option>
+                      <option value="distributed">Distributed / Live</option>
                       <option value="rejected">Rejected</option>
-                      <option value="action required">Action Required</option>
                       <option value="draft">Draft</option>
                     </select>
                   </div>
@@ -1730,11 +1730,13 @@ export const SuperAdminDashboardPage: React.FC = () => {
                             </div>
                             <span
                               className={`px-2.5 py-0.5 rounded-lg text-[11px] font-medium shrink-0 ${
-                                r.status === 'Approved' || r.status === 'Live' || r.status === 'Published'
+                                r.status === 'Approved' || r.status === 'Distributed' || r.status === 'Live' || r.status === 'Published'
                                   ? 'bg-emerald-500/15 text-emerald-300'
                                   : r.status === 'Rejected'
                                     ? 'bg-rose-500/15 text-rose-300'
-                                    : 'bg-amber-500/15 text-amber-300'
+                                    : r.status === 'Changes Requested' || r.status === 'Action Required'
+                                      ? 'bg-orange-500/15 text-orange-300'
+                                      : 'bg-amber-500/15 text-amber-300'
                               }`}
                             >
                               {r.status}
@@ -2793,9 +2795,9 @@ export const SuperAdminDashboardPage: React.FC = () => {
                     targetType: 'release',
                     targetId: inspectedRelease.id,
                     title: `Request Corrections · ${inspectedRelease.title}`,
-                    explanation: `Marks release "${inspectedRelease.title}" as Action Required with correction notes.`,
+                    explanation: `Marks release "${inspectedRelease.title}" as Changes Requested with correction notes.`,
                     consequences: 'Artist must edit and resubmit metadata/audio before delivery.',
-                    proposedChanges: { releaseId: inspectedRelease.id, newStatus: 'Action Required' },
+                    proposedChanges: { releaseId: inspectedRelease.id, newStatus: 'Changes Requested' },
                     payload: {},
                     requiresReason: true
                   })
@@ -2845,16 +2847,16 @@ export const SuperAdminDashboardPage: React.FC = () => {
                     actionType: 'RELEASE_PUBLISH',
                     targetType: 'release',
                     targetId: inspectedRelease.id,
-                    title: `Publish Release Live · ${inspectedRelease.title}`,
-                    explanation: `Marks release "${inspectedRelease.title}" as Live / Published across the Rudraatma catalog.`,
-                    consequences: 'Updates database status to Live and records publication timestamp.',
-                    proposedChanges: { releaseId: inspectedRelease.id, newStatus: 'Live' },
+                    title: `Mark Distributed · ${inspectedRelease.title}`,
+                    explanation: `Marks release "${inspectedRelease.title}" as Distributed across selected DSP platforms.`,
+                    consequences: 'Updates database status to Distributed and records distribution timestamp.',
+                    proposedChanges: { releaseId: inspectedRelease.id, newStatus: 'Distributed' },
                     payload: {}
                   })
                 }
                 className="h-9 px-4 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] text-xs font-semibold"
               >
-                Publish Live
+                Mark Distributed
               </button>
             </div>
           </div>

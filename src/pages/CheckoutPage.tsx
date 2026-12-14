@@ -236,7 +236,7 @@ export const CheckoutPage: React.FC = () => {
           currency: orderData.currency || 'INR',
           name: 'Rudraatma Music',
           description: `${selectedPlan.name} – ${selectedPlan.type === 'one-time' ? 'One-time Release' : 'Music Distribution'}`,
-          image: '/logo.png',
+          image: '/assets/aistudio/logo-profile-square_aa7b5441.png',
           order_id: orderData.orderId,
           prefill: {
             name: user.fullName,

@@ -118,7 +118,7 @@ export const DashboardOverviewPage: React.FC = () => {
   }, [token]);
 
   const approvedCatalogCount = releases.filter(
-    r => r.status === 'Approved' || r.status === 'Live'
+    r => r.status === 'Approved' || r.status === 'Distributed' || r.status === 'Live'
   ).length;
 
   const profileStatus = eligibility?.profileStatus || user?.artistProfileStatus || 'Incomplete';
@@ -483,14 +483,18 @@ export const DashboardOverviewPage: React.FC = () => {
                       <td className="py-3">
                         <span
                           className={`text-[11px] font-semibold ${
-                            r.status === 'Approved' || r.status === 'Live'
+                            r.status === 'Approved' || r.status === 'Distributed' || r.status === 'Live'
                               ? 'text-emerald-400'
                               : r.status === 'Submitted' || r.status === 'Under Review'
                                 ? 'text-amber-400'
-                                : 'text-rose-400'
+                                : r.status === 'Changes Requested' || r.status === 'Action Required'
+                                  ? 'text-orange-400'
+                                  : r.status === 'Draft'
+                                    ? 'text-slate-400'
+                                    : 'text-rose-400'
                           }`}
                         >
-                          {r.status}
+                          {r.status === 'Submitted' ? 'Under Review' : r.status === 'Action Required' ? 'Changes Requested' : r.status}
                         </span>
                       </td>
                       <td className="py-3 text-right">

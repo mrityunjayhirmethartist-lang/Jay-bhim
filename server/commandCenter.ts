@@ -1242,24 +1242,29 @@ export function registerCommandCenterRoutes(
           }
         }
         if (!foundRelease || !ownerUserId || !ownerDash) throw new Error('Target release not found.');
+        if (ownerUserId === admin.id) {
+          throw new Error('Administrators cannot approve, reject, or review their own releases.');
+        }
         const reason = String(payload.reason || '').trim();
         if ((actionType === 'RELEASE_REJECT' || actionType === 'RELEASE_REQUEST_CORRECTIONS') && !reason) {
           throw new Error('A clear reason is required when rejecting or requesting corrections.');
         }
 
         foundRelease.lastReviewedAt = new Date().toISOString();
+        foundRelease.reviewedByEmail = admin.email;
         if (actionType === 'RELEASE_APPROVE') {
           foundRelease.status = 'Approved';
           foundRelease.adminRejectReason = undefined;
           foundRelease.adminChangesRequired = undefined;
         } else if (actionType === 'RELEASE_PUBLISH') {
-          foundRelease.status = 'Live';
-          foundRelease.publishedAt = new Date().toISOString();
+          foundRelease.status = 'Distributed';
+          foundRelease.distributedAt = new Date().toISOString();
+          foundRelease.publishedAt = foundRelease.distributedAt;
         } else if (actionType === 'RELEASE_REJECT') {
           foundRelease.status = 'Rejected';
           foundRelease.adminRejectReason = reason;
         } else {
-          foundRelease.status = 'Action Required';
+          foundRelease.status = 'Changes Requested';
           foundRelease.adminChangesRequired = reason;
         }
         await deps.dbSaveDashboard(ownerUserId, ownerDash);
@@ -1267,7 +1272,7 @@ export function registerCommandCenterRoutes(
           id: 'notif_' + Date.now() + '_' + crypto.randomBytes(3).toString('hex'),
           recipient_user_id: ownerUserId,
           release_id: foundRelease.id,
-          notification_type: foundRelease.status === 'Rejected' ? 'rejected' : foundRelease.status === 'Action Required' ? 'changes_requested' : 'approved',
+          notification_type: foundRelease.status === 'Rejected' ? 'rejected' : foundRelease.status === 'Changes Requested' ? 'changes_requested' : 'approved',
           title: `Release ${foundRelease.status}`,
           message: `Your release "${foundRelease.title}" is now ${foundRelease.status}.`,
           admin_reason: reason,

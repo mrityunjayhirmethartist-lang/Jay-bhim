@@ -1,15 +1,20 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useRouter } from '../../context/RouterContext';
 import { useAuth } from '../../context/AuthContext';
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
-import { Release, ReleaseTrack, UploadEligibilityReport } from '../../types';
+import {
+  Release,
+  ReleaseArtistEntry,
+  ReleaseStatus,
+  ReleaseTrack,
+  UploadEligibilityReport
+} from '../../types';
 import { apiUrl } from '../../utils/api';
 import { ReleaseAiTracker } from '../../components/dashboard/ReleaseAiTracker';
 import {
   inspectAudioFile,
   inspectImageFile,
   formatFileSize,
-  formatDuration,
   AudioInspectionResult,
   ArtworkInspectionResult
 } from '../../utils/audioInspector';
@@ -17,7 +22,6 @@ import {
   Disc3,
   Plus,
   Search,
-  Filter,
   CheckCircle2,
   Clock,
   AlertTriangle,
@@ -29,1744 +33,2778 @@ import {
   Image as ImageIcon,
   ShieldCheck,
   Calendar,
-  Layers,
-  Smartphone,
   Trash2,
   RefreshCw,
-  Play,
-  Pause,
-  Eye,
   Check,
   AlertCircle,
-  ExternalLink,
   Save,
   Music,
-  Sliders,
-  Sparkles
+  User as UserIcon,
+  Globe,
+  ClipboardCheck,
+  Send,
+  Edit3,
+  Sparkles,
+  ExternalLink,
+  ChevronUp,
+  ChevronDown,
+  Radio
 } from 'lucide-react';
 
+const GENRE_SUBGENRES: Record<string, string[]> = {
+  Pop: ['Indie Pop', 'Synth-Pop', 'Electro Pop', 'Dance Pop', 'Desi Pop', 'Acoustic Pop'],
+  'Hip-Hop / Rap': ['Desi Hip-Hop', 'Trap', 'Boom Bap', 'Melodic Rap', 'Lo-Fi Hip-Hop', 'Conscious Rap'],
+  'Electronic / Dance': ['House', 'Deep House', 'Tech House', 'EDM', 'Melodic Techno', 'Drum & Bass', 'Future Bass'],
+  'R&B / Soul': ['Contemporary R&B', 'Neo-Soul', 'Alternative R&B', 'Soul', 'Quiet Storm'],
+  'Indie / Alternative': ['Indie Rock', 'Indie Folk', 'Dream Pop', 'Bedroom Pop', 'Shoegaze'],
+  Rock: ['Alternative Rock', 'Hard Rock', 'Acoustic Rock', 'Soft Rock', 'Progressive Rock'],
+  'Bollywood / Indian Film': ['Romantic', 'Sad / Soulful', 'Dance / Party', 'Sufi Fusion', 'Retro'],
+  Punjabi: ['Punjabi Pop', 'Punjabi Hip-Hop', 'Bhangra', 'Folk Fusion'],
+  'Devotional / Spiritual': ['Bhajan', 'Kirtan', 'Mantra', 'Sufi', 'Gospel', 'Meditation'],
+  'Classical / Instrumental': ['Hindustani Classical', 'Carnatic Classical', 'Fusion Instrumental', 'Ambient', 'Piano'],
+  'Folk / Regional': ['Rajasthani Folk', 'Bhojpuri', 'Haryanvi', 'Marathi', 'Tamil', 'Telugu', 'Bengali'],
+  'Lo-Fi / Chill': ['Chillhop', 'Study Beats', 'Ambient Lo-Fi', 'Slowed & Reverb']
+};
+
+const TRACK_VERSIONS = [
+  'Original Mix',
+  'Radio Edit',
+  'Acoustic Version',
+  'Instrumental',
+  'Remix',
+  'Extended Mix',
+  'Unplugged',
+  'Live Version',
+  'Slowed & Reverb',
+  'Clean Edit'
+];
+
+const LANGUAGES = [
+  'Hindi',
+  'English',
+  'Punjabi',
+  'Tamil',
+  'Telugu',
+  'Marathi',
+  'Bengali',
+  'Gujarati',
+  'Kannada',
+  'Malayalam',
+  'Bhojpuri',
+  'Rajasthani',
+  'Urdu',
+  'Sanskrit',
+  'Instrumental (No Lyrics)',
+  'Other'
+];
+
+const TIME_ZONES = [
+  'Listener Local Time',
+  'UTC (Coordinated Universal Time)',
+  'Asia/Kolkata (IST, UTC+05:30)',
+  'America/New_York (EST/EDT)',
+  'America/Los_Angeles (PST/PDT)',
+  'Europe/London (GMT/BST)',
+  'Asia/Dubai (GST, UTC+04:00)'
+];
+
+export const DISTRIBUTION_PLATFORMS = [
+  { id: 'Spotify', name: 'Spotify', category: 'Global Streaming', essential: true },
+  { id: 'Apple Music', name: 'Apple Music', category: 'Global Streaming', essential: true },
+  { id: 'YouTube Music', name: 'YouTube Music', category: 'Video & Streaming', essential: true },
+  { id: 'Amazon Music', name: 'Amazon Music', category: 'Global Streaming', essential: true },
+  { id: 'Deezer', name: 'Deezer', category: 'Global Streaming', essential: true },
+  { id: 'JioSaavn', name: 'JioSaavn', category: 'India & South Asia', essential: false },
+  { id: 'Wynk Music', name: 'Wynk Music', category: 'India & South Asia', essential: false },
+  { id: 'Gaana', name: 'Gaana', category: 'India & South Asia', essential: false },
+  { id: 'Tidal', name: 'Tidal', category: 'Hi-Res Lossless', essential: false },
+  { id: 'Instagram / Meta', name: 'Instagram & Facebook Audio', category: 'Social & Short Video', essential: false }
+];
+
+const STEPS = [
+  { num: 1, title: 'Metadata', subtitle: 'Artwork, credits & genre', icon: Disc3 },
+  { num: 2, title: 'Artist Info', subtitle: 'Profiles, bios & links', icon: UserIcon },
+  { num: 3, title: 'Audio & Sound', subtitle: 'Masters & tracklist', icon: Music },
+  { num: 4, title: 'Release & DSPs', subtitle: 'Dates & platforms', icon: Globe },
+  { num: 5, title: 'Final Review', subtitle: 'Checklist & summary', icon: ClipboardCheck },
+  { num: 6, title: 'Submit', subtitle: 'Send for review', icon: Send }
+];
+
+export function normalizeDisplayStatus(status: string): ReleaseStatus {
+  if (status === 'Submitted') return 'Under Review';
+  if (status === 'Action Required') return 'Changes Requested';
+  if (status === 'Live' || status === 'Delivered') return 'Distributed';
+  return (status as ReleaseStatus) || 'Draft';
+}
+
+export function getStatusBadgeStyle(status: string): { label: string; className: string } {
+  const s = normalizeDisplayStatus(status);
+  switch (s) {
+    case 'Approved':
+      return { label: 'Approved', className: 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30' };
+    case 'Distributed':
+      return { label: 'Distributed', className: 'bg-lime-500/15 text-lime-300 border border-lime-500/30' };
+    case 'Under Review':
+      return { label: 'Under Review', className: 'bg-amber-500/15 text-amber-300 border border-amber-500/30' };
+    case 'Changes Requested':
+      return { label: 'Changes Requested', className: 'bg-orange-500/15 text-orange-300 border border-orange-500/30' };
+    case 'Rejected':
+      return { label: 'Rejected', className: 'bg-rose-500/15 text-rose-300 border border-rose-500/30' };
+    default:
+      return { label: s || 'Draft', className: 'bg-slate-800 text-slate-300 border border-slate-700' };
+  }
+}
+
+interface TrackFormState extends ReleaseTrack {
+  localId: string;
+  uploading?: boolean;
+  uploadProgress?: number;
+  uploadError?: string | null;
+  inspection?: AudioInspectionResult | null;
+}
+
+const createEmptyTrack = (trackNumber: number, primaryArtist: string, language: string): TrackFormState => ({
+  localId: `trk-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+  trackNumber,
+  title: '',
+  version: 'Original Mix',
+  isrc: '',
+  primaryArtist: primaryArtist || '',
+  featuredArtists: '',
+  composer: '',
+  lyricist: '',
+  producer: '',
+  language: language || 'Hindi',
+  duration: '',
+  audioFileName: '',
+  audioFileUrl: '',
+  explicit: false,
+  uploading: false,
+  uploadProgress: 0,
+  uploadError: null,
+  inspection: null
+});
+
+const createArtistEntry = (role: string, name = ''): ReleaseArtistEntry => ({
+  id: `art-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+  role,
+  name,
+  spotifyProfile: '',
+  appleMusicProfile: '',
+  biography: '',
+  imageUrl: '',
+  socialLinks: {
+    instagram: '',
+    youtube: '',
+    twitter: '',
+    website: ''
+  }
+});
+
 export const ReleasesPage: React.FC = () => {
-  const { path, navigate } = useRouter();
+  const { path, navigate, queryParam } = useRouter();
   const { token, user } = useAuth();
 
-  const isNewRoute = path === '/dashboard/releases/new';
+  const editMatch = path.match(/^\/dashboard\/releases\/edit\/([^/]+)$/);
   const detailMatch = path.match(/^\/dashboard\/releases\/([^/]+)$/);
-  const selectedReleaseId = detailMatch && detailMatch[1] !== 'new' ? detailMatch[1] : null;
+  const isNewRoute = path === '/dashboard/releases/new' || Boolean(editMatch);
+  const editReleaseId = editMatch?.[1] || queryParam('draftId') || null;
+  const selectedReleaseId = !isNewRoute && detailMatch && detailMatch[1] !== 'new' ? detailMatch[1] : null;
 
+  // Catalog State
   const [releases, setReleases] = useState<Release[]>([]);
   const [loading, setLoading] = useState(true);
   const [eligibility, setEligibility] = useState<UploadEligibilityReport | null>(null);
   const [dataUnavailable, setDataUnavailable] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('All');
+  const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null);
 
-  // Form State
-  const [step, setStep] = useState(1);
-  const [releaseType, setReleaseType] = useState<'Single' | 'EP' | 'Album'>('Single');
+  // Wizard Navigation & Submission State
+  const [step, setStep] = useState<number>(1);
+  const [draftId, setDraftId] = useState<string | null>(null);
+  const [loadedDraftId, setLoadedDraftId] = useState<string | null>(null);
+  const [clientSubmissionToken, setClientSubmissionToken] = useState<string>(
+    () => `subtok_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+  );
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [draftStatusMsg, setDraftStatusMsg] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submittedRelease, setSubmittedRelease] = useState<Release | null>(null);
+  const submitLockRef = useRef(false);
 
-  // Audio Upload & Inspection State
-  const audioFileInputRef = useRef<HTMLInputElement>(null);
-  const [audioFile, setAudioFile] = useState<File | null>(null);
-  const [audioFileName, setAudioFileName] = useState<string>('');
-  const [audioFileUrl, setAudioFileUrl] = useState<string>('');
-  const [audioAnalysis, setAudioAnalysis] = useState<AudioInspectionResult | null>(null);
-  const [audioUploading, setAudioUploading] = useState(false);
-  const [audioUploadProgress, setAudioUploadProgress] = useState(0);
-  const [audioError, setAudioError] = useState<string | null>(null);
-
-  // Artwork Upload & Inspection State
+  // Step 1 – Metadata State
   const artworkFileInputRef = useRef<HTMLInputElement>(null);
-  const [artworkFile, setArtworkFile] = useState<File | null>(null);
   const [artworkUrl, setArtworkUrl] = useState<string>('');
   const [artworkAnalysis, setArtworkAnalysis] = useState<ArtworkInspectionResult | null>(null);
   const [artworkUploading, setArtworkUploading] = useState(false);
   const [artworkUploadProgress, setArtworkUploadProgress] = useState(0);
   const [artworkError, setArtworkError] = useState<string | null>(null);
 
-  // Metadata
   const [title, setTitle] = useState('');
   const [version, setVersion] = useState('');
-  const [primaryArtist, setPrimaryArtist] = useState(user?.fullName || '');
-  const [featuredArtists, setFeaturedArtists] = useState('');
-  const [language, setLanguage] = useState('Hindi');
+  const [aiContentDeclaration, setAiContentDeclaration] = useState<'No AI' | 'Partially AI' | 'Entirely AI'>('No AI');
+  const [primaryArtistsInput, setPrimaryArtistsInput] = useState(user?.fullName || '');
+  const [featuringArtistsInput, setFeaturingArtistsInput] = useState('');
+  const [isVariousArtists, setIsVariousArtists] = useState(false);
   const [primaryGenre, setPrimaryGenre] = useState('Pop');
-  const [secondaryGenre, setSecondaryGenre] = useState('Folk / Devotional');
-  const [releaseDate, setReleaseDate] = useState(() => {
-    const d = new Date(Date.now() + 14 * 86400000);
-    return d.toISOString().split('T')[0];
-  });
-  const [isExplicit, setIsExplicit] = useState(false);
-  const [composer, setComposer] = useState('');
-  const [lyricist, setLyricist] = useState('');
-  const [producer, setProducer] = useState('');
-  const [musicDirector, setMusicDirector] = useState('');
-  const [isrcCode, setIsrcCode] = useState('');
-  const [upcCode, setUpcCode] = useState('');
-  const [lyrics, setLyrics] = useState('');
-  const [lyricsFileUrl, setLyricsFileUrl] = useState('');
-
-  // Rights & Label
+  const [secondaryGenre, setSecondaryGenre] = useState('Indie Pop');
   const [labelName, setLabelName] = useState('Independent / Self-Released');
-  const [copyrightOwner, setCopyrightOwner] = useState(user?.fullName || '');
-  const [copyrightYear, setCopyrightYear] = useState(new Date().getFullYear());
-  const [recordingOwner, setRecordingOwner] = useState(user?.fullName || '');
+  const [releaseType, setReleaseType] = useState<'Single' | 'EP' | 'Album'>('Single');
+  const [language, setLanguage] = useState('Hindi');
+  const defaultFutureDate = useMemo(() => new Date(Date.now() + 14 * 86400000).toISOString().split('T')[0], []);
+  const [releaseDate, setReleaseDate] = useState(defaultFutureDate);
+  const [productionYear, setProductionYear] = useState<number>(new Date().getFullYear());
+  const [pLine, setPLine] = useState(`℗ ${new Date().getFullYear()} ${user?.fullName || 'Artist'}`);
+  const [cLine, setCLine] = useState(`© ${new Date().getFullYear()} Independent / Self-Released`);
+  const [catalogNumber, setCatalogNumber] = useState('');
+  const [upcCode, setUpcCode] = useState('');
+
+  // Step 2 – Artist Information State
+  const [artistEntries, setArtistEntries] = useState<ReleaseArtistEntry[]>(() => [
+    createArtistEntry('Primary Artist', user?.fullName || '')
+  ]);
+  const [uploadingArtistIdx, setUploadingArtistIdx] = useState<number | null>(null);
+  const [artistUploadError, setArtistUploadError] = useState<string | null>(null);
+
+  // Step 3 – Audio & Sound (Multi-Track)
+  const [tracks, setTracks] = useState<TrackFormState[]>(() => [
+    createEmptyTrack(1, user?.fullName || '', 'Hindi')
+  ]);
+
+  // Step 4 – Release Date & Distribution
+  const [originalReleaseDate, setOriginalReleaseDate] = useState(defaultFutureDate);
+  const [digitalReleaseDate, setDigitalReleaseDate] = useState(defaultFutureDate);
+  const [preOrderDate, setPreOrderDate] = useState('');
+  const [timeZone, setTimeZone] = useState('Listener Local Time');
   const [territories, setTerritories] = useState('Worldwide');
+  const [distributionPlatforms, setDistributionPlatforms] = useState<string[]>([
+    'Spotify',
+    'Apple Music',
+    'YouTube Music',
+    'Amazon Music',
+    'Deezer'
+  ]);
+
+  // Step 6 – Final Rights Confirmation
   const [rightsConfirmed, setRightsConfirmed] = useState(false);
-  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [originalityConfirmed, setOriginalityConfirmed] = useState(false);
   const [usesSamples, setUsesSamples] = useState(false);
   const [sampleLicenseConfirmed, setSampleLicenseConfirmed] = useState(false);
   const [isRemix, setIsRemix] = useState(false);
   const [remixPermissionConfirmed, setRemixPermissionConfirmed] = useState(false);
   const [isCoverSong, setIsCoverSong] = useState(false);
   const [coverLicenseConfirmed, setCoverLicenseConfirmed] = useState(false);
-  const [hasCollaborators, setHasCollaborators] = useState(false);
-  const [collaborationConfirmed, setCollaborationConfirmed] = useState(false);
 
-  // Submission / Draft states
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [savingDraft, setSavingDraft] = useState(false);
-  const [submissionSuccess, setSubmissionSuccess] = useState<{ id: string; status: string } | null>(null);
-  const [previewModalOpen, setPreviewModalOpen] = useState(false);
-
-  // Audio preview player state
-  const [isPlaying, setIsPlaying] = useState(false);
-  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  // Fetch catalog & eligibility
+  const fetchReleasesAndEligibility = async () => {
+    if (!token) return;
+    setLoading(true);
+    setDataUnavailable(false);
+    try {
+      const res = await fetch(apiUrl('/api/dashboard/data'), {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const d = await res.json().catch(() => ({}));
+      if (res.status === 503 || d.dataUnavailable) {
+        setDataUnavailable(true);
+        return;
+      }
+      if (res.ok) {
+        setReleases(d.releases || []);
+        setEligibility(d.eligibility || null);
+      }
+    } catch {
+      setDataUnavailable(true);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchReleases = async () => {
-      if (!token) return;
-      setDataUnavailable(false);
-      try {
-        const [dataRes, eligRes] = await Promise.all([
-          fetch(apiUrl('/api/dashboard/data'), { headers: { Authorization: `Bearer ${token}` } }),
-          fetch(apiUrl('/api/dashboard/upload-eligibility'), { headers: { Authorization: `Bearer ${token}` } })
-        ]);
-        if (dataRes.status === 503) {
-          setDataUnavailable(true);
-        } else if (dataRes.ok) {
-          const data = await dataRes.json();
-          setReleases(data.releases || []);
-          if (data.eligibility) setEligibility(data.eligibility);
-        }
-        if (eligRes.ok) {
-          const eligData = await eligRes.json();
-          if (eligData.eligibility) setEligibility(eligData.eligibility);
-        }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchReleases();
+    fetchReleasesAndEligibility();
   }, [token]);
 
-  const activeRelease = selectedReleaseId ? releases.find(r => r.id === selectedReleaseId) : null;
+  // Reset form cleanly when starting fresh /dashboard/releases/new without editReleaseId
+  const resetWizardState = () => {
+    setStep(1);
+    setDraftId(null);
+    setLoadedDraftId(null);
+    setSubmittedRelease(null);
+    setSubmitError(null);
+    setDraftStatusMsg(null);
+    setClientSubmissionToken(`subtok_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`);
+    setArtworkUrl('');
+    setArtworkAnalysis(null);
+    setArtworkError(null);
+    setTitle('');
+    setVersion('');
+    setAiContentDeclaration('No AI');
+    setPrimaryArtistsInput(user?.fullName || '');
+    setFeaturingArtistsInput('');
+    setIsVariousArtists(false);
+    setPrimaryGenre('Pop');
+    setSecondaryGenre('Indie Pop');
+    setLabelName('Independent / Self-Released');
+    setReleaseType('Single');
+    setLanguage('Hindi');
+    setReleaseDate(defaultFutureDate);
+    setProductionYear(new Date().getFullYear());
+    setPLine(`℗ ${new Date().getFullYear()} ${user?.fullName || 'Artist'}`);
+    setCLine(`© ${new Date().getFullYear()} Independent / Self-Released`);
+    setCatalogNumber('');
+    setUpcCode('');
+    setArtistEntries([createArtistEntry('Primary Artist', user?.fullName || '')]);
+    setTracks([createEmptyTrack(1, user?.fullName || '', 'Hindi')]);
+    setOriginalReleaseDate(defaultFutureDate);
+    setDigitalReleaseDate(defaultFutureDate);
+    setPreOrderDate('');
+    setTimeZone('Listener Local Time');
+    setTerritories('Worldwide');
+    setDistributionPlatforms(['Spotify', 'Apple Music', 'YouTube Music', 'Amazon Music', 'Deezer']);
+    setRightsConfirmed(false);
+    setOriginalityConfirmed(false);
+    setUsesSamples(false);
+    setSampleLicenseConfirmed(false);
+    setIsRemix(false);
+    setRemixPermissionConfirmed(false);
+    setIsCoverSong(false);
+    setCoverLicenseConfirmed(false);
+  };
 
-  const filteredReleases = releases.filter(r => {
-    const matchesSearch = r.title.toLowerCase().includes(search.toLowerCase()) || r.artist.toLowerCase().includes(search.toLowerCase());
-    const matchesStatus = statusFilter === 'All' || r.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
-
-  // Handle Real Audio File Selection from Phone/Device
-  const handleAudioSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setAudioError(null);
-
-    // Validate extension
-    const ext = file.name.split('.').pop()?.toLowerCase();
-    if (ext !== 'mp3' && ext !== 'wav') {
-      setAudioError('Unsupported format. Please select only an uncompressed .wav or high-bitrate .mp3 audio file from your device.');
-      return;
-    }
-
-    if (file.size > 150 * 1024 * 1024) {
-      setAudioError(`File size (${formatFileSize(file.size)}) exceeds the maximum allowed upload limit of 150 MB.`);
-      return;
-    }
-
-    setAudioFile(file);
-    setAudioFileName(file.name);
-    setAudioUploading(true);
-    setAudioUploadProgress(20);
-
-    try {
-      // Step A: Inspect audio properties client-side (real sample rate, channels, bit depth, bitrate, duration)
-      const analysis = await inspectAudioFile(file);
-      setAudioAnalysis(analysis);
-      setAudioUploadProgress(50);
-
-      // Step B: Upload file via multipart FormData to backend
-      const formData = new FormData();
-      formData.append('audioFile', file);
-
-      const res = await fetch(apiUrl('/api/dashboard/upload/audio'), {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`
-        },
-        body: formData
-      });
-
-      setAudioUploadProgress(85);
-      const data = await res.json();
-
-      if (res.ok && data.success) {
-        setAudioFileUrl(data.fileUrl);
-        setAudioUploadProgress(100);
-      } else {
-        setAudioError(data.error || 'Server rejected the audio file.');
+  // Load existing Draft or Changes Requested release into Wizard when editReleaseId is present
+  useEffect(() => {
+    if (!isNewRoute) return;
+    if (!editReleaseId) {
+      if (loadedDraftId !== null) {
+        resetWizardState();
       }
-    } catch (err: any) {
-      setAudioError(err.message || 'Failed to analyze and upload the audio file.');
-    } finally {
-      setAudioUploading(false);
+      return;
+    }
+    if (loadedDraftId === editReleaseId) return;
+
+    const localMatch = releases.find(r => r.id === editReleaseId);
+    const hydrateFromRelease = (rel: Release) => {
+      setDraftId(rel.id);
+      setLoadedDraftId(rel.id);
+      setSubmittedRelease(null);
+      setSubmitError(null);
+      setArtworkUrl(rel.artworkUrl || rel.coverUrl || '');
+      setTitle(rel.title === 'Untitled Draft' ? '' : rel.title || '');
+      setVersion(rel.version || '');
+      setAiContentDeclaration(rel.aiContentDeclaration || 'No AI');
+      setPrimaryArtistsInput(rel.artist || '');
+      setFeaturingArtistsInput(rel.featuredArtists || '');
+      setIsVariousArtists(Boolean(rel.isVariousArtists));
+      setPrimaryGenre(rel.primaryGenre || 'Pop');
+      setSecondaryGenre(rel.secondaryGenre || '');
+      setLabelName(rel.label || 'Independent / Self-Released');
+      setReleaseType(rel.type || 'Single');
+      setLanguage(rel.language || 'Hindi');
+      const rDate = rel.digitalReleaseDate || rel.releaseDate || defaultFutureDate;
+      setReleaseDate(rDate);
+      setOriginalReleaseDate(rel.originalReleaseDate || rDate);
+      setDigitalReleaseDate(rel.digitalReleaseDate || rDate);
+      setPreOrderDate(rel.preOrderDate || '');
+      setTimeZone(rel.timeZone || 'Listener Local Time');
+      setTerritories(rel.territories || 'Worldwide');
+      setDistributionPlatforms(
+        Array.isArray(rel.distributionPlatforms) && rel.distributionPlatforms.length > 0
+          ? rel.distributionPlatforms
+          : ['Spotify', 'Apple Music', 'YouTube Music', 'Amazon Music', 'Deezer']
+      );
+      const yr = rel.productionYear || rel.copyrightYear || new Date().getFullYear();
+      setProductionYear(yr);
+      setPLine(rel.pLine || (rel.recordingOwner ? `℗ ${yr} ${rel.recordingOwner}` : ''));
+      setCLine(rel.cLine || (rel.copyrightOwner ? `© ${yr} ${rel.copyrightOwner}` : ''));
+      setCatalogNumber(rel.catalogNumber || '');
+      setUpcCode(rel.upc || '');
+
+      const primaryEntries = rel.artistDetails?.primaryArtists || [];
+      const featuredEntries = rel.artistDetails?.featuredArtists || [];
+      const combinedEntries = [...primaryEntries, ...featuredEntries];
+      setArtistEntries(
+        combinedEntries.length > 0
+          ? combinedEntries
+          : [createArtistEntry('Primary Artist', rel.artist || user?.fullName || '')]
+      );
+
+      if (Array.isArray(rel.tracks) && rel.tracks.length > 0) {
+        setTracks(
+          rel.tracks.map((tr, i) => ({
+            ...tr,
+            localId: `trk-${rel.id}-${i}`,
+            version: tr.version || 'Original Mix',
+            language: tr.language || rel.language || 'Hindi',
+            uploading: false,
+            uploadProgress: tr.audioFileUrl ? 100 : 0,
+            uploadError: null,
+            inspection: null
+          }))
+        );
+      } else {
+        setTracks([createEmptyTrack(1, rel.artist || '', rel.language || 'Hindi')]);
+      }
+      setRightsConfirmed(Boolean(rel.rightsConfirmed));
+      setOriginalityConfirmed(Boolean(rel.rightsConfirmed));
+      setUsesSamples(Boolean(rel.rightsDeclarations?.usesSamples));
+      setSampleLicenseConfirmed(Boolean(rel.rightsDeclarations?.sampleLicenseConfirmed));
+      setIsRemix(Boolean(rel.rightsDeclarations?.isRemix));
+      setRemixPermissionConfirmed(Boolean(rel.rightsDeclarations?.remixPermissionConfirmed));
+      setIsCoverSong(Boolean(rel.rightsDeclarations?.isCoverSong));
+      setCoverLicenseConfirmed(Boolean(rel.rightsDeclarations?.coverLicenseConfirmed));
+    };
+
+    if (localMatch) {
+      hydrateFromRelease(localMatch);
+    } else if (token) {
+      fetch(apiUrl(`/api/dashboard/releases/${editReleaseId}`), {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+        .then(r => r.json())
+        .then(d => {
+          if (d.release) hydrateFromRelease(d.release);
+        })
+        .catch(() => {});
+    }
+  }, [isNewRoute, editReleaseId, releases, loadedDraftId, token]);
+
+  // Keep primary genre & subgenre consistent
+  const availableSubgenres = GENRE_SUBGENRES[primaryGenre] || ['General'];
+  useEffect(() => {
+    if (availableSubgenres.length > 0 && !availableSubgenres.includes(secondaryGenre)) {
+      setSecondaryGenre(availableSubgenres[0]);
+    }
+  }, [primaryGenre]);
+
+  // Checklist & Completion Calculation (Live across Steps 1–6)
+  const checklistItems = useMemo(() => {
+    const artworkDone = Boolean(artworkUrl.trim());
+    const titleDone = Boolean(title.trim());
+    const artistDone =
+      Boolean(primaryArtistsInput.trim()) &&
+      artistEntries.some(a => Boolean(a.name.trim()));
+    const genreDone = Boolean(primaryGenre.trim());
+    const audioFilesDone =
+      tracks.length > 0 && tracks.every(t => Boolean(t.audioFileUrl && t.audioFileUrl.trim()));
+    const trackInfoDone =
+      tracks.length > 0 &&
+      tracks.every(
+        t =>
+          Boolean(t.title.trim()) &&
+          Boolean(t.primaryArtist.trim() || primaryArtistsInput.trim()) &&
+          Boolean(t.composer.trim()) &&
+          Boolean(t.lyricist.trim())
+      );
+    const copyrightDone = Boolean(pLine.trim()) && Boolean(cLine.trim()) && Number(productionYear) >= 1900;
+    const releaseDateDone = Boolean((digitalReleaseDate || releaseDate).trim());
+    const platformsDone = distributionPlatforms.length > 0;
+    const allCompleted =
+      artworkDone &&
+      titleDone &&
+      artistDone &&
+      genreDone &&
+      audioFilesDone &&
+      trackInfoDone &&
+      copyrightDone &&
+      releaseDateDone &&
+      platformsDone;
+
+    return [
+      { key: 'artwork', label: 'Cover Artwork Uploaded', ok: artworkDone, fixStep: 1 },
+      { key: 'title', label: 'Release Title Completed', ok: titleDone, fixStep: 1 },
+      { key: 'artist', label: 'Artist Information Completed', ok: artistDone, fixStep: 2 },
+      { key: 'genre', label: 'Genre Selected', ok: genreDone, fixStep: 1 },
+      { key: 'audio', label: 'Audio Files Uploaded', ok: audioFilesDone, fixStep: 3 },
+      { key: 'tracks', label: 'Track Information Completed', ok: trackInfoDone, fixStep: 3 },
+      { key: 'copyright', label: 'Copyright Information Completed', ok: copyrightDone, fixStep: 1 },
+      { key: 'date', label: 'Release Date Selected', ok: releaseDateDone, fixStep: 4 },
+      { key: 'platforms', label: 'Distribution Platforms Selected', ok: platformsDone, fixStep: 4 },
+      { key: 'all', label: 'All Required Fields Completed', ok: allCompleted, fixStep: 5 }
+    ];
+  }, [
+    artworkUrl,
+    title,
+    primaryArtistsInput,
+    artistEntries,
+    primaryGenre,
+    tracks,
+    pLine,
+    cLine,
+    productionYear,
+    digitalReleaseDate,
+    releaseDate,
+    distributionPlatforms
+  ]);
+
+  const completionPercent = useMemo(() => {
+    const coreChecks = checklistItems.slice(0, 9);
+    const passed = coreChecks.filter(c => c.ok).length;
+    return Math.round((passed / coreChecks.length) * 100);
+  }, [checklistItems]);
+
+  const allChecklistReady = checklistItems.every(c => c.ok);
+
+  // Sync primary artist convenience helper when moving Step 1 -> Step 2 / Step 3
+  const syncArtistToDependentSteps = () => {
+    const cleanPrimary = primaryArtistsInput.trim();
+    if (cleanPrimary) {
+      setArtistEntries(prev => {
+        if (prev.length === 0) return [createArtistEntry('Primary Artist', cleanPrimary)];
+        if (!prev[0].name.trim()) {
+          return [{ ...prev[0], name: cleanPrimary }, ...prev.slice(1)];
+        }
+        return prev;
+      });
+      setTracks(prev =>
+        prev.map(t => ({
+          ...t,
+          primaryArtist: t.primaryArtist.trim() ? t.primaryArtist : cleanPrimary
+        }))
+      );
+    }
+    if (featuringArtistsInput.trim()) {
+      setArtistEntries(prev => {
+        const hasFeatured = prev.some(a => a.role === 'Featured Artist' && a.name.trim());
+        if (!hasFeatured) {
+          return [...prev, createArtistEntry('Featured Artist', featuringArtistsInput.trim())];
+        }
+        return prev;
+      });
     }
   };
 
-  const handleRemoveAudio = () => {
-    setAudioFile(null);
-    setAudioFileName('');
-    setAudioFileUrl('');
-    setAudioAnalysis(null);
-    setAudioError(null);
-    setAudioUploadProgress(0);
-    if (audioFileInputRef.current) audioFileInputRef.current.value = '';
-    if (isPlaying && audioPlayerRef.current) {
-      audioPlayerRef.current.pause();
-      setIsPlaying(false);
-    }
-  };
-
-  // Handle Real Cover Artwork Selection from Phone/Device
+  // Artwork Upload Handler
   const handleArtworkSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
     setArtworkError(null);
-
-    const ext = file.name.split('.').pop()?.toLowerCase();
-    if (ext !== 'jpg' && ext !== 'jpeg' && ext !== 'png') {
-      setArtworkError('Unsupported image format. Please select a high-resolution JPG or PNG file.');
-      return;
-    }
-
-    if (file.size > 25 * 1024 * 1024) {
-      setArtworkError(`File size (${formatFileSize(file.size)}) exceeds the maximum allowed artwork limit of 25 MB.`);
-      return;
-    }
-
-    setArtworkFile(file);
     setArtworkUploading(true);
-    setArtworkUploadProgress(25);
+    setArtworkUploadProgress(15);
 
     try {
-      // Step A: Inspect image dimensions and aspect ratio
-      const analysis = await inspectImageFile(file);
-      setArtworkAnalysis(analysis);
-      setArtworkUploadProgress(60);
+      const inspection = await inspectImageFile(file);
+      setArtworkAnalysis(inspection);
 
-      // Step B: Upload to server
+      if (!inspection.isSquare || inspection.width < 1000) {
+        setArtworkError(
+          `Image (${inspection.width}×${inspection.height}px) must be a square 1:1 cover (3000×3000px recommended, minimum 1000×1000px).`
+        );
+        setArtworkUploading(false);
+        return;
+      }
+
       const formData = new FormData();
       formData.append('artworkFile', file);
 
-      const res = await fetch(apiUrl('/api/dashboard/upload/artwork'), {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`
-        },
-        body: formData
-      });
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', apiUrl('/api/dashboard/upload/artwork'), true);
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
 
-      setArtworkUploadProgress(90);
-      const data = await res.json();
+      xhr.upload.onprogress = evt => {
+        if (evt.lengthComputable) {
+          setArtworkUploadProgress(Math.round((evt.loaded / evt.total) * 100));
+        }
+      };
 
-      if (res.ok && data.success) {
-        setArtworkUrl(data.fileUrl);
-        setArtworkUploadProgress(100);
-      } else {
-        setArtworkError(data.error || 'Server rejected the cover artwork.');
-      }
+      xhr.onload = () => {
+        setArtworkUploading(false);
+        try {
+          const resData = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300 && resData.fileUrl) {
+            setArtworkUrl(resData.fileUrl);
+            setArtworkUploadProgress(100);
+          } else {
+            setArtworkError(resData.error || 'Artwork upload failed.');
+          }
+        } catch {
+          setArtworkError('Invalid server response while uploading artwork.');
+        }
+      };
+      xhr.onerror = () => {
+        setArtworkUploading(false);
+        setArtworkError('Network failure while uploading cover artwork.');
+      };
+      xhr.send(formData);
     } catch (err: any) {
-      setArtworkError(err.message || 'Failed to inspect or upload cover artwork.');
-    } finally {
+      setArtworkError(err?.message || 'Unable to read selected image file.');
       setArtworkUploading(false);
     }
   };
 
-  const handleRemoveArtwork = () => {
-    setArtworkFile(null);
-    setArtworkUrl('');
-    setArtworkAnalysis(null);
-    setArtworkError(null);
-    setArtworkUploadProgress(0);
-    if (artworkFileInputRef.current) artworkFileInputRef.current.value = '';
+  // Artist Image Upload Handler
+  const handleArtistImageUpload = async (idx: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setArtistUploadError(null);
+    setUploadingArtistIdx(idx);
+
+    try {
+      const formData = new FormData();
+      formData.append('artistImage', file);
+      const res = await fetch(apiUrl('/api/dashboard/upload/artist-image'), {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: formData
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.fileUrl) {
+        setArtistEntries(prev =>
+          prev.map((entry, i) => (i === idx ? { ...entry, imageUrl: data.fileUrl } : entry))
+        );
+      } else {
+        setArtistUploadError(data.error || 'Failed to upload artist photo.');
+      }
+    } catch (err: any) {
+      setArtistUploadError(err?.message || 'Network failure uploading artist photo.');
+    } finally {
+      setUploadingArtistIdx(null);
+    }
   };
 
-  const handleSaveDraft = async () => {
-    if (!title && !audioFileName) {
-      alert('Please enter at least a title or select an audio file to save a draft.');
+  // Track Audio Upload Handler (WAV / FLAC / MP3)
+  const handleTrackAudioUpload = async (trackIndex: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    if (!ext || !['wav', 'flac', 'mp3'].includes(ext)) {
+      setTracks(prev =>
+        prev.map((t, i) =>
+          i === trackIndex
+            ? { ...t, uploadError: 'Only WAV, FLAC, and MP3 master files are supported.' }
+            : t
+        )
+      );
       return;
     }
 
-    setSavingDraft(true);
+    setTracks(prev =>
+      prev.map((t, i) =>
+        i === trackIndex ? { ...t, uploading: true, uploadProgress: 10, uploadError: null } : t
+      )
+    );
+
     try {
-      const res = await fetch(apiUrl('/api/dashboard/releases'), {
-        method: 'POST',
+      const inspection = await inspectAudioFile(file);
+
+      const formData = new FormData();
+      formData.append('audioFile', file);
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', apiUrl('/api/dashboard/upload/audio'), true);
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+
+      xhr.upload.onprogress = evt => {
+        if (evt.lengthComputable) {
+          const pct = Math.round((evt.loaded / evt.total) * 100);
+          setTracks(prev => prev.map((t, i) => (i === trackIndex ? { ...t, uploadProgress: pct } : t)));
+        }
+      };
+
+      xhr.onload = () => {
+        try {
+          const resData = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300 && resData.fileUrl) {
+            setTracks(prev =>
+              prev.map((t, i) =>
+                i === trackIndex
+                  ? {
+                      ...t,
+                      uploading: false,
+                      uploadProgress: 100,
+                      audioFileName: resData.originalName || file.name,
+                      audioFileUrl: resData.fileUrl,
+                      audioFileSize: resData.size || file.size,
+                      duration: inspection.durationFormatted,
+                      title: t.title.trim() ? t.title : file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' '),
+                      inspection,
+                      audioQuality: {
+                        format: inspection.format,
+                        sampleRate: inspection.sampleRate,
+                        bitDepth: inspection.bitDepth,
+                        channels: inspection.channels,
+                        duration: inspection.durationSeconds,
+                        bitrate: inspection.bitrateKbps,
+                        cbrVbr: inspection.encodingType,
+                        isCompliant: inspection.isCompliant,
+                        issues: inspection.warnings
+                      }
+                    }
+                  : t
+              )
+            );
+          } else {
+            setTracks(prev =>
+              prev.map((t, i) =>
+                i === trackIndex
+                  ? { ...t, uploading: false, uploadError: resData.error || 'Failed to upload audio.' }
+                  : t
+              )
+            );
+          }
+        } catch {
+          setTracks(prev =>
+            prev.map((t, i) =>
+              i === trackIndex ? { ...t, uploading: false, uploadError: 'Invalid response from server.' } : t
+            )
+          );
+        }
+      };
+
+      xhr.onerror = () => {
+        setTracks(prev =>
+          prev.map((t, i) =>
+            i === trackIndex ? { ...t, uploading: false, uploadError: 'Network error during upload.' } : t
+          )
+        );
+      };
+
+      xhr.send(formData);
+    } catch (err: any) {
+      setTracks(prev =>
+        prev.map((t, i) =>
+          i === trackIndex
+            ? { ...t, uploading: false, uploadError: err?.message || 'Unable to inspect audio file.' }
+            : t
+        )
+      );
+    }
+  };
+
+  const buildPayload = (targetStatus: 'Draft' | 'Under Review') => {
+    const primaryList = artistEntries.filter(a => a.role === 'Primary Artist');
+    const featuredList = artistEntries.filter(a => a.role !== 'Primary Artist');
+    return {
+      draftId,
+      clientSubmissionToken,
+      status: targetStatus,
+      title: title.trim() || 'Untitled Draft',
+      version: version.trim(),
+      aiContentDeclaration,
+      artist: primaryArtistsInput.trim() || primaryList[0]?.name || '',
+      featuredArtists: featuringArtistsInput.trim() || featuredList.map(f => f.name).filter(Boolean).join(', '),
+      isVariousArtists,
+      primaryGenre,
+      secondaryGenre,
+      label: labelName.trim() || 'Independent / Self-Released',
+      type: releaseType,
+      language,
+      releaseDate: digitalReleaseDate || releaseDate,
+      originalReleaseDate,
+      digitalReleaseDate,
+      preOrderDate,
+      timeZone,
+      distributionPlatforms,
+      productionYear: Number(productionYear) || new Date().getFullYear(),
+      pLine: pLine.trim(),
+      cLine: cLine.trim(),
+      catalogNumber: catalogNumber.trim(),
+      upc: upcCode.trim(),
+      artworkUrl,
+      artistDetails: {
+        primaryArtists: primaryList.length > 0 ? primaryList : [createArtistEntry('Primary Artist', primaryArtistsInput.trim())],
+        featuredArtists: featuredList
+      },
+      tracks: tracks.map((t, idx) => ({
+        trackNumber: idx + 1,
+        title: t.title.trim() || `${title.trim() || 'Track'} ${idx + 1}`,
+        version: t.version || 'Original Mix',
+        isrc: t.isrc?.trim() || '',
+        primaryArtist: t.primaryArtist.trim() || primaryArtistsInput.trim(),
+        featuredArtists: t.featuredArtists?.trim() || '',
+        composer: t.composer.trim(),
+        lyricist: t.lyricist.trim(),
+        producer: t.producer?.trim() || '',
+        language: t.language || language,
+        duration: t.duration || '03:30',
+        audioFileName: t.audioFileName || '',
+        audioFileUrl: t.audioFileUrl || '',
+        audioFileSize: t.audioFileSize,
+        audioQuality: t.audioQuality,
+        explicit: Boolean(t.explicit)
+      })),
+      copyrightOwner: cLine.trim() || labelName.trim() || primaryArtistsInput.trim(),
+      copyrightYear: Number(productionYear) || new Date().getFullYear(),
+      recordingOwner: pLine.trim() || primaryArtistsInput.trim(),
+      territories: territories.trim() || 'Worldwide',
+      rightsConfirmed: Boolean(rightsConfirmed && originalityConfirmed),
+      rightsDeclarations: {
+        usesSamples,
+        sampleLicenseConfirmed,
+        isRemix,
+        remixPermissionConfirmed,
+        isCoverSong,
+        coverLicenseConfirmed
+      }
+    };
+  };
+
+  // Persist Draft (called on Save Draft AND automatically when clicking Continue)
+  const persistDraft = async (silentOnIneligible = false): Promise<boolean> => {
+    if (!token) return false;
+    setSavingDraft(true);
+    setDraftStatusMsg(null);
+    setSubmitError(null);
+
+    try {
+      const payload = buildPayload('Draft');
+      const endpoint = draftId
+        ? apiUrl(`/api/dashboard/releases/${draftId}`)
+        : apiUrl('/api/dashboard/releases');
+      const method = draftId ? 'PUT' : 'POST';
+
+      const res = await fetch(endpoint, {
+        method,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({
-          title: title || 'Untitled Project',
-          version,
-          artist: primaryArtist || user?.fullName || 'Artist',
-          featuredArtists,
-          label: labelName,
-          type: releaseType,
-          language,
-          primaryGenre,
-          secondaryGenre,
-          releaseDate,
-          artworkUrl: artworkUrl || '',
-          copyrightOwner: copyrightOwner || primaryArtist,
-          copyrightYear,
-          recordingOwner: recordingOwner || primaryArtist,
-          territories,
-          status: 'Draft',
-          rightsConfirmed: false,
-          tracks: [
-            {
-              trackNumber: 1,
-              title: title || 'Track 1',
-              primaryArtist: primaryArtist || user?.fullName || 'Artist',
-              composer: composer || primaryArtist,
-              lyricist: lyricist || primaryArtist,
-              producer,
-              duration: audioAnalysis?.durationFormatted || '03:30',
-              audioFileName: audioFileName,
-              audioFileUrl: audioFileUrl,
-              audioQuality: audioAnalysis
-                ? {
-                    format: audioAnalysis.format,
-                    sampleRate: audioAnalysis.sampleRate,
-                    bitDepth: audioAnalysis.bitDepth,
-                    channels: audioAnalysis.channels,
-                    duration: audioAnalysis.durationSeconds,
-                    bitrate: audioAnalysis.bitrateKbps,
-                    cbrVbr: audioAnalysis.encodingType,
-                    isCompliant: audioAnalysis.isCompliant,
-                    issues: audioAnalysis.warnings
-                  }
-                : undefined,
-              explicit: isExplicit
-            }
-          ]
-        })
+        body: JSON.stringify(payload)
       });
 
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setSubmissionSuccess({ id: data.release.id, status: 'Draft' });
-        setReleases(prev => [data.release, ...prev]);
-      } else {
-        setSubmitError(data.error || 'Failed to save draft.');
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.release?.id) {
+        setDraftId(data.release.id);
+        setLoadedDraftId(data.release.id);
+        setDraftStatusMsg(`Draft saved (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`);
+        fetchReleasesAndEligibility();
+        return true;
       }
-    } catch (err) {
-      console.error(err);
-      setSubmitError('Network error while saving draft.');
+
+      if (silentOnIneligible && res.status === 403) {
+        // Onboarding / subscription lock — allow user to preview wizard steps cleanly while banner explains requirement
+        return true;
+      }
+
+      setSubmitError(data.error || 'Could not save draft.');
+      return false;
+    } catch {
+      if (!silentOnIneligible) setSubmitError('Network error while saving draft.');
+      return silentOnIneligible;
     } finally {
       setSavingDraft(false);
     }
   };
 
-  const handleCreateRelease = async (e: React.FormEvent) => {
+  const handleContinueStep = async () => {
+    setSubmitError(null);
+    if (step === 1) {
+      syncArtistToDependentSteps();
+    }
+    await persistDraft(true);
+    setStep(prev => Math.min(6, prev + 1));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleBackStep = () => {
+    setSubmitError(null);
+    setStep(prev => Math.max(1, prev - 1));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Final Step 6 Submission (duplicate submission guarded)
+  const handleFinalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title || !primaryArtist || !rightsConfirmed || !termsAccepted) return;
-    if (!audioFileUrl && !audioFileName) {
-      setStep(2);
-      setAudioError('Please select and upload your audio file before submitting.');
+    if (submitLockRef.current || submitting) return;
+
+    setSubmitError(null);
+
+    if (!allChecklistReady) {
+      setSubmitError('Please complete every required item in Step 5 Checklist before submitting.');
+      return;
+    }
+    if (!rightsConfirmed || !originalityConfirmed) {
+      setSubmitError('Please confirm both Rights Ownership and Original / Authorized Audio declarations.');
+      return;
+    }
+    if (usesSamples && !sampleLicenseConfirmed) {
+      setSubmitError('Please confirm written sample clearance or uncheck Third-Party Samples.');
+      return;
+    }
+    if (isRemix && !remixPermissionConfirmed) {
+      setSubmitError('Please confirm remix authorization or uncheck Remix.');
+      return;
+    }
+    if (isCoverSong && !coverLicenseConfirmed) {
+      setSubmitError('Please confirm cover mechanical licensing or uncheck Cover Song.');
       return;
     }
 
+    submitLockRef.current = true;
     setSubmitting(true);
-    setSubmitError(null);
+
     try {
-      const res = await fetch(apiUrl('/api/dashboard/releases'), {
-        method: 'POST',
+      const payload = buildPayload('Under Review');
+      const endpoint = draftId
+        ? apiUrl(`/api/dashboard/releases/${draftId}`)
+        : apiUrl('/api/dashboard/releases');
+      const method = draftId ? 'PUT' : 'POST';
+
+      const res = await fetch(endpoint, {
+        method,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({
-          title,
-          version,
-          artist: primaryArtist,
-          featuredArtists,
-          label: labelName,
-          upc: upcCode,
-          type: releaseType,
-          language,
-          primaryGenre,
-          secondaryGenre,
-          releaseDate,
-          artworkUrl: artworkUrl || '',
-          lyrics,
-          lyricsFileUrl,
-          copyrightOwner,
-          copyrightYear,
-          recordingOwner,
-          territories,
-          status: 'Submitted',
-          rightsConfirmed: true,
-          rightsDeclarations: {
-            usesSamples,
-            sampleLicenseConfirmed,
-            isRemix,
-            remixPermissionConfirmed,
-            isCoverSong,
-            coverLicenseConfirmed,
-            hasCollaborators,
-            collaborationConfirmed
-          },
-          tracks: [
-            {
-              trackNumber: 1,
-              title,
-              isrc: isrcCode || undefined,
-              primaryArtist,
-              featuredArtists,
-              composer: composer || primaryArtist,
-              lyricist: lyricist || primaryArtist,
-              producer,
-              musicDirector,
-              duration: audioAnalysis?.durationFormatted || '03:30',
-              audioFileName: audioFileName,
-              audioFileUrl: audioFileUrl,
-              audioQuality: audioAnalysis
-                ? {
-                    format: audioAnalysis.format,
-                    sampleRate: audioAnalysis.sampleRate,
-                    bitDepth: audioAnalysis.bitDepth,
-                    channels: audioAnalysis.channels,
-                    duration: audioAnalysis.durationSeconds,
-                    bitrate: audioAnalysis.bitrateKbps,
-                    cbrVbr: audioAnalysis.encodingType,
-                    isCompliant: audioAnalysis.isCompliant,
-                    issues: audioAnalysis.warnings
-                  }
-                : undefined,
-              explicit: isExplicit
-            }
-          ]
-        })
+        body: JSON.stringify(payload)
       });
 
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setSubmissionSuccess({ id: data.release.id, status: 'Submitted' });
-        setReleases(prev => [data.release, ...prev]);
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.release) {
+        setSubmittedRelease(data.release);
+        fetchReleasesAndEligibility();
       } else {
-        setSubmitError(data.error || 'Release submission rejected by server.');
+        setSubmitError(data.error || 'Submission failed. Please verify all required fields.');
       }
-    } catch (err) {
-      console.error(err);
-      setSubmitError('Network error while submitting release.');
+    } catch {
+      setSubmitError('Network error while submitting release. Please retry.');
     } finally {
       setSubmitting(false);
+      submitLockRef.current = false;
     }
   };
 
-  const toggleAudioPlay = () => {
-    if (!audioPlayerRef.current) return;
-    if (isPlaying) {
-      audioPlayerRef.current.pause();
-      setIsPlaying(false);
-    } else {
-      audioPlayerRef.current.play().then(() => setIsPlaying(true)).catch(console.error);
+  const handleDeleteDraft = async (id: string) => {
+    if (!token) return;
+    setDeletingDraftId(id);
+    try {
+      const res = await fetch(apiUrl(`/api/dashboard/releases/${id}`), {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        setReleases(prev => prev.filter(r => r.id !== id));
+      }
+    } finally {
+      setDeletingDraftId(null);
     }
   };
 
-  return (
-    <DashboardLayout title="Releases">
-      {/* Hidden Global Audio Element for Preview */}
-      {audioFileUrl && (
-        <audio
-          ref={audioPlayerRef}
-          src={audioFileUrl}
-          onEnded={() => setIsPlaying(false)}
-          className="hidden"
-        />
-      )}
+  const togglePlatform = (platformId: string) => {
+    setDistributionPlatforms(prev =>
+      prev.includes(platformId) ? prev.filter(p => p !== platformId) : [...prev, platformId]
+    );
+  };
 
-      {/* VIEW 1: RELEASE DETAILS VIEW */}
-      {selectedReleaseId && activeRelease ? (
-        <div className="space-y-6">
-          <div className="flex items-center justify-between">
-            <button
-              onClick={() => navigate('/dashboard/releases')}
-              className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back to Releases Catalog</span>
-            </button>
-            <span
-              className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                activeRelease.status === 'Approved'
-                  ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                  : activeRelease.status === 'Action Required'
-                  ? 'bg-orange-950 text-orange-400 border border-orange-800'
-                  : activeRelease.status === 'Draft'
-                  ? 'bg-slate-800 text-slate-300 border border-slate-700'
-                  : 'bg-amber-950 text-amber-400 border border-amber-800'
-              }`}
-            >
-              Status: {activeRelease.status}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 flex flex-col items-center text-center">
-              <div className="w-48 h-48 rounded-xl overflow-hidden bg-slate-900 border border-slate-700 shadow-xl mb-4 relative group">
-                {activeRelease.artworkUrl ? (
-                  <img src={apiUrl(activeRelease.artworkUrl)} alt={activeRelease.title} className="w-full h-full object-cover" />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-slate-600">
-                    <Disc3 className="w-16 h-16" />
-                  </div>
-                )}
+  // ==================== VIEW 1: 6-STEP MULTI-STEP DISTRIBUTION WIZARD ====================
+  if (isNewRoute) {
+    if (submittedRelease) {
+      return (
+        <DashboardLayout title="Release Submitted">
+          <div className="max-w-2xl mx-auto py-8">
+            <div className="p-8 rounded-2xl bg-[#090e1a] border border-lime-500/30 text-center space-y-6">
+              <div className="w-16 h-16 rounded-2xl bg-lime-500/15 border border-lime-500/30 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-9 h-9 text-lime-400" />
               </div>
-              <h1 className="text-xl font-bold text-white font-display">{activeRelease.title}</h1>
-              <p className="text-sm text-slate-400 mt-0.5">{activeRelease.artist}</p>
-              <div className="mt-3 flex items-center gap-2">
-                <span className="px-2 py-0.5 bg-slate-900 border border-slate-800 rounded text-[11px] font-mono text-blue-400">
-                  {activeRelease.type}
+              <div className="space-y-2">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-semibold">
+                  <Clock className="w-3.5 h-3.5" /> Status: {normalizeDisplayStatus(submittedRelease.status)}
                 </span>
-                <span className="px-2 py-0.5 bg-slate-900 border border-slate-800 rounded text-[11px] font-mono text-slate-400">
-                  {activeRelease.language}
-                </span>
-                <span className="px-2 py-0.5 bg-slate-900 border border-slate-800 rounded text-[11px] font-mono text-slate-400">
-                  {activeRelease.primaryGenre}
-                </span>
-              </div>
-            </div>
-
-            <div className="md:col-span-2 p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-6">
-              <div>
-                <h3 className="text-xs uppercase font-mono tracking-wider text-slate-400 mb-3">Release Identifiers</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-                  <div className="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
-                    <div className="text-slate-400 text-[11px]">UPC Barcode</div>
-                    <div className="font-mono font-semibold text-white mt-1">{activeRelease.upc}</div>
-                  </div>
-                  <div className="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
-                    <div className="text-slate-400 text-[11px]">Record Label</div>
-                    <div className="font-semibold text-white mt-1 truncate">{activeRelease.label}</div>
-                  </div>
-                  <div className="p-3 bg-slate-900/60 rounded-xl border border-slate-800">
-                    <div className="text-slate-400 text-[11px]">Release Date</div>
-                    <div className="font-semibold text-white mt-1">{activeRelease.releaseDate}</div>
-                  </div>
-                </div>
+                <h1 className="text-2xl font-bold text-white font-display">
+                  Release Submitted for Distribution Review
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-400 max-w-md mx-auto">
+                  Your release <strong className="text-white">{submittedRelease.title}</strong> has been saved and queued for quality assurance and metadata verification.
+                </p>
               </div>
 
-              <div>
-                <h3 className="text-xs uppercase font-mono tracking-wider text-slate-400 mb-3">Tracklist & Audio Masters</h3>
-                <div className="space-y-2">
-                  {activeRelease.tracks.map((t, idx) => (
-                    <div key={idx} className="p-3.5 bg-slate-900/80 rounded-xl border border-slate-800 flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <span className="font-mono text-xs text-slate-400 w-5">{t.trackNumber}.</span>
-                        <div>
-                          <div className="text-xs font-semibold text-white flex items-center gap-2">
-                            <span>{t.title}</span>
-                            {t.explicit && (
-                              <span className="px-1 py-0.2 bg-slate-800 text-[10px] text-amber-400 rounded font-mono font-bold">E</span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-400 mt-0.5">
-                            {t.primaryArtist} · Composer: {t.composer}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="text-right">
-                        <div className="font-mono text-[11px] text-blue-400">{t.isrc}</div>
-                        {t.audioQuality && (
-                          <div className="text-[10px] text-emerald-400 font-mono mt-0.5">
-                            {t.audioQuality.format} · {t.audioQuality.cbrVbr || 'PCM'}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left p-4 rounded-xl bg-[#070b14] border border-slate-800 text-xs">
+                <div>
+                  <span className="text-slate-500 block">Release ID</span>
+                  <span className="font-mono font-semibold text-lime-400 tabular-nums">{submittedRelease.id}</span>
                 </div>
-              </div>
-            </div>
-          </div>
-
-          <ReleaseAiTracker
-            releaseId={activeRelease.id}
-            releaseTitle={activeRelease.title}
-            releaseArtist={activeRelease.artist}
-            token={token}
-          />
-        </div>
-      ) : isNewRoute ? (
-        /* VIEW 2: FULL MULTI-STEP SUBMISSION & UPLOAD WORKFLOW */
-        <div className="max-w-3xl mx-auto space-y-6">
-          <div className="flex items-center justify-between">
-            <button
-              onClick={() => navigate('/dashboard/releases')}
-              className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Cancel & Back</span>
-            </button>
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={handleSaveDraft}
-                disabled={savingDraft || (eligibility !== null && !eligibility.eligible)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 rounded-lg text-xs font-medium border border-slate-700 transition-colors whitespace-nowrap"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>{savingDraft ? 'Saving Draft...' : 'Save as Draft'}</span>
-              </button>
-              <div className="text-xs font-mono text-amber-400">
-                Step {step} of 7: {
-                  step === 1 ? 'Release Format' :
-                  step === 2 ? 'Audio File Upload' :
-                  step === 3 ? 'Cover Artwork' :
-                  step === 4 ? 'Song Metadata' :
-                  step === 5 ? 'Label & Barcodes' :
-                  step === 6 ? 'Rights & Clearances' : 'Review & Submit'
-                }
-              </div>
-            </div>
-          </div>
-
-          {submitError && (
-            <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-800 text-xs text-rose-200 flex items-center gap-2.5">
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
-              <span>{submitError}</span>
-            </div>
-          )}
-
-          {eligibility && !eligibility.eligible ? (
-            <div className="p-7 sm:p-9 rounded-2xl bg-[#090e1a] border border-amber-500/40 shadow-xl space-y-5">
-              <div className="flex items-start gap-3.5">
-                <div className="w-11 h-11 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
-                  <ShieldCheck className="w-5 h-5" />
+                <div>
+                  <span className="text-slate-500 block">Submission Date</span>
+                  <span className="font-medium text-white tabular-nums">
+                    {new Date(submittedRelease.submittedAt).toLocaleDateString('en-IN', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric'
+                    })}
+                  </span>
                 </div>
-                <div className="space-y-1.5">
-                  <h2 className="text-lg font-bold text-white font-display">Release Upload Locked</h2>
-                  <p className="text-xs text-amber-200 leading-relaxed">{eligibility.blockingMessage}</p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2">
-                <div className="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between">
-                  <span className="text-slate-400">Profile Status</span>
-                  <span className="font-mono font-semibold text-white">{eligibility.profileStatus}</span>
-                </div>
-                <div className="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between">
-                  <span className="text-slate-400">Profile Completion</span>
-                  <span className="font-mono font-semibold text-amber-400 tabular-nums">{eligibility.profileCompletion}%</span>
-                </div>
-                <div className="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between">
-                  <span className="text-slate-400">Email Verified</span>
-                  <span className="font-mono font-semibold text-white">{eligibility.checks.emailVerified ? 'Yes' : 'No'}</span>
-                </div>
-                <div className="p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between">
-                  <span className="text-slate-400">Subscription / Promo</span>
-                  <span className="font-mono font-semibold text-white">
-                    {eligibility.checks.subscriptionActive ? 'Active' : 'Inactive / None'}
+                <div>
+                  <span className="text-slate-500 block">Selected DSPs</span>
+                  <span className="font-medium text-white tabular-nums">
+                    {submittedRelease.distributionPlatforms?.length || distributionPlatforms.length} Platforms
                   </span>
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-3 pt-2">
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => navigate('/dashboard/profile')}
-                  className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold whitespace-nowrap"
+                  onClick={() => navigate(`/dashboard/releases/${submittedRelease.id}`)}
+                  className="px-5 py-2.5 bg-lime-500 hover:bg-lime-400 text-slate-950 rounded-xl text-xs font-bold transition-colors"
                 >
-                  {eligibility.profileStatus === 'Approved' ? 'View Artist Profile' : 'Complete / Update Artist Profile'}
+                  View Release Status
                 </button>
-                {!eligibility.checks.subscriptionActive && (
-                  <button
-                    type="button"
-                    onClick={() => navigate('/dashboard/subscription')}
-                    className="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold whitespace-nowrap"
-                  >
-                    View Plans & Subscription
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetWizardState();
+                    navigate('/dashboard/releases');
+                  }}
+                  className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-xl text-xs font-semibold transition-colors"
+                >
+                  Back to Releases Catalog
+                </button>
               </div>
             </div>
-          ) : (
-          <div className="p-7 sm:p-9 rounded-2xl bg-[#090e1a] border border-slate-800 shadow-xl">
-            {submissionSuccess ? (
-              <div className="py-8 text-center space-y-4">
-                <div className="w-14 h-14 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
-                  <CheckCircle2 className="w-8 h-8" />
-                </div>
-                <h2 className="text-2xl font-bold text-white font-display">
-                  {submissionSuccess.status === 'Draft' ? 'Draft Saved Successfully!' : 'Release Submitted for Review!'}
-                </h2>
-                <div className="p-3 bg-slate-900 border border-slate-800 rounded-lg inline-block text-xs font-mono text-blue-400">
-                  Release ID: {submissionSuccess.id}
-                </div>
-                <p className="text-xs text-slate-300 max-w-md mx-auto leading-relaxed">
-                  {submissionSuccess.status === 'Draft'
-                    ? 'Your release draft has been saved. You can resume editing and submit it at any time from your catalog.'
-                    : 'Your release is now queued for internal technical quality inspection. You will receive an in-app dashboard popup notification within 48 hours.'}
-                </p>
-                <div className="pt-4 flex justify-center gap-3">
-                  <button
-                    onClick={() => navigate('/dashboard/releases')}
-                    className="px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg"
-                  >
-                    View Releases Catalog
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={handleCreateRelease}>
-                {/* STEP 1: Choose Format */}
-                {step === 1 && (
-                  <div className="space-y-4">
-                    <h2 className="text-lg font-bold text-white font-display">Step 1: Choose Release Format</h2>
-                    <p className="text-xs text-slate-400">Select whether this project is a standalone single or a multi-track EP/Album.</p>
-
-                    <div className="grid grid-cols-3 gap-3 pt-3">
-                      {(['Single', 'EP', 'Album'] as const).map((t) => (
-                        <button
-                          key={t}
-                          type="button"
-                          onClick={() => setReleaseType(t)}
-                          className={`p-4 rounded-xl border text-center transition-all ${
-                            releaseType === t
-                              ? 'bg-amber-500/15 border-amber-500 text-white font-bold shadow-lg shadow-amber-500/10'
-                              : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          <div className="text-sm">{t}</div>
-                          <div className="text-[11px] text-slate-400 font-normal mt-1">
-                            {t === 'Single' ? '1 Audio Track' : t === 'EP' ? '2 to 6 Tracks' : 'Up to 15 Tracks'}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex justify-between pt-6">
-                      <button
-                        type="button"
-                        onClick={handleSaveDraft}
-                        className="px-4 py-2 text-xs text-slate-400 hover:text-white"
-                      >
-                        Save Draft
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setStep(2)}
-                        className="px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg"
-                      >
-                        Continue to Audio Upload →
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* STEP 2: Mobile-Friendly Audio File Selection & Quality Detection */}
-                {step === 2 && (
-                  <div className="space-y-5">
-                    <div>
-                      <h2 className="text-lg font-bold text-white font-display">Step 2: Upload Audio Master</h2>
-                      <p className="text-xs text-slate-400 mt-1">
-                        Select an audio file directly from your smartphone, tablet, or computer. We support <strong>.wav</strong> and <strong>.mp3</strong> audio files up to 150 MB.
-                      </p>
-                    </div>
-
-                    {/* Hidden Native File Input */}
-                    <input
-                      ref={audioFileInputRef}
-                      type="file"
-                      accept=".mp3,.wav,audio/mpeg,audio/wav,audio/x-wav,audio/wave"
-                      onChange={handleAudioSelect}
-                      className="hidden"
-                    />
-
-                    {/* Primary Mobile-Friendly File Selector Card */}
-                    {!audioFileName ? (
-                      <div className="p-8 sm:p-10 border-2 border-dashed border-slate-700 hover:border-amber-500 rounded-2xl text-center bg-slate-900/60 transition-all space-y-4">
-                        <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto">
-                          <FileAudio className="w-7 h-7" />
-                        </div>
-                        <div>
-                          <div className="text-base font-semibold text-white">Select Audio File for Distribution</div>
-                          <p className="text-xs text-slate-400 max-w-sm mx-auto mt-1">
-                            Browse your device storage to pick a master track. Works on iPhone, Android, tablets, and laptops.
-                          </p>
-                        </div>
-
-                        {/* EXPLICIT PHONE UPLOAD BUTTON */}
-                        <div className="pt-2">
-                          <button
-                            type="button"
-                            onClick={() => audioFileInputRef.current?.click()}
-                            className="inline-flex items-center gap-2.5 px-6 py-3.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold rounded-xl text-xs sm:text-sm shadow-xl shadow-amber-500/20 active:scale-95 transition-all"
-                          >
-                            <Smartphone className="w-4 h-4 text-slate-950 shrink-0" />
-                            <span>Select Audio File from Your Phone</span>
-                          </button>
-                        </div>
-
-                        <div className="flex items-center justify-center gap-4 text-[11px] text-slate-400 font-mono pt-1">
-                          <span>Supported: .WAV (16/24-bit)</span>
-                          <span>•</span>
-                          <span>.MP3 (up to 320kbps)</span>
-                          <span>•</span>
-                          <span>Max 150 MB</span>
-                        </div>
-                      </div>
-                    ) : (
-                      /* File Selected Card with Quality Breakdown & Options */
-                      <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-700 space-y-4">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
-                          <div className="flex items-center gap-3">
-                            <div className="w-11 h-11 rounded-xl bg-blue-600/20 text-blue-400 flex items-center justify-center shrink-0">
-                              <FileAudio className="w-6 h-6" />
-                            </div>
-                            <div className="min-w-0">
-                              <div className="text-sm font-bold text-white truncate max-w-xs sm:max-w-md">{audioFileName}</div>
-                              <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                                Size: {audioFile ? formatFileSize(audioFile.size) : 'Uploaded'} · Format: {audioAnalysis?.format || 'Audio'}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            {audioFileUrl && (
-                              <button
-                                type="button"
-                                onClick={toggleAudioPlay}
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold transition-colors"
-                              >
-                                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                                <span>{isPlaying ? 'Pause' : 'Preview'}</span>
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => audioFileInputRef.current?.click()}
-                              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-medium border border-slate-700 transition-colors"
-                            >
-                              Replace File
-                            </button>
-                            <button
-                              type="button"
-                              onClick={handleRemoveAudio}
-                              className="p-2 text-rose-400 hover:text-rose-300 hover:bg-rose-950/40 rounded-lg transition-colors"
-                              title="Remove File"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Upload Progress Bar if active */}
-                        {audioUploading && (
-                          <div className="space-y-1.5">
-                            <div className="flex justify-between text-xs text-slate-400">
-                              <span>Analyzing audio waveform & uploading...</span>
-                              <span className="font-mono text-amber-400">{audioUploadProgress}%</span>
-                            </div>
-                            <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                              <div
-                                className="h-full bg-gradient-to-r from-amber-500 to-blue-500 transition-all duration-300"
-                                style={{ width: `${audioUploadProgress}%` }}
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Technical Audio Quality & Parameter Detection Report */}
-                        {audioAnalysis && (
-                          <div className="space-y-3 pt-1">
-                            <div className="text-xs font-semibold text-slate-300 uppercase tracking-wider font-mono flex items-center gap-1.5">
-                              <Sliders className="w-3.5 h-3.5 text-amber-400" />
-                              <span>Audio Parameter Detection:</span>
-                            </div>
-
-                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                              <div className="p-3 bg-black/40 rounded-xl border border-slate-800">
-                                <span className="text-[10px] text-slate-400 block">Sample Rate</span>
-                                <span className="font-mono font-bold text-white text-xs mt-0.5 block">
-                                  {(audioAnalysis.sampleRate / 1000).toFixed(1)} kHz
-                                </span>
-                              </div>
-                              <div className="p-3 bg-black/40 rounded-xl border border-slate-800">
-                                <span className="text-[10px] text-slate-400 block">Channels</span>
-                                <span className="font-mono font-bold text-white text-xs mt-0.5 block">
-                                  {audioAnalysis.channelMode} ({audioAnalysis.channels} ch)
-                                </span>
-                              </div>
-                              <div className="p-3 bg-black/40 rounded-xl border border-slate-800">
-                                <span className="text-[10px] text-slate-400 block">Bit Depth / Encoding</span>
-                                <span className="font-mono font-bold text-white text-xs mt-0.5 block">
-                                  {audioAnalysis.format === 'WAV'
-                                    ? `${audioAnalysis.bitDepth || 24}-bit PCM`
-                                    : `${audioAnalysis.bitrateKbps || 320} kbps ${audioAnalysis.encodingType}`}
-                                </span>
-                              </div>
-                              <div className="p-3 bg-black/40 rounded-xl border border-slate-800">
-                                <span className="text-[10px] text-slate-400 block">Track Duration</span>
-                                <span className="font-mono font-bold text-white text-xs mt-0.5 block">
-                                  {audioAnalysis.durationFormatted}
-                                </span>
-                              </div>
-                            </div>
-
-                            {/* Compliance Status Notice */}
-                            {audioAnalysis.isCompliant ? (
-                              <div className="p-3 bg-emerald-950/40 border border-emerald-800/80 rounded-xl text-xs text-emerald-300 flex items-center justify-between">
-                                <div className="flex items-center gap-2">
-                                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                                  <span>DSP Master Audio Compliant: {audioAnalysis.specsSummary}</span>
-                                </div>
-                                <span className="text-[10px] uppercase font-mono font-bold px-1.5 py-0.5 bg-emerald-900/60 rounded text-emerald-200">
-                                  Verified
-                                </span>
-                              </div>
-                            ) : (
-                              <div className="p-3 bg-amber-950/40 border border-amber-800/80 rounded-xl text-xs text-amber-200 space-y-1">
-                                <div className="flex items-center gap-2 font-semibold text-amber-300">
-                                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                                  <span>Audio Quality Warnings:</span>
-                                </div>
-                                <ul className="list-disc pl-5 text-[11px] text-amber-200/90 space-y-0.5">
-                                  {audioAnalysis.warnings.map((w, i) => (
-                                    <li key={i}>{w}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {audioError && (
-                      <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/80 text-xs text-rose-300 flex items-center gap-2">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                        <span>{audioError}</span>
-                      </div>
-                    )}
-
-                    <div className="flex justify-between pt-6">
-                      <button type="button" onClick={() => setStep(1)} className="px-4 py-2 text-xs text-slate-400">Back</button>
-                      <button
-                        type="button"
-                        disabled={!audioFileName || audioUploading}
-                        onClick={() => setStep(3)}
-                        className="px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg disabled:opacity-50"
-                      >
-                        Continue to Cover Art →
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* STEP 3: Mobile-Friendly Cover Artwork Selection & 3000x3000px Verification */}
-                {step === 3 && (
-                  <div className="space-y-5">
-                    <div>
-                      <h2 className="text-lg font-bold text-white font-display">Step 3: Cover Artwork Verification</h2>
-                      <p className="text-xs text-slate-400 mt-1">
-                        Select a square cover art directly from your phone gallery or computer. Apple Music and Spotify require an exact <strong>3000 × 3000 pixel</strong> square image (1:1 aspect ratio) in RGB color mode without social links or barcode graphics.
-                      </p>
-                    </div>
-
-                    {/* Hidden Native Image File Input */}
-                    <input
-                      ref={artworkFileInputRef}
-                      type="file"
-                      accept="image/jpeg,image/png,.jpg,.jpeg,.png"
-                      onChange={handleArtworkSelect}
-                      className="hidden"
-                    />
-
-                    {!artworkUrl ? (
-                      <div className="p-8 sm:p-10 border-2 border-dashed border-slate-700 hover:border-amber-500 rounded-2xl text-center bg-slate-900/60 transition-all space-y-4">
-                        <div className="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto">
-                          <ImageIcon className="w-7 h-7" />
-                        </div>
-                        <div>
-                          <div className="text-base font-semibold text-white">Select Cover Artwork</div>
-                          <p className="text-xs text-slate-400 max-w-sm mx-auto mt-1">
-                            Browse your phone photos or file storage to pick your album cover.
-                          </p>
-                        </div>
-
-                        {/* EXPLICIT PHONE ARTWORK BUTTON */}
-                        <div className="pt-2">
-                          <button
-                            type="button"
-                            onClick={() => artworkFileInputRef.current?.click()}
-                            className="inline-flex items-center gap-2.5 px-6 py-3.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold rounded-xl text-xs sm:text-sm shadow-xl shadow-amber-500/20 active:scale-95 transition-all"
-                          >
-                            <Smartphone className="w-4 h-4 text-slate-950 shrink-0" />
-                            <span>Select Cover Art from Your Phone</span>
-                          </button>
-                        </div>
-
-                        <div className="flex items-center justify-center gap-4 text-[11px] text-slate-400 font-mono pt-1">
-                          <span>Target: 3000 × 3000 px</span>
-                          <span>•</span>
-                          <span>1:1 Square</span>
-                          <span>•</span>
-                          <span>JPG or PNG</span>
-                        </div>
-                      </div>
-                    ) : (
-                      /* Artwork Preview Card */
-                      <div className="p-6 rounded-2xl bg-slate-900/80 border border-slate-700 space-y-4">
-                        <div className="flex flex-col sm:flex-row items-center sm:items-start gap-5">
-                          <div className="w-36 h-36 rounded-xl overflow-hidden bg-black border border-slate-700 shadow-xl shrink-0 relative group">
-                            <img src={apiUrl(artworkUrl)} alt="Cover preview" className="w-full h-full object-cover" />
-                            {artworkAnalysis && (
-                              <div className="absolute bottom-1 right-1 px-1.5 py-0.5 bg-black/80 rounded text-[9px] font-mono text-white">
-                                {artworkAnalysis.width}×{artworkAnalysis.height}
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="flex-1 space-y-2 text-center sm:text-left">
-                            <div className="text-sm font-bold text-white">Cover Artwork Selected</div>
-                            <div className="text-xs text-slate-400 font-mono">
-                              File: {artworkFile?.name || 'cover.jpg'} ({artworkAnalysis?.sizeFormatted || 'Ready'})
-                            </div>
-
-                            {artworkAnalysis && (
-                              <div className="space-y-1.5 pt-1">
-                                <div className="text-xs font-semibold text-slate-300">
-                                  Dimensions: <span className="font-mono text-white">{artworkAnalysis.width} × {artworkAnalysis.height} px</span>
-                                </div>
-
-                                {artworkAnalysis.isCompliant ? (
-                                  <div className="p-2.5 bg-emerald-950/40 border border-emerald-800/80 rounded-lg text-xs text-emerald-300 flex items-center gap-2">
-                                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                                    <span>Verified 1:1 Square ({artworkAnalysis.width}×{artworkAnalysis.height} px). Compliant with global DSP distribution standards.</span>
-                                  </div>
-                                ) : (
-                                  <div className="p-2.5 bg-amber-950/40 border border-amber-800/80 rounded-lg text-xs text-amber-200 space-y-1">
-                                    <div className="flex items-center gap-1.5 font-semibold text-amber-300">
-                                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                                      <span>Artwork Warnings:</span>
-                                    </div>
-                                    <ul className="list-disc pl-4 text-[11px] space-y-0.5">
-                                      {artworkAnalysis.warnings.map((w, idx) => (
-                                        <li key={idx}>{w}</li>
-                                      ))}
-                                    </ul>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-
-                            <div className="pt-2 flex items-center justify-center sm:justify-start gap-2">
-                              <button
-                                type="button"
-                                onClick={() => artworkFileInputRef.current?.click()}
-                                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-medium border border-slate-700 transition-colors"
-                              >
-                                Replace Artwork
-                              </button>
-                              <button
-                                type="button"
-                                onClick={handleRemoveArtwork}
-                                className="p-2 text-rose-400 hover:text-rose-300 hover:bg-rose-950/40 rounded-lg transition-colors"
-                                title="Remove Artwork"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {artworkError && (
-                      <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/80 text-xs text-rose-300 flex items-center gap-2">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                        <span>{artworkError}</span>
-                      </div>
-                    )}
-
-                    <div className="flex justify-between pt-6">
-                      <button type="button" onClick={() => setStep(2)} className="px-4 py-2 text-xs text-slate-400">Back</button>
-                      <button
-                        type="button"
-                        disabled={!artworkUrl || artworkUploading}
-                        onClick={() => setStep(4)}
-                        className="px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg disabled:opacity-50"
-                      >
-                        Continue to Metadata →
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* STEP 4: Comprehensive Metadata */}
-                {step === 4 && (
-                  <div className="space-y-4">
-                    <h2 className="text-lg font-bold text-white font-display">Step 4: Release & Track Metadata</h2>
-                    <p className="text-xs text-slate-400">Enter public metadata that will be broadcast to Spotify, Apple Music, YouTube Music, and Amazon Music.</p>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Release Title *</label>
-                        <input
-                          type="text"
-                          value={title}
-                          onChange={(e) => setTitle(e.target.value)}
-                          required
-                          placeholder="e.g. Midnight Ragas"
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Version / Subtitle</label>
-                        <input
-                          type="text"
-                          value={version}
-                          onChange={(e) => setVersion(e.target.value)}
-                          placeholder="e.g. Radio Edit, Acoustic, Remix"
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Primary Artist *</label>
-                        <input
-                          type="text"
-                          value={primaryArtist}
-                          onChange={(e) => setPrimaryArtist(e.target.value)}
-                          required
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Featured Artists (Optional)</label>
-                        <input
-                          type="text"
-                          value={featuredArtists}
-                          onChange={(e) => setFeaturedArtists(e.target.value)}
-                          placeholder="e.g. Arijit S., Zakir H."
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Language *</label>
-                        <select
-                          value={language}
-                          onChange={(e) => setLanguage(e.target.value)}
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
-                        >
-                          <option>Hindi</option>
-                          <option>Punjabi</option>
-                          <option>English</option>
-                          <option>Bengali</option>
-                          <option>Tamil</option>
-                          <option>Telugu</option>
-                          <option>Bhojpuri</option>
-                          <option>Instrumental</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Primary Genre *</label>
-                        <select
-                          value={primaryGenre}
-                          onChange={(e) => setPrimaryGenre(e.target.value)}
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
-                        >
-                          <option>Pop</option>
-                          <option>Hip-Hop / Rap</option>
-                          <option>Folk / Traditional</option>
-                          <option>Devotional / Spiritual</option>
-                          <option>Electronic / Dance</option>
-                          <option>Classical / Raga</option>
-                          <option>Indie / Alternative</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Release Date *</label>
-                        <input
-                          type="date"
-                          value={releaseDate}
-                          onChange={(e) => setReleaseDate(e.target.value)}
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Songwriter / Composer *</label>
-                        <input
-                          type="text"
-                          value={composer}
-                          onChange={(e) => setComposer(e.target.value)}
-                          placeholder="Legal First & Last Name"
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Lyricist *</label>
-                        <input
-                          type="text"
-                          value={lyricist}
-                          onChange={(e) => setLyricist(e.target.value)}
-                          placeholder="Legal First & Last Name"
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Producer (Optional)</label>
-                        <input
-                          type="text"
-                          value={producer}
-                          onChange={(e) => setProducer(e.target.value)}
-                          placeholder="Beatmaker / Studio"
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Music Director (Optional)</label>
-                        <input
-                          type="text"
-                          value={musicDirector}
-                          onChange={(e) => setMusicDirector(e.target.value)}
-                          placeholder="Music Director"
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">ISRC (If Available)</label>
-                        <input
-                          type="text"
-                          value={isrcCode}
-                          onChange={(e) => setIsrcCode(e.target.value.toUpperCase())}
-                          placeholder="Auto-assigned if blank"
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white font-mono focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">UPC (If Available)</label>
-                        <input
-                          type="text"
-                          value={upcCode}
-                          onChange={(e) => setUpcCode(e.target.value)}
-                          placeholder="Auto-assigned if blank"
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white font-mono focus:outline-none focus:border-amber-500"
-                        />
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="block text-xs font-medium text-slate-300">Lyrics (Recommended for AI Review)</label>
-                        <label className="text-[11px] text-amber-400 hover:underline cursor-pointer">
-                          Upload .txt / .lrc / .pdf
-                          <input
-                            type="file"
-                            accept=".txt,.lrc,.pdf"
-                            className="hidden"
-                            onChange={async (e) => {
-                              const f = e.target.files?.[0];
-                              if (!f || !token) return;
-                              const fd = new FormData();
-                              fd.append('file', f);
-                              const r = await fetch(apiUrl('/api/ai/upload/lyrics'), {
-                                method: 'POST',
-                                headers: { Authorization: `Bearer ${token}` },
-                                body: fd
-                              });
-                              const d = await r.json();
-                              if (r.ok) {
-                                setLyricsFileUrl(d.fileUrl || '');
-                                if (d.extractedText) setLyrics(d.extractedText);
-                              }
-                            }}
-                          />
-                        </label>
-                      </div>
-                      <textarea
-                        rows={3}
-                        value={lyrics}
-                        onChange={(e) => setLyrics(e.target.value)}
-                        placeholder="Paste song lyrics here or upload a lyrics file..."
-                        className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
-                      />
-                    </div>
-
-                    {/* Explicit Content Toggle */}
-                    <div className="pt-2">
-                      <label className="flex items-center gap-3 p-3 bg-slate-900/60 rounded-xl border border-slate-800 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={isExplicit}
-                          onChange={(e) => setIsExplicit(e.target.checked)}
-                          className="w-4 h-4 rounded text-amber-500 focus:ring-amber-500"
-                        />
-                        <div className="text-xs">
-                          <span className="font-semibold text-white">Explicit Lyrics / Content Warning</span>
-                          <p className="text-[11px] text-slate-400">Check if this audio contains profanity, adult themes, or explicit language.</p>
-                        </div>
-                      </label>
-                    </div>
-
-                    <div className="flex justify-between pt-6">
-                      <button type="button" onClick={() => setStep(3)} className="px-4 py-2 text-xs text-slate-400">Back</button>
-                      <button
-                        type="button"
-                        disabled={!title || !primaryArtist}
-                        onClick={() => setStep(5)}
-                        className="px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg disabled:opacity-50"
-                      >
-                        Continue to Label Details →
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* STEP 5: Label & Barcodes */}
-                {step === 5 && (
-                  <div className="space-y-4">
-                    <h2 className="text-lg font-bold text-white font-display">Step 5: Label & Barcodes</h2>
-                    <p className="text-xs text-slate-400">Configure record label branding and track identifiers.</p>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-300 mb-1">Record Label Name</label>
-                      <input
-                        type="text"
-                        value={labelName}
-                        onChange={(e) => setLabelName(e.target.value)}
-                        className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Copyright Line (C)</label>
-                        <input
-                          type="text"
-                          value={copyrightOwner}
-                          onChange={(e) => setCopyrightOwner(e.target.value)}
-                          placeholder="e.g. 2026 Rudraatma Music"
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-medium text-slate-300 mb-1">Phonographic Sound Recording (P)</label>
-                        <input
-                          type="text"
-                          value={recordingOwner}
-                          onChange={(e) => setRecordingOwner(e.target.value)}
-                          placeholder="e.g. 2026 Rudraatma Music"
-                          className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-300 space-y-1">
-                      <span className="font-semibold text-amber-400 font-mono">Automated Global Barcode Provisioning:</span>
-                      <p className="text-slate-400 text-[11px] leading-relaxed">
-                        Official ISRC codes and an album UPC barcode will be automatically provisioned and assigned by Rudraatma Music at zero additional fee upon review approval.
-                      </p>
-                    </div>
-
-                    <div className="flex justify-between pt-6">
-                      <button type="button" onClick={() => setStep(4)} className="px-4 py-2 text-xs text-slate-400">Back</button>
-                      <button
-                        type="button"
-                        onClick={() => setStep(6)}
-                        className="px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg"
-                      >
-                        Continue to Rights Declarations →
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* STEP 6: Rights & Clearances */}
-                {step === 6 && (
-                  <div className="space-y-4">
-                    <h2 className="text-lg font-bold text-white font-display">Step 6: Rights Ownership & Clearances</h2>
-                    <p className="text-xs text-slate-400">To prevent automated takedowns and protect artist revenue, confirm copyright ownership.</p>
-
-                    <div className="space-y-3 pt-2">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                        <label className="flex items-center gap-2 p-2.5 bg-slate-900/70 rounded-lg border border-slate-800">
-                          <input type="checkbox" checked={usesSamples} onChange={e => setUsesSamples(e.target.checked)} />
-                          <span className="text-slate-300">Contains third-party samples</span>
-                        </label>
-                        {usesSamples && (
-                          <label className="flex items-center gap-2 p-2.5 bg-slate-900/70 rounded-lg border border-amber-700/40">
-                            <input type="checkbox" checked={sampleLicenseConfirmed} onChange={e => setSampleLicenseConfirmed(e.target.checked)} />
-                            <span className="text-amber-300">Sample license cleared</span>
-                          </label>
-                        )}
-                        <label className="flex items-center gap-2 p-2.5 bg-slate-900/70 rounded-lg border border-slate-800">
-                          <input type="checkbox" checked={isRemix} onChange={e => setIsRemix(e.target.checked)} />
-                          <span className="text-slate-300">This is a Remix</span>
-                        </label>
-                        {isRemix && (
-                          <label className="flex items-center gap-2 p-2.5 bg-slate-900/70 rounded-lg border border-amber-700/40">
-                            <input type="checkbox" checked={remixPermissionConfirmed} onChange={e => setRemixPermissionConfirmed(e.target.checked)} />
-                            <span className="text-amber-300">Remix permission secured</span>
-                          </label>
-                        )}
-                        <label className="flex items-center gap-2 p-2.5 bg-slate-900/70 rounded-lg border border-slate-800">
-                          <input type="checkbox" checked={isCoverSong} onChange={e => setIsCoverSong(e.target.checked)} />
-                          <span className="text-slate-300">This is a Cover Song</span>
-                        </label>
-                        {isCoverSong && (
-                          <label className="flex items-center gap-2 p-2.5 bg-slate-900/70 rounded-lg border border-amber-700/40">
-                            <input type="checkbox" checked={coverLicenseConfirmed} onChange={e => setCoverLicenseConfirmed(e.target.checked)} />
-                            <span className="text-amber-300">Mechanical/cover license secured</span>
-                          </label>
-                        )}
-                        <label className="flex items-center gap-2 p-2.5 bg-slate-900/70 rounded-lg border border-slate-800">
-                          <input type="checkbox" checked={hasCollaborators} onChange={e => setHasCollaborators(e.target.checked)} />
-                          <span className="text-slate-300">Includes collaborators / featured artists</span>
-                        </label>
-                        {hasCollaborators && (
-                          <label className="flex items-center gap-2 p-2.5 bg-slate-900/70 rounded-lg border border-amber-700/40">
-                            <input type="checkbox" checked={collaborationConfirmed} onChange={e => setCollaborationConfirmed(e.target.checked)} />
-                            <span className="text-amber-300">Collaboration split agreed</span>
-                          </label>
-                        )}
-                      </div>
-
-                      <label className="flex items-start gap-3 p-3.5 bg-slate-900 rounded-xl border border-slate-800 cursor-pointer text-xs">
-                        <input
-                          type="checkbox"
-                          checked={rightsConfirmed}
-                          onChange={(e) => setRightsConfirmed(e.target.checked)}
-                          className="mt-0.5 rounded text-amber-500 focus:ring-amber-500"
-                        />
-                        <span className="text-slate-200 leading-relaxed">
-                          I certify that I hold 100% legal ownership of the master audio recording and musical composition, or have secured explicit written licensing for all vocal samples and instrumentals used in this release.
-                        </span>
-                      </label>
-                    </div>
-
-                    <div className="flex justify-between pt-6">
-                      <button type="button" onClick={() => setStep(5)} className="px-4 py-2 text-xs text-slate-400">Back</button>
-                      <button
-                        type="button"
-                        disabled={!rightsConfirmed}
-                        onClick={() => setStep(7)}
-                        className="px-5 py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg disabled:opacity-50"
-                      >
-                        Preview & Final Review →
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* STEP 7: Review, Preview Modal, and Final Submission */}
-                {step === 7 && (
-                  <div className="space-y-5">
-                    <div className="flex items-center justify-between">
-                      <h2 className="text-lg font-bold text-white font-display">Step 7: Review & Final Submission</h2>
-                      <button
-                        type="button"
-                        onClick={() => setPreviewModalOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 rounded-lg text-xs font-semibold"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Interactive Platform Preview</span>
-                      </button>
-                    </div>
-
-                    {/* Summary Overview */}
-                    <div className="p-4 bg-slate-900 rounded-xl border border-slate-800 text-xs space-y-2.5">
-                      <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-                        <div className="flex items-center gap-3">
-                          {artworkUrl && (
-                            <img src={apiUrl(artworkUrl)} alt="Cover" className="w-12 h-12 rounded-lg object-cover" />
-                          )}
-                          <div>
-                            <div className="text-sm font-bold text-white">{title} {version && `(${version})`}</div>
-                            <div className="text-slate-400">{primaryArtist} {featuredArtists && `feat. ${featuredArtists}`}</div>
-                          </div>
-                        </div>
-                        <span className="font-mono text-amber-400 font-bold">{releaseType}</span>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1 text-[11px]">
-                        <div><span className="text-slate-500 block">Genre:</span> <span className="text-white font-medium">{primaryGenre}</span></div>
-                        <div><span className="text-slate-500 block">Language:</span> <span className="text-white font-medium">{language}</span></div>
-                        <div><span className="text-slate-500 block">Target Date:</span> <span className="text-white font-medium">{releaseDate}</span></div>
-                        <div><span className="text-slate-500 block">Label:</span> <span className="text-white font-medium">{labelName}</span></div>
-                        <div><span className="text-slate-500 block">Audio File:</span> <span className="text-white font-medium truncate">{audioFileName || 'Uploaded'}</span></div>
-                        <div><span className="text-slate-500 block">Quality:</span> <span className="text-emerald-400 font-mono">{audioAnalysis?.specsSummary || 'Verified Master'}</span></div>
-                      </div>
-                    </div>
-
-                    <label className="flex items-start gap-2.5 text-xs text-slate-300 pt-2 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={termsAccepted}
-                        onChange={(e) => setTermsAccepted(e.target.checked)}
-                        className="mt-0.5 rounded text-amber-500 focus:ring-amber-500"
-                      />
-                      <span>
-                        I authorize Rudraatma Music to distribute this master recording to connected digital service providers (Spotify, Apple Music, YouTube Music, JioSaavn, Wynk, Gaana, Instagram Audio) in accordance with the Distribution Agreement.
-                      </span>
-                    </label>
-
-                    <div className="flex justify-between pt-6">
-                      <button type="button" onClick={() => setStep(6)} className="px-4 py-2 text-xs text-slate-400">Back</button>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={handleSaveDraft}
-                          disabled={savingDraft}
-                          className="px-4 py-2.5 text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700"
-                        >
-                          {savingDraft ? 'Saving...' : 'Save Draft'}
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={submitting || !termsAccepted}
-                          className="px-6 py-2.5 text-xs font-bold text-slate-950 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 rounded-lg disabled:opacity-50 flex items-center gap-2 shadow-lg shadow-amber-500/20"
-                        >
-                          <CheckCircle2 className="w-4 h-4 text-slate-950" />
-                          <span>{submitting ? 'Submitting to Desk...' : 'Confirm & Submit Release'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </form>
-            )}
           </div>
-          )}
+        </DashboardLayout>
+      );
+    }
 
-          {/* Interactive DSP Preview Modal */}
-          {previewModalOpen && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-              <div className="w-full max-w-md bg-[#090e1a] border border-slate-700 rounded-2xl p-6 shadow-2xl space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-amber-400" />
-                    <span className="font-bold text-white text-sm font-display">Streaming Mockup Preview</span>
-                  </div>
-                  <button
-                    onClick={() => setPreviewModalOpen(false)}
-                    className="p-1 text-slate-400 hover:text-white"
-                  >
-                    <XCircle className="w-5 h-5" />
-                  </button>
-                </div>
-
-                {/* Spotify / Apple Music Style Player Card */}
-                <div className="p-4 bg-gradient-to-b from-slate-900 to-black rounded-xl border border-slate-800 space-y-4">
-                  <div className="aspect-square w-full rounded-lg overflow-hidden bg-slate-800 shadow-xl">
-                    {artworkUrl ? (
-                      <img src={apiUrl(artworkUrl)} alt={title} className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-slate-600">
-                        <Disc3 className="w-16 h-16 animate-spin" />
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h4 className="font-bold text-white text-base leading-tight">{title || 'Your Track Title'}</h4>
-                      <p className="text-xs text-slate-400 mt-0.5">{primaryArtist || 'Artist Name'}</p>
-                    </div>
-                    {audioFileUrl && (
-                      <button
-                        type="button"
-                        onClick={toggleAudioPlay}
-                        className="w-11 h-11 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg transition-transform active:scale-95"
-                      >
-                        {isPlaying ? <Pause className="w-5 h-5 fill-slate-950" /> : <Play className="w-5 h-5 fill-slate-950 ml-0.5" />}
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-mono text-slate-400">
-                    <span>{labelName}</span>
-                    <span className="text-amber-400">{audioAnalysis?.specsSummary || 'Master Quality'}</span>
-                  </div>
-                </div>
-
-                <div className="flex justify-end pt-2">
-                  <button
-                    onClick={() => setPreviewModalOpen(false)}
-                    className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold"
-                  >
-                    Close Preview
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      ) : (
-        /* VIEW 3: RELEASES CATALOG LIST */
-        <div className="space-y-6">
+    return (
+      <DashboardLayout title={draftId ? 'Edit Release Submission' : 'New Release Submission'}>
+        <div className="max-w-5xl mx-auto space-y-6 pb-12">
+          {/* Top Navigation & Actions */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-bold text-white font-display">Releases Catalog</h1>
-              <p className="text-xs text-slate-400">Search and manage submitted titles, metadata revisions, and platform delivery status</p>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('/dashboard/releases')}
+                className="p-2 rounded-xl bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 hover:text-white transition-colors"
+                aria-label="Back to catalog"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold text-white font-display tracking-tight">
+                  {title.trim() || (draftId ? 'Resume Draft Release' : 'Distribute New Release')}
+                </h1>
+                <p className="text-xs text-slate-400">
+                  Step {step} of 6 · {STEPS[step - 1]?.title}
+                  {draftId && <span className="ml-2 font-mono text-slate-500">({draftId})</span>}
+                </p>
+              </div>
             </div>
-            <button
-              onClick={() => navigate('/dashboard/releases/new')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-blue-600/20 whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Submit New Release</span>
-            </button>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {draftStatusMsg && (
+                <span className="text-xs text-lime-400 font-medium">{draftStatusMsg}</span>
+              )}
+              <button
+                type="button"
+                onClick={() => persistDraft(false)}
+                disabled={savingDraft}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition-colors disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingDraft ? 'Saving...' : 'Save Draft'}</span>
+              </button>
+            </div>
           </div>
 
-          {dataUnavailable && (
-            <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-800 text-xs text-rose-200">
-              Data Unavailable: Unable to load releases catalog from database.
-            </div>
-          )}
-
+          {/* Eligibility Lock Banner if artist profile/subscription isn't cleared yet */}
           {eligibility && !eligibility.eligible && (
-            <div className="p-4 rounded-xl bg-amber-950/40 border border-amber-700/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-              <div className="flex items-start gap-2.5 text-amber-200">
+            <div className="p-4 rounded-2xl bg-amber-950/30 border border-amber-700/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <span>{eligibility.blockingMessage}</span>
+                <div>
+                  <div className="font-semibold text-amber-200">Account Eligibility Notice</div>
+                  <p className="text-amber-200/80 mt-0.5">{eligibility.blockingMessage}</p>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => navigate('/dashboard/profile')}
-                className="px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-200 font-semibold whitespace-nowrap"
+                onClick={() =>
+                  navigate(eligibility.profileStatus !== 'Approved' ? '/dashboard/profile' : '/dashboard/subscription')
+                }
+                className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl shrink-0"
               >
-                Update Profile
+                {eligibility.profileStatus !== 'Approved' ? 'Complete Profile' : 'Activate Plan'}
               </button>
             </div>
           )}
 
-          {/* Search & Filter */}
-          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-            <div className="relative max-w-sm w-full">
-              <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search by title or artist..."
-                className="w-full pl-9 pr-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white focus:outline-none focus:border-amber-500"
+          {/* Progress Bar + Completion % + 6 Stepper Tabs */}
+          <div className="p-5 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-300">Release Readiness Progress</span>
+              <span className="font-mono font-bold text-lime-400 tabular-nums">{completionPercent}% Complete</span>
+            </div>
+            <div className="w-full h-2 rounded-full bg-slate-900 overflow-hidden">
+              <div
+                className="h-full bg-lime-500 transition-all duration-300 rounded-full"
+                style={{ width: `${completionPercent}%` }}
               />
             </div>
 
-            <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
-              {['All', 'Approved', 'Under Review', 'Action Required', 'Draft', 'Rejected'].map((status) => (
-                <button
-                  key={status}
-                  onClick={() => setStatusFilter(status)}
-                  className={`px-3 py-1.5 rounded-lg border whitespace-nowrap ${
-                    statusFilter === status
-                      ? 'bg-blue-600/20 border-blue-500 text-blue-300 font-semibold'
-                      : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {status}
-                </button>
-              ))}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1">
+              {STEPS.map(s => {
+                const Icon = s.icon;
+                const active = step === s.num;
+                const completed = step > s.num;
+                return (
+                  <button
+                    key={s.num}
+                    type="button"
+                    onClick={() => setStep(s.num)}
+                    className={`p-2.5 rounded-xl border text-left transition-all flex items-center gap-2.5 ${
+                      active
+                        ? 'bg-lime-500/10 border-lime-500/60 text-white'
+                        : completed
+                          ? 'bg-slate-900/80 border-slate-700 text-slate-200 hover:border-slate-600'
+                          : 'bg-[#070b14] border-slate-800/80 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                    }`}
+                  >
+                    <div
+                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-xs font-bold tabular-nums ${
+                        active
+                          ? 'bg-lime-500 text-slate-950'
+                          : completed
+                            ? 'bg-emerald-500/20 text-emerald-400'
+                            : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {completed ? <Check className="w-3.5 h-3.5" /> : s.num}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate flex items-center gap-1">
+                        <Icon className="w-3 h-3 shrink-0 hidden xl:inline" />
+                        <span>{s.title}</span>
+                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">{s.subtitle}</div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {/* Table */}
-          <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 overflow-x-auto">
-            {filteredReleases.length === 0 ? (
-              <div className="py-12 text-center text-xs text-slate-400">
-                No releases found matching your search.
+          {submitError && (
+            <div className="p-4 rounded-2xl bg-rose-950/60 border border-rose-700/60 text-rose-200 text-xs flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{submitError}</span>
+            </div>
+          )}
+
+          {/* ================= STEP 1 – METADATA ================= */}
+          {step === 1 && (
+            <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-6">
+              <div className="border-b border-slate-800 pb-4">
+                <h2 className="text-lg font-bold text-white font-display">Step 1 — Release Metadata & Cover Artwork</h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Enter core release metadata, AI disclosure, copyright lines, and upload square cover artwork (3000×3000 px recommended).
+                </p>
               </div>
-            ) : (
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-800 text-slate-400 font-mono text-[11px]">
-                    <th className="pb-3">Title</th>
-                    <th className="pb-3">Artist</th>
-                    <th className="pb-3">Type</th>
-                    <th className="pb-3">UPC Barcode</th>
-                    <th className="pb-3">Status</th>
-                    <th className="pb-3 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60 text-slate-300">
-                  {filteredReleases.map((r) => (
-                    <tr key={r.id} className="hover:bg-slate-800/30">
-                      <td className="py-3 font-medium text-white flex items-center gap-3">
-                        <div className="w-9 h-9 rounded bg-slate-800 flex items-center justify-center text-slate-500 overflow-hidden shrink-0">
-                          {r.artworkUrl ? (
-                            <img src={apiUrl(r.artworkUrl)} alt={r.title} className="w-full h-full object-cover" />
-                          ) : (
-                            <Disc3 className="w-4 h-4 text-blue-400" />
-                          )}
+
+              {/* Cover Artwork Upload */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-start">
+                <div className="space-y-3">
+                  <label className="block text-xs font-semibold text-slate-200">
+                    Cover Artwork (JPG / PNG) *
+                  </label>
+                  <div
+                    onClick={() => artworkFileInputRef.current?.click()}
+                    className="aspect-square w-full max-w-[260px] rounded-2xl bg-[#070b14] border border-dashed border-slate-700 hover:border-lime-500/70 transition-colors cursor-pointer flex flex-col items-center justify-center overflow-hidden relative group"
+                  >
+                    {artworkUrl ? (
+                      <>
+                        <img
+                          src={apiUrl(artworkUrl)}
+                          alt="Cover Artwork"
+                          className="w-full h-full object-cover"
+                        />
+                        <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-xs font-semibold text-white">
+                          Replace Artwork
                         </div>
-                        <span>{r.title}</span>
-                      </td>
-                      <td className="py-3">{r.artist}</td>
-                      <td className="py-3 font-mono text-[11px]">{r.type}</td>
-                      <td className="py-3 font-mono text-[11px]">{r.upc}</td>
-                      <td className="py-3">
-                        <span
-                          className={`inline-flex px-2 py-0.5 rounded text-[11px] font-semibold ${
-                            r.status === 'Approved'
-                              ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
-                              : r.status === 'Action Required'
-                              ? 'bg-orange-950 text-orange-400 border border-orange-800'
-                              : r.status === 'Draft'
-                              ? 'bg-slate-800 text-slate-300 border border-slate-700'
-                              : 'bg-amber-950 text-amber-400 border border-amber-800'
+                      </>
+                    ) : (
+                      <div className="p-5 text-center space-y-2">
+                        <ImageIcon className="w-8 h-8 text-slate-500 mx-auto" />
+                        <div className="text-xs font-semibold text-slate-200">Upload Cover Art</div>
+                        <div className="text-[11px] text-slate-500">3000 × 3000 px JPG or PNG</div>
+                      </div>
+                    )}
+                  </div>
+                  <input
+                    ref={artworkFileInputRef}
+                    type="file"
+                    accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+                    onChange={handleArtworkSelect}
+                    className="hidden"
+                  />
+                  {artworkUploading && (
+                    <div className="w-full max-w-[260px] space-y-1">
+                      <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                        <div className="h-full bg-lime-500 transition-all" style={{ width: `${artworkUploadProgress}%` }} />
+                      </div>
+                      <p className="text-[11px] text-slate-400">Uploading artwork ({artworkUploadProgress}%)...</p>
+                    </div>
+                  )}
+                  {artworkAnalysis && (
+                    <div className="text-[11px] text-slate-400 tabular-nums">
+                      {artworkAnalysis.width}×{artworkAnalysis.height} px · {artworkAnalysis.sizeFormatted}
+                      {artworkAnalysis.isExact3000 && <span className="text-lime-400 ml-1.5">· DSP Optimal</span>}
+                    </div>
+                  )}
+                  {artworkError && <p className="text-xs text-rose-400">{artworkError}</p>}
+                </div>
+
+                {/* Release Details Grid */}
+                <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div className="sm:col-span-2">
+                    <label className="block text-slate-300 font-medium mb-1.5">Release Title *</label>
+                    <input
+                      type="text"
+                      value={title}
+                      onChange={e => setTitle(e.target.value)}
+                      placeholder="e.g. Midnight Horizon"
+                      className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">Format *</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(['Single', 'EP', 'Album'] as const).map(fmt => (
+                        <button
+                          key={fmt}
+                          type="button"
+                          onClick={() => setReleaseType(fmt)}
+                          className={`h-10 rounded-xl border font-semibold transition-colors ${
+                            releaseType === fmt
+                              ? 'bg-lime-500/15 border-lime-500 text-lime-300'
+                              : 'bg-[#070b14] border-slate-800 text-slate-400 hover:text-white'
                           }`}
                         >
-                          {r.status}
-                        </span>
-                      </td>
-                      <td className="py-3 text-right">
-                        <button
-                          onClick={() => navigate(`/dashboard/releases/${r.id}`)}
-                          className="text-blue-400 hover:text-blue-300 font-semibold"
-                        >
-                          View Details
+                          {fmt}
                         </button>
-                      </td>
-                    </tr>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">Title Version (Optional)</label>
+                    <input
+                      type="text"
+                      value={version}
+                      onChange={e => setVersion(e.target.value)}
+                      placeholder="e.g. Deluxe Edition / Acoustic"
+                      className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block text-slate-300 font-medium mb-1.5">AI Content Declaration *</label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {(
+                        [
+                          { val: 'No AI', desc: '100% human-performed & produced' },
+                          { val: 'Partially AI', desc: 'AI-assisted stems, mixing, or tools' },
+                          { val: 'Entirely AI', desc: 'Generated predominantly via AI' }
+                        ] as const
+                      ).map(opt => (
+                        <button
+                          key={opt.val}
+                          type="button"
+                          onClick={() => setAiContentDeclaration(opt.val)}
+                          className={`p-3 rounded-xl border text-left transition-all ${
+                            aiContentDeclaration === opt.val
+                              ? 'bg-lime-500/10 border-lime-500 text-white'
+                              : 'bg-[#070b14] border-slate-800 text-slate-400 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="font-semibold flex items-center gap-1.5">
+                            <Sparkles className={`w-3.5 h-3.5 ${aiContentDeclaration === opt.val ? 'text-lime-400' : 'text-slate-500'}`} />
+                            <span>{opt.val}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">{opt.desc}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">Primary Artists *</label>
+                    <input
+                      type="text"
+                      value={primaryArtistsInput}
+                      onChange={e => setPrimaryArtistsInput(e.target.value)}
+                      placeholder="e.g. Aarav Mehta"
+                      className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">Featuring Artists</label>
+                    <input
+                      type="text"
+                      value={featuringArtistsInput}
+                      onChange={e => setFeaturingArtistsInput(e.target.value)}
+                      placeholder="e.g. Neha V."
+                      className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 flex items-center justify-between p-3.5 rounded-xl bg-[#070b14] border border-slate-800">
+                    <div>
+                      <div className="font-semibold text-white">Various Artists / Compilation</div>
+                      <div className="text-[11px] text-slate-400">Enable if this release compiles multiple unrelated primary artists.</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsVariousArtists(v => !v)}
+                      className={`w-12 h-6 rounded-full transition-colors p-0.5 ${
+                        isVariousArtists ? 'bg-lime-500' : 'bg-slate-700'
+                      }`}
+                      aria-pressed={isVariousArtists}
+                    >
+                      <div
+                        className={`w-5 h-5 rounded-full bg-slate-950 transition-transform ${
+                          isVariousArtists ? 'translate-x-6' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">Genre *</label>
+                    <select
+                      value={primaryGenre}
+                      onChange={e => setPrimaryGenre(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                    >
+                      {Object.keys(GENRE_SUBGENRES).map(g => (
+                        <option key={g} value={g}>{g}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">Subgenre</label>
+                    <select
+                      value={secondaryGenre}
+                      onChange={e => setSecondaryGenre(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                    >
+                      {availableSubgenres.map(sg => (
+                        <option key={sg} value={sg}>{sg}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">Record Label *</label>
+                    <input
+                      type="text"
+                      value={labelName}
+                      onChange={e => setLabelName(e.target.value)}
+                      placeholder="Label or Independent"
+                      className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">Release Language</label>
+                    <select
+                      value={language}
+                      onChange={e => setLanguage(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                    >
+                      {LANGUAGES.map(l => (
+                        <option key={l} value={l}>{l}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">Release Date *</label>
+                    <input
+                      type="date"
+                      value={releaseDate}
+                      onChange={e => {
+                        setReleaseDate(e.target.value);
+                        setDigitalReleaseDate(e.target.value);
+                        if (!originalReleaseDate) setOriginalReleaseDate(e.target.value);
+                      }}
+                      className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">Production Year *</label>
+                    <input
+                      type="number"
+                      min={1950}
+                      max={2035}
+                      value={productionYear}
+                      onChange={e => setProductionYear(Number(e.target.value))}
+                      className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">℗ P Line (Sound Recording) *</label>
+                    <input
+                      type="text"
+                      value={pLine}
+                      onChange={e => setPLine(e.target.value)}
+                      placeholder="e.g. ℗ 2026 Aarav Mehta"
+                      className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">© C Line (Composition / Artwork) *</label>
+                    <input
+                      type="text"
+                      value={cLine}
+                      onChange={e => setCLine(e.target.value)}
+                      placeholder="e.g. © 2026 Rudra Sounds"
+                      className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">Catalog Number</label>
+                    <input
+                      type="text"
+                      value={catalogNumber}
+                      onChange={e => setCatalogNumber(e.target.value)}
+                      placeholder="e.g. RUD-2026-001 (Optional)"
+                      className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white font-mono"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-slate-300 font-medium mb-1.5">UPC / EAN Barcode (Optional)</label>
+                    <input
+                      type="text"
+                      value={upcCode}
+                      onChange={e => setUpcCode(e.target.value)}
+                      placeholder="Leave blank to auto-assign free UPC"
+                      className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= STEP 2 – ARTIST INFORMATION ================= */}
+          {step === 2 && (
+            <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                <div>
+                  <h2 className="text-lg font-bold text-white font-display">Step 2 — Artist Profiles & Links</h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Provide accurate artist details, Spotify & Apple Music profile links, biography, photo, and social media links for DSP profile mapping.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setArtistEntries(prev => [...prev, createArtistEntry('Featured Artist')])}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-white shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5 text-lime-400" />
+                  <span>Add Artist / Contributor</span>
+                </button>
+              </div>
+
+              {artistUploadError && (
+                <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-800 text-rose-200 text-xs">
+                  {artistUploadError}
+                </div>
+              )}
+
+              <div className="space-y-5">
+                {artistEntries.map((entry, idx) => (
+                  <div key={entry.id || idx} className="p-5 rounded-2xl bg-[#070b14] border border-slate-800 space-y-4">
+                    <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
+                      <span className="text-xs font-bold text-lime-400 uppercase tracking-wider">
+                        Artist Entry #{idx + 1} · {entry.role}
+                      </span>
+                      {artistEntries.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setArtistEntries(prev => prev.filter((_, i) => i !== idx))}
+                          className="text-xs text-rose-400 hover:text-rose-300 inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Remove
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-5">
+                      {/* Artist Image Upload */}
+                      <div className="space-y-2">
+                        <label className="block text-xs font-medium text-slate-300">Artist Photo</label>
+                        <label className="block aspect-square w-full max-w-[160px] rounded-2xl bg-[#090e1a] border border-dashed border-slate-700 hover:border-lime-500/70 cursor-pointer overflow-hidden flex flex-col items-center justify-center text-center relative group">
+                          {entry.imageUrl ? (
+                            <img src={apiUrl(entry.imageUrl)} alt={entry.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <div className="p-3 space-y-1">
+                              <Upload className="w-5 h-5 text-slate-500 mx-auto" />
+                              <span className="text-[11px] text-slate-400 block">
+                                {uploadingArtistIdx === idx ? 'Uploading...' : 'Upload Photo'}
+                              </span>
+                            </div>
+                          )}
+                          <input
+                            type="file"
+                            accept=".jpg,.jpeg,.png,.webp,image/*"
+                            onChange={e => handleArtistImageUpload(idx, e)}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+
+                      {/* Artist Fields */}
+                      <div className="md:col-span-3 grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
+                        <div>
+                          <label className="block text-slate-300 font-medium mb-1">Artist Name *</label>
+                          <input
+                            type="text"
+                            value={entry.name}
+                            onChange={e =>
+                              setArtistEntries(prev =>
+                                prev.map((a, i) => (i === idx ? { ...a, name: e.target.value } : a))
+                              )
+                            }
+                            placeholder="Legal / Stage Artist Name"
+                            className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-slate-300 font-medium mb-1">Artist Role *</label>
+                          <select
+                            value={entry.role}
+                            onChange={e =>
+                              setArtistEntries(prev =>
+                                prev.map((a, i) => (i === idx ? { ...a, role: e.target.value } : a))
+                              )
+                            }
+                            className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                          >
+                            {['Primary Artist', 'Featured Artist', 'Composer', 'Lyricist', 'Producer', 'Remixer'].map(r => (
+                              <option key={r} value={r}>{r}</option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-slate-300 font-medium mb-1">Spotify Profile URL / URI</label>
+                          <input
+                            type="text"
+                            value={entry.spotifyProfile || ''}
+                            onChange={e =>
+                              setArtistEntries(prev =>
+                                prev.map((a, i) => (i === idx ? { ...a, spotifyProfile: e.target.value } : a))
+                              )
+                            }
+                            placeholder="https://open.spotify.com/artist/..."
+                            className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-slate-300 font-medium mb-1">Apple Music Profile URL</label>
+                          <input
+                            type="text"
+                            value={entry.appleMusicProfile || ''}
+                            onChange={e =>
+                              setArtistEntries(prev =>
+                                prev.map((a, i) => (i === idx ? { ...a, appleMusicProfile: e.target.value } : a))
+                              )
+                            }
+                            placeholder="https://music.apple.com/artist/..."
+                            className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label className="block text-slate-300 font-medium mb-1">Artist Biography</label>
+                          <textarea
+                            rows={2}
+                            value={entry.biography || ''}
+                            onChange={e =>
+                              setArtistEntries(prev =>
+                                prev.map((a, i) => (i === idx ? { ...a, biography: e.target.value } : a))
+                              )
+                            }
+                            placeholder="Short artistic background, influences, and discography highlights..."
+                            className="w-full p-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-slate-300 font-medium mb-1">Instagram Link</label>
+                          <input
+                            type="text"
+                            value={entry.socialLinks?.instagram || ''}
+                            onChange={e =>
+                              setArtistEntries(prev =>
+                                prev.map((a, i) =>
+                                  i === idx
+                                    ? { ...a, socialLinks: { ...a.socialLinks, instagram: e.target.value } }
+                                    : a
+                                )
+                              )
+                            }
+                            placeholder="https://instagram.com/..."
+                            className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-slate-300 font-medium mb-1">YouTube Channel Link</label>
+                          <input
+                            type="text"
+                            value={entry.socialLinks?.youtube || ''}
+                            onChange={e =>
+                              setArtistEntries(prev =>
+                                prev.map((a, i) =>
+                                  i === idx
+                                    ? { ...a, socialLinks: { ...a.socialLinks, youtube: e.target.value } }
+                                    : a
+                                )
+                              )
+                            }
+                            placeholder="https://youtube.com/@..."
+                            className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ================= STEP 3 – AUDIO & SOUND (MULTI-TRACK) ================= */}
+          {step === 3 && (
+            <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                <div>
+                  <h2 className="text-lg font-bold text-white font-display">Step 3 — Audio Masters & Tracklist</h2>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Upload lossless WAV / FLAC or 320kbps MP3 audio masters per track and complete per-track credits.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTracks(prev => [...prev, createEmptyTrack(prev.length + 1, primaryArtistsInput, language)])
+                  }
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-white shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5 text-lime-400" />
+                  <span>Add Track</span>
+                </button>
+              </div>
+
+              <div className="space-y-5">
+                {tracks.map((track, idx) => (
+                  <div key={track.localId} className="p-5 rounded-2xl bg-[#070b14] border border-slate-800 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-7 h-7 rounded-lg bg-lime-500/15 border border-lime-500/30 text-lime-300 text-xs font-bold flex items-center justify-center tabular-nums">
+                          {idx + 1}
+                        </span>
+                        <span className="text-sm font-bold text-white">
+                          {track.title.trim() || `Track ${idx + 1}`}
+                        </span>
+                        {track.audioFileUrl && (
+                          <span className="text-[11px] text-emerald-400 font-medium inline-flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Master Uploaded
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        {idx > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTracks(prev => {
+                                const copy = [...prev];
+                                [copy[idx - 1], copy[idx]] = [copy[idx], copy[idx - 1]];
+                                return copy.map((t, n) => ({ ...t, trackNumber: n + 1 }));
+                              })
+                            }
+                            className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-white"
+                            title="Move Track Up"
+                          >
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {idx < tracks.length - 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTracks(prev => {
+                                const copy = [...prev];
+                                [copy[idx], copy[idx + 1]] = [copy[idx + 1], copy[idx]];
+                                return copy.map((t, n) => ({ ...t, trackNumber: n + 1 }));
+                              })
+                            }
+                            className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-white"
+                            title="Move Track Down"
+                          >
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {tracks.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTracks(prev =>
+                                prev.filter((_, i) => i !== idx).map((t, n) => ({ ...t, trackNumber: n + 1 }))
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-lg bg-rose-950/50 border border-rose-800/60 text-rose-300 hover:bg-rose-900/60 text-xs inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Remove
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Audio Upload & Playback Box */}
+                    <div className="p-4 rounded-xl bg-[#090e1a] border border-slate-800 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0">
+                            <FileAudio className={`w-5 h-5 ${track.audioFileUrl ? 'text-lime-400' : 'text-slate-500'}`} />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-white truncate">
+                              {track.audioFileName || 'No Audio File Selected (WAV, FLAC, or MP3)'}
+                            </div>
+                            <div className="text-[11px] text-slate-400 tabular-nums">
+                              {track.inspection
+                                ? `${track.inspection.specsSummary} · ${track.inspection.durationFormatted}`
+                                : track.audioQuality?.format
+                                  ? `${track.audioQuality.format} · ${track.duration || 'Ready'}`
+                                  : 'Max 150 MB · Stereo 44.1kHz+ recommended'}
+                              {track.audioFileSize ? ` · ${formatFileSize(track.audioFileSize)}` : ''}
+                            </div>
+                          </div>
+                        </div>
+
+                        <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold cursor-pointer shrink-0">
+                          <Upload className="w-3.5 h-3.5 text-lime-400" />
+                          <span>{track.uploading ? 'Uploading...' : track.audioFileUrl ? 'Replace Audio' : 'Upload WAV / FLAC / MP3'}</span>
+                          <input
+                            type="file"
+                            accept=".wav,.flac,.mp3,audio/wav,audio/flac,audio/mpeg"
+                            onChange={e => handleTrackAudioUpload(idx, e)}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+
+                      {track.uploading && (
+                        <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+                          <div className="h-full bg-lime-500 transition-all" style={{ width: `${track.uploadProgress || 0}%` }} />
+                        </div>
+                      )}
+
+                      {track.uploadError && <p className="text-xs text-rose-400">{track.uploadError}</p>}
+
+                      {track.inspection && track.inspection.warnings.length > 0 && (
+                        <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-800/50 text-[11px] text-amber-300 space-y-1">
+                          {track.inspection.warnings.map((w, wi) => (
+                            <div key={wi}>• {w}</div>
+                          ))}
+                        </div>
+                      )}
+
+                      {track.audioFileUrl && (
+                        <audio controls preload="metadata" src={apiUrl(track.audioFileUrl)} className="w-full h-9" />
+                      )}
+                    </div>
+
+                    {/* Track Metadata Grid */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 text-xs">
+                      <div>
+                        <label className="block text-slate-300 font-medium mb-1">Track Title *</label>
+                        <input
+                          type="text"
+                          value={track.title}
+                          onChange={e =>
+                            setTracks(prev => prev.map((t, i) => (i === idx ? { ...t, title: e.target.value } : t)))
+                          }
+                          placeholder="Track title"
+                          className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-300 font-medium mb-1">Track Version</label>
+                        <select
+                          value={track.version || 'Original Mix'}
+                          onChange={e =>
+                            setTracks(prev => prev.map((t, i) => (i === idx ? { ...t, version: e.target.value } : t)))
+                          }
+                          className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                        >
+                          {TRACK_VERSIONS.map(v => (
+                            <option key={v} value={v}>{v}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-300 font-medium mb-1">Primary Artist *</label>
+                        <input
+                          type="text"
+                          value={track.primaryArtist}
+                          onChange={e =>
+                            setTracks(prev =>
+                              prev.map((t, i) => (i === idx ? { ...t, primaryArtist: e.target.value } : t))
+                            )
+                          }
+                          placeholder="Primary artist"
+                          className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-300 font-medium mb-1">Featured Artist</label>
+                        <input
+                          type="text"
+                          value={track.featuredArtists || ''}
+                          onChange={e =>
+                            setTracks(prev =>
+                              prev.map((t, i) => (i === idx ? { ...t, featuredArtists: e.target.value } : t))
+                            )
+                          }
+                          placeholder="Optional featured artist"
+                          className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-300 font-medium mb-1">Composer *</label>
+                        <input
+                          type="text"
+                          value={track.composer}
+                          onChange={e =>
+                            setTracks(prev => prev.map((t, i) => (i === idx ? { ...t, composer: e.target.value } : t)))
+                          }
+                          placeholder="Full legal composer name"
+                          className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-300 font-medium mb-1">Lyricist *</label>
+                        <input
+                          type="text"
+                          value={track.lyricist}
+                          onChange={e =>
+                            setTracks(prev => prev.map((t, i) => (i === idx ? { ...t, lyricist: e.target.value } : t)))
+                          }
+                          placeholder="Full legal lyricist name"
+                          className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-300 font-medium mb-1">Producer</label>
+                        <input
+                          type="text"
+                          value={track.producer || ''}
+                          onChange={e =>
+                            setTracks(prev => prev.map((t, i) => (i === idx ? { ...t, producer: e.target.value } : t)))
+                          }
+                          placeholder="Music producer"
+                          className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-300 font-medium mb-1">ISRC Code (Optional)</label>
+                        <input
+                          type="text"
+                          value={track.isrc || ''}
+                          onChange={e =>
+                            setTracks(prev => prev.map((t, i) => (i === idx ? { ...t, isrc: e.target.value } : t)))
+                          }
+                          placeholder="Auto-assigned if blank"
+                          className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white font-mono"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-slate-300 font-medium mb-1">Track Language</label>
+                        <select
+                          value={track.language || language}
+                          onChange={e =>
+                            setTracks(prev => prev.map((t, i) => (i === idx ? { ...t, language: e.target.value } : t)))
+                          }
+                          className="w-full h-10 px-3 rounded-xl bg-[#090e1a] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                        >
+                          {LANGUAGES.map(l => (
+                            <option key={l} value={l}>{l}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-2 lg:col-span-3 flex items-center justify-between p-3 rounded-xl bg-[#090e1a] border border-slate-800">
+                        <div>
+                          <div className="font-semibold text-white">Explicit Content Advisory</div>
+                          <div className="text-[11px] text-slate-400">Mark Yes if track contains explicit language or adult themes.</div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTracks(prev => prev.map((t, i) => (i === idx ? { ...t, explicit: false } : t)))
+                            }
+                            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold ${
+                              !track.explicit
+                                ? 'bg-lime-500/15 border-lime-500 text-lime-300'
+                                : 'bg-slate-900 border-slate-800 text-slate-400'
+                            }`}
+                          >
+                            No (Clean)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTracks(prev => prev.map((t, i) => (i === idx ? { ...t, explicit: true } : t)))
+                            }
+                            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold ${
+                              track.explicit
+                                ? 'bg-rose-500/15 border-rose-500 text-rose-300'
+                                : 'bg-slate-900 border-slate-800 text-slate-400'
+                            }`}
+                          >
+                            Yes (Explicit)
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ================= STEP 4 – RELEASE DATE & DISTRIBUTION ================= */}
+          {step === 4 && (
+            <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-6">
+              <div className="border-b border-slate-800 pb-4">
+                <h2 className="text-lg font-bold text-white font-display">Step 4 — Release Schedule & Distribution Stores</h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Configure your original/digital release dates, optional pre-order window, release timezone, and streaming platforms.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1.5">Original Release Date</label>
+                  <input
+                    type="date"
+                    value={originalReleaseDate}
+                    onChange={e => setOriginalReleaseDate(e.target.value)}
+                    className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1.5">Digital Release Date *</label>
+                  <input
+                    type="date"
+                    value={digitalReleaseDate}
+                    onChange={e => {
+                      setDigitalReleaseDate(e.target.value);
+                      setReleaseDate(e.target.value);
+                    }}
+                    className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1.5">Pre-order Date (Optional)</label>
+                  <input
+                    type="date"
+                    value={preOrderDate}
+                    onChange={e => setPreOrderDate(e.target.value)}
+                    className="w-full h-10 px-3.5 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white tabular-nums"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-slate-300 font-medium mb-1.5">Time Zone</label>
+                  <select
+                    value={timeZone}
+                    onChange={e => setTimeZone(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                  >
+                    {TIME_ZONES.map(tz => (
+                      <option key={tz} value={tz}>{tz}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-300 font-medium mb-1.5">Territories</label>
+                  <select
+                    value={territories}
+                    onChange={e => setTerritories(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-white"
+                  >
+                    <option value="Worldwide">Worldwide (All DSP Territories)</option>
+                    <option value="India Only">India Only</option>
+                    <option value="South Asia">India & South Asia</option>
+                    <option value="Worldwide excl. India">Worldwide excluding India</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Distribution Platforms Selector */}
+              <div className="space-y-3 pt-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-white">Distribution Platforms ({distributionPlatforms.length} selected) *</h3>
+                    <p className="text-xs text-slate-400">Select every store and streaming service where your release should be delivered.</p>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setDistributionPlatforms(DISTRIBUTION_PLATFORMS.map(p => p.id))}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-lime-400 font-semibold"
+                    >
+                      Select All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDistributionPlatforms([])}
+                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400 hover:text-white"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+                  {DISTRIBUTION_PLATFORMS.map(plat => {
+                    const selected = distributionPlatforms.includes(plat.id);
+                    return (
+                      <button
+                        key={plat.id}
+                        type="button"
+                        onClick={() => togglePlatform(plat.id)}
+                        className={`p-3.5 rounded-xl border text-left transition-all flex items-center justify-between gap-3 ${
+                          selected
+                            ? 'bg-lime-500/10 border-lime-500/70 text-white'
+                            : 'bg-[#070b14] border-slate-800 text-slate-400 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Radio className={`w-4 h-4 shrink-0 ${selected ? 'text-lime-400' : 'text-slate-600'}`} />
+                          <div className="min-w-0">
+                            <div className="font-semibold text-white truncate">{plat.name}</div>
+                            <div className="text-[11px] text-slate-500 truncate">{plat.category}</div>
+                          </div>
+                        </div>
+                        <div
+                          className={`w-5 h-5 rounded-md flex items-center justify-center border shrink-0 ${
+                            selected ? 'bg-lime-500 border-lime-500 text-slate-950' : 'border-slate-700'
+                          }`}
+                        >
+                          {selected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= STEP 5 – FINAL REVIEW & CHECKLIST ================= */}
+          {step === 5 && (
+            <div className="space-y-6">
+              {/* Automatic Checklist */}
+              <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-4">
+                  <div>
+                    <h2 className="text-lg font-bold text-white font-display">Step 5 — Automatic Release Checklist</h2>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Every requirement below must show a green checkmark before submitting your release.
+                    </p>
+                  </div>
+                  <span
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold tabular-nums ${
+                      allChecklistReady
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                    }`}
+                  >
+                    {checklistItems.filter(c => c.ok).length}/{checklistItems.length} Checks Passed
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {checklistItems.map(item => (
+                    <div
+                      key={item.key}
+                      className={`p-3.5 rounded-xl border flex items-center justify-between gap-3 ${
+                        item.ok
+                          ? 'bg-emerald-950/20 border-emerald-800/50 text-emerald-200'
+                          : 'bg-rose-950/20 border-rose-800/50 text-rose-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {item.ok ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                        ) : (
+                          <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                        )}
+                        <span className="font-medium truncate">{item.label}</span>
+                      </div>
+                      {!item.ok && (
+                        <button
+                          type="button"
+                          onClick={() => setStep(item.fixStep)}
+                          className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 font-semibold shrink-0"
+                        >
+                          Fix (Step {item.fixStep})
+                        </button>
+                      )}
+                    </div>
                   ))}
-                </tbody>
-              </table>
+                </div>
+              </div>
+
+              {/* Organized Summary Cards */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
+                {/* Summary 1: Metadata */}
+                <div className="p-5 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                    <h3 className="text-sm font-bold text-white">Metadata & Artwork</h3>
+                    <button type="button" onClick={() => setStep(1)} className="text-lime-400 hover:text-lime-300 font-semibold">
+                      Edit Step 1
+                    </button>
+                  </div>
+                  <div className="flex gap-4">
+                    <div className="w-24 h-24 rounded-xl bg-[#070b14] border border-slate-800 overflow-hidden shrink-0 flex items-center justify-center">
+                      {artworkUrl ? (
+                        <img src={apiUrl(artworkUrl)} alt={title} className="w-full h-full object-cover" />
+                      ) : (
+                        <ImageIcon className="w-6 h-6 text-slate-600" />
+                      )}
+                    </div>
+                    <div className="space-y-1.5 text-slate-300 min-w-0">
+                      <div className="text-sm font-bold text-white truncate">{title || 'Missing Title'}</div>
+                      <div>Format: <span className="text-white font-medium">{releaseType}</span> · AI: <span className="text-white font-medium">{aiContentDeclaration}</span></div>
+                      <div>Genre: <span className="text-white font-medium">{primaryGenre}{secondaryGenre ? ` / ${secondaryGenre}` : ''}</span></div>
+                      <div>Label: <span className="text-white font-medium">{labelName}</span></div>
+                      <div>{pLine} · {cLine}</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Summary 2: Artists */}
+                <div className="p-5 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                    <h3 className="text-sm font-bold text-white">Artist Information ({artistEntries.length})</h3>
+                    <button type="button" onClick={() => setStep(2)} className="text-lime-400 hover:text-lime-300 font-semibold">
+                      Edit Step 2
+                    </button>
+                  </div>
+                  <div className="space-y-2.5 max-h-40 overflow-y-auto">
+                    {artistEntries.map((a, idx) => (
+                      <div key={idx} className="p-2.5 rounded-xl bg-[#070b14] border border-slate-800 flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-lg bg-slate-900 overflow-hidden shrink-0 flex items-center justify-center">
+                          {a.imageUrl ? (
+                            <img src={apiUrl(a.imageUrl)} alt={a.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <UserIcon className="w-4 h-4 text-slate-500" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-white truncate">{a.name || 'Unnamed Artist'}</div>
+                          <div className="text-[11px] text-slate-400 truncate">
+                            {a.role} {a.spotifyProfile ? '· Spotify linked' : ''} {a.appleMusicProfile ? '· Apple linked' : ''}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Summary 3: Audio & Tracklist */}
+                <div className="p-5 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                    <h3 className="text-sm font-bold text-white">Audio & Tracklist ({tracks.length})</h3>
+                    <button type="button" onClick={() => setStep(3)} className="text-lime-400 hover:text-lime-300 font-semibold">
+                      Edit Step 3
+                    </button>
+                  </div>
+                  <div className="space-y-2.5">
+                    {tracks.map((tr, idx) => (
+                      <div key={idx} className="p-3 rounded-xl bg-[#070b14] border border-slate-800 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-white">
+                            {idx + 1}. {tr.title || 'Untitled Track'} ({tr.version || 'Original Mix'})
+                          </span>
+                          <span className={tr.audioFileUrl ? 'text-emerald-400' : 'text-rose-400'}>
+                            {tr.audioFileUrl ? tr.duration || 'Audio Ready' : 'Missing Audio'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          Composer: {tr.composer || 'Missing'} · Lyricist: {tr.lyricist || 'Missing'} · Explicit: {tr.explicit ? 'Yes' : 'No'}
+                        </div>
+                        {tr.audioFileUrl && <audio controls src={apiUrl(tr.audioFileUrl)} className="w-full h-8" />}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Summary 4: Distribution Schedule & Platforms */}
+                <div className="p-5 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                    <h3 className="text-sm font-bold text-white">Release Date & Distribution</h3>
+                    <button type="button" onClick={() => setStep(4)} className="text-lime-400 hover:text-lime-300 font-semibold">
+                      Edit Step 4
+                    </button>
+                  </div>
+                  <div className="space-y-2 text-slate-300 tabular-nums">
+                    <div>Digital Release Date: <span className="text-white font-semibold">{digitalReleaseDate || releaseDate}</span></div>
+                    <div>Original Release Date: <span className="text-white font-semibold">{originalReleaseDate || digitalReleaseDate}</span></div>
+                    <div>Time Zone: <span className="text-white font-semibold">{timeZone}</span></div>
+                    <div>Territories: <span className="text-white font-semibold">{territories}</span></div>
+                    <div className="pt-1">
+                      <span className="text-slate-400 block mb-1.5">Selected Platforms ({distributionPlatforms.length}):</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {distributionPlatforms.map(p => (
+                          <span key={p} className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-200 text-[11px]">
+                            {p}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= STEP 6 – SUBMIT FOR REVIEW ================= */}
+          {step === 6 && (
+            <form onSubmit={handleFinalSubmit} className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-6">
+              <div className="border-b border-slate-800 pb-4">
+                <h2 className="text-lg font-bold text-white font-display">Step 6 — Final Confirmation & Submit for Review</h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Confirm copyright ownership and submit your release. Our review team will inspect audio masters, artwork, and metadata before distribution.
+                </p>
+              </div>
+
+              {!allChecklistReady && (
+                <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-800/60 text-xs text-rose-200 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span>Some required checklist items are still incomplete. Return to Step 5 to review missing items.</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStep(5)}
+                    className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-white font-semibold shrink-0"
+                  >
+                    Go to Checklist
+                  </button>
+                </div>
+              )}
+
+              <div className="space-y-3 text-xs">
+                <label className="flex items-start gap-3 p-4 rounded-xl bg-[#070b14] border border-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={rightsConfirmed}
+                    onChange={e => setRightsConfirmed(e.target.checked)}
+                    className="mt-0.5 accent-lime-500"
+                  />
+                  <span className="text-slate-300 leading-relaxed">
+                    I confirm that I own or hold valid worldwide distribution rights to all sound recordings, compositions, lyrics, and artwork in this release ({cLine} / {pLine}).
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-3 p-4 rounded-xl bg-[#070b14] border border-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={originalityConfirmed}
+                    onChange={e => setOriginalityConfirmed(e.target.checked)}
+                    className="mt-0.5 accent-lime-500"
+                  />
+                  <span className="text-slate-300 leading-relaxed">
+                    I authorize Rudraatma Music Distribution to deliver this release to the selected DSP stores ({distributionPlatforms.join(', ') || 'None'}) and understand status will enter Under Review.
+                  </span>
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                  <div className="p-3.5 rounded-xl bg-[#070b14] border border-slate-800 space-y-2">
+                    <label className="flex items-center gap-2 text-slate-300 font-medium cursor-pointer">
+                      <input type="checkbox" checked={usesSamples} onChange={e => setUsesSamples(e.target.checked)} className="accent-lime-500" />
+                      <span>Contains Samples</span>
+                    </label>
+                    {usesSamples && (
+                      <label className="flex items-center gap-2 text-[11px] text-lime-300 cursor-pointer">
+                        <input type="checkbox" checked={sampleLicenseConfirmed} onChange={e => setSampleLicenseConfirmed(e.target.checked)} className="accent-lime-500" />
+                        <span>Sample clearance verified</span>
+                      </label>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#070b14] border border-slate-800 space-y-2">
+                    <label className="flex items-center gap-2 text-slate-300 font-medium cursor-pointer">
+                      <input type="checkbox" checked={isRemix} onChange={e => setIsRemix(e.target.checked)} className="accent-lime-500" />
+                      <span>Official Remix</span>
+                    </label>
+                    {isRemix && (
+                      <label className="flex items-center gap-2 text-[11px] text-lime-300 cursor-pointer">
+                        <input type="checkbox" checked={remixPermissionConfirmed} onChange={e => setRemixPermissionConfirmed(e.target.checked)} className="accent-lime-500" />
+                        <span>Remix permission granted</span>
+                      </label>
+                    )}
+                  </div>
+
+                  <div className="p-3.5 rounded-xl bg-[#070b14] border border-slate-800 space-y-2">
+                    <label className="flex items-center gap-2 text-slate-300 font-medium cursor-pointer">
+                      <input type="checkbox" checked={isCoverSong} onChange={e => setIsCoverSong(e.target.checked)} className="accent-lime-500" />
+                      <span>Cover Version</span>
+                    </label>
+                    {isCoverSong && (
+                      <label className="flex items-center gap-2 text-[11px] text-lime-300 cursor-pointer">
+                        <input type="checkbox" checked={coverLicenseConfirmed} onChange={e => setCoverLicenseConfirmed(e.target.checked)} className="accent-lime-500" />
+                        <span>Mechanical license acquired</span>
+                      </label>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-slate-800">
+                <button
+                  type="button"
+                  onClick={handleBackStep}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>Back to Checklist</span>
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={submitting || !allChecklistReady || !rightsConfirmed || !originalityConfirmed}
+                  className="inline-flex items-center justify-center gap-2 px-7 py-3 rounded-xl bg-lime-500 hover:bg-lime-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 text-xs sm:text-sm font-bold transition-colors shadow-lg shadow-lime-500/10"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>{submitting ? 'Submitting Release...' : 'Submit Release for Review'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Bottom Step Navigation Bar (Steps 1–5) */}
+          {step < 6 && (
+            <div className="flex items-center justify-between gap-3 pt-2">
+              <button
+                type="button"
+                onClick={step === 1 ? () => navigate('/dashboard/releases') : handleBackStep}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition-colors"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>{step === 1 ? 'Cancel' : 'Back'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleContinueStep}
+                disabled={savingDraft}
+                className="inline-flex items-center gap-2 px-7 py-3 rounded-xl bg-lime-500 hover:bg-lime-400 text-slate-950 text-xs sm:text-sm font-bold transition-colors shadow-lg shadow-lime-500/10 disabled:opacity-60"
+              >
+                <span>{savingDraft ? 'Saving...' : 'Save & Continue'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  // ==================== VIEW 2: RELEASE DETAILS VIEW (/dashboard/releases/:id) ====================
+  if (selectedReleaseId) {
+    const rel = releases.find(r => r.id === selectedReleaseId);
+    if (!rel && !loading) {
+      return (
+        <DashboardLayout title="Release Not Found">
+          <div className="max-w-lg mx-auto py-16 text-center space-y-4">
+            <Disc3 className="w-12 h-12 text-slate-600 mx-auto" />
+            <h1 className="text-xl font-bold text-white">Release Record Not Found</h1>
+            <button
+              onClick={() => navigate('/dashboard/releases')}
+              className="px-5 py-2.5 bg-lime-500 hover:bg-lime-400 text-slate-950 rounded-xl text-xs font-bold"
+            >
+              Back to Releases
+            </button>
+          </div>
+        </DashboardLayout>
+      );
+    }
+
+    if (rel) {
+      const badge = getStatusBadgeStyle(rel.status);
+      const canEdit =
+        badge.label === 'Draft' ||
+        badge.label === 'Changes Requested';
+
+      return (
+        <DashboardLayout title={rel.title}>
+          <div className="max-w-5xl mx-auto space-y-6 pb-12">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => navigate('/dashboard/releases')}
+                  className="p-2 rounded-xl bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h1 className="text-xl sm:text-2xl font-bold text-white font-display">{rel.title}</h1>
+                    <span className={`px-2.5 py-0.5 rounded-lg text-xs font-semibold ${badge.className}`}>
+                      {badge.label}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
+                    ID: {rel.id} · UPC: {rel.upc || 'Pending'} · {rel.type} · {rel.primaryGenre}
+                  </p>
+                </div>
+              </div>
+
+              {canEdit && (
+                <button
+                  onClick={() => navigate(`/dashboard/releases/edit/${rel.id}`)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-lime-500 hover:bg-lime-400 text-slate-950 rounded-xl text-xs font-bold"
+                >
+                  <Edit3 className="w-4 h-4" />
+                  <span>{badge.label === 'Changes Requested' ? 'Fix & Resubmit Release' : 'Resume Draft'}</span>
+                </button>
+              )}
+            </div>
+
+            {/* Admin Feedback Banner */}
+            {(rel.adminChangesRequired || rel.adminRejectReason || rel.adminReviewNotes) && (
+              <div
+                className={`p-4 rounded-2xl border text-xs space-y-1 ${
+                  badge.label === 'Rejected'
+                    ? 'bg-rose-950/40 border-rose-800 text-rose-200'
+                    : badge.label === 'Changes Requested'
+                      ? 'bg-orange-950/40 border-orange-800 text-orange-200'
+                      : 'bg-emerald-950/40 border-emerald-800 text-emerald-200'
+                }`}
+              >
+                <div className="font-bold">
+                  {badge.label === 'Rejected'
+                    ? 'Rejection Reason'
+                    : badge.label === 'Changes Requested'
+                      ? 'Requested Corrections from Review Team'
+                      : 'Reviewer Notes'}
+                </div>
+                <p>{rel.adminChangesRequired || rel.adminRejectReason || rel.adminReviewNotes}</p>
+              </div>
             )}
+
+            {/* Overview Grid */}
+            <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 grid grid-cols-1 md:grid-cols-4 gap-6 text-xs">
+              <div className="aspect-square rounded-2xl bg-[#070b14] border border-slate-800 overflow-hidden flex items-center justify-center">
+                {rel.artworkUrl || rel.coverUrl ? (
+                  <img src={apiUrl(rel.artworkUrl || rel.coverUrl || '')} alt={rel.title} className="w-full h-full object-cover" />
+                ) : (
+                  <Disc3 className="w-10 h-10 text-slate-600" />
+                )}
+              </div>
+              <div className="md:col-span-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div>
+                  <span className="text-slate-500 block">Primary Artist</span>
+                  <span className="text-white font-semibold">{rel.artist}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Record Label</span>
+                  <span className="text-white font-semibold">{rel.label}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">AI Declaration</span>
+                  <span className="text-white font-semibold">{rel.aiContentDeclaration || 'No AI'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Digital Release Date</span>
+                  <span className="text-white font-semibold tabular-nums">{rel.digitalReleaseDate || rel.releaseDate}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">P-Line / C-Line</span>
+                  <span className="text-white font-medium">
+                    {rel.pLine || `℗ ${rel.copyrightYear} ${rel.recordingOwner}`} · {rel.cLine || `© ${rel.copyrightYear} ${rel.copyrightOwner}`}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Territories & Time Zone</span>
+                  <span className="text-white font-medium">{rel.territories} · {rel.timeZone || 'Listener Local Time'}</span>
+                </div>
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <span className="text-slate-500 block mb-1.5">Distribution Platforms</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(rel.distributionPlatforms && rel.distributionPlatforms.length > 0
+                      ? rel.distributionPlatforms
+                      : ['Spotify', 'Apple Music', 'YouTube Music']
+                    ).map(plat => (
+                      <span key={plat} className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-slate-200">
+                        {plat}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Tracklist & Audio Players */}
+            <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
+              <h2 className="text-base font-bold text-white font-display">Tracklist & Master Audio ({rel.tracks?.length || 0})</h2>
+              <div className="space-y-3">
+                {(rel.tracks || []).map((t, i) => (
+                  <div key={i} className="p-4 rounded-xl bg-[#070b14] border border-slate-800 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-white">
+                          {t.trackNumber}. {t.title} {t.version ? `(${t.version})` : ''}
+                        </span>
+                        {t.explicit && (
+                          <span className="ml-2 px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-bold">
+                            E
+                          </span>
+                        )}
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          Artist: {t.primaryArtist} · Composer: {t.composer} · Lyricist: {t.lyricist}
+                        </div>
+                      </div>
+                      <span className="font-mono text-slate-400 tabular-nums">ISRC: {t.isrc || 'Pending'}</span>
+                    </div>
+                    {t.audioFileUrl && (
+                      <audio controls preload="metadata" src={apiUrl(t.audioFileUrl)} className="w-full h-9" />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <ReleaseAiTracker
+              releaseId={rel.id}
+              releaseTitle={rel.title}
+              releaseArtist={rel.artist}
+              token={token}
+              onUpdated={fetchReleasesAndEligibility}
+            />
+          </div>
+        </DashboardLayout>
+      );
+    }
+  }
+
+  // ==================== VIEW 3: RELEASES CATALOG (/dashboard/releases) ====================
+  const filteredReleases = releases.filter(r => {
+    const normalizedStatus = normalizeDisplayStatus(r.status);
+    if (statusFilter !== 'All' && normalizedStatus !== statusFilter) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      return (
+        r.title.toLowerCase().includes(q) ||
+        r.artist.toLowerCase().includes(q) ||
+        (r.upc || '').toLowerCase().includes(q) ||
+        r.id.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const filterTabs = ['All', 'Draft', 'Under Review', 'Changes Requested', 'Approved', 'Distributed', 'Rejected'];
+
+  return (
+    <DashboardLayout title="Releases">
+      <div className="space-y-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-white font-display tracking-tight">Releases & Distribution</h1>
+            <p className="text-xs sm:text-sm text-slate-400 mt-1">
+              Submit new music, resume saved drafts, and track DSP delivery status across all platforms.
+            </p>
+          </div>
+
+          <button
+            onClick={() => {
+              resetWizardState();
+              navigate('/dashboard/releases/new');
+            }}
+            className="inline-flex items-center gap-2 px-5 py-2.5 bg-lime-500 hover:bg-lime-400 text-slate-950 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shadow-lg shadow-lime-500/10"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Submit New Release</span>
+          </button>
+        </div>
+
+        {/* Search & Status Filters */}
+        <div className="p-4 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Search releases by title, artist, UPC, or Release ID..."
+                className="w-full h-10 pl-10 pr-4 rounded-xl bg-[#070b14] border border-slate-800 focus:border-lime-500 outline-none text-xs text-white"
+              />
+            </div>
+
+            <button
+              onClick={fetchReleasesAndEligibility}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-300"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {filterTabs.map(tab => (
+              <button
+                key={tab}
+                onClick={() => setStatusFilter(tab)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  statusFilter === tab
+                    ? 'bg-lime-500 text-slate-950 font-bold'
+                    : 'bg-[#070b14] border border-slate-800 text-slate-400 hover:text-white'
+                }`}
+              >
+                {tab}
+              </button>
+            ))}
           </div>
         </div>
-      )}
+
+        {dataUnavailable && (
+          <div className="p-4 rounded-2xl bg-rose-950/40 border border-rose-800 text-rose-200 text-xs flex items-center gap-2.5">
+            <AlertCircle className="w-4 h-4 text-rose-400" />
+            <span>Catalog service is temporarily unreachable. Please retry.</span>
+          </div>
+        )}
+
+        {/* Catalog List */}
+        {loading ? (
+          <div className="p-12 rounded-2xl bg-[#090e1a] border border-slate-800 text-center text-xs text-slate-400">
+            Loading catalog releases...
+          </div>
+        ) : filteredReleases.length === 0 ? (
+          <div className="p-12 rounded-2xl bg-[#090e1a] border border-slate-800 text-center space-y-3">
+            <Disc3 className="w-10 h-10 text-slate-600 mx-auto" />
+            <div className="text-sm font-semibold text-white">No releases found</div>
+            <p className="text-xs text-slate-400 max-w-md mx-auto">
+              Start a new multi-step distribution release or adjust your status filter.
+            </p>
+            <button
+              onClick={() => {
+                resetWizardState();
+                navigate('/dashboard/releases/new');
+              }}
+              className="px-5 py-2.5 bg-lime-500 hover:bg-lime-400 text-slate-950 rounded-xl text-xs font-bold"
+            >
+              Start Release Submission
+            </button>
+          </div>
+        ) : (
+          <div className="rounded-2xl bg-[#090e1a] border border-slate-800 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-800 text-slate-400">
+                  <th className="py-3.5 px-4 font-semibold">Release</th>
+                  <th className="py-3.5 px-4 font-semibold">Format / Tracks</th>
+                  <th className="py-3.5 px-4 font-semibold">UPC / ID</th>
+                  <th className="py-3.5 px-4 font-semibold">Release Date</th>
+                  <th className="py-3.5 px-4 font-semibold">Status</th>
+                  <th className="py-3.5 px-4 font-semibold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {filteredReleases.map(r => {
+                  const badge = getStatusBadgeStyle(r.status);
+                  const editable = badge.label === 'Draft' || badge.label === 'Changes Requested';
+                  return (
+                    <tr key={r.id} className="hover:bg-slate-800/20 transition-colors">
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-lg bg-slate-900 border border-slate-800 overflow-hidden shrink-0 flex items-center justify-center">
+                            {r.artworkUrl || r.coverUrl ? (
+                              <img src={apiUrl(r.artworkUrl || r.coverUrl || '')} alt={r.title} className="w-full h-full object-cover" />
+                            ) : (
+                              <Disc3 className="w-4 h-4 text-slate-500" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="font-semibold text-white truncate max-w-[220px]">{r.title}</div>
+                            <div className="text-[11px] text-slate-400 truncate max-w-[220px]">
+                              {r.artist || 'Artist TBD'} · {r.primaryGenre || 'Genre TBD'}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-300 tabular-nums">
+                        {r.type} · {r.tracks?.length || 0} track(s)
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-[11px] text-slate-400 tabular-nums">
+                        <div>{r.upc || 'Pending'}</div>
+                        <div className="text-[10px] text-slate-500">{r.id}</div>
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-300 tabular-nums whitespace-nowrap">
+                        {r.digitalReleaseDate || r.releaseDate || 'TBD'}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap ${badge.className}`}>
+                          {badge.label}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-2">
+                        {editable && (
+                          <button
+                            onClick={() => navigate(`/dashboard/releases/edit/${r.id}`)}
+                            className="px-3 py-1.5 rounded-lg bg-lime-500 hover:bg-lime-400 text-slate-950 font-bold"
+                          >
+                            {badge.label === 'Changes Requested' ? 'Fix & Resubmit' : 'Continue Draft'}
+                          </button>
+                        )}
+                        <button
+                          onClick={() => navigate(`/dashboard/releases/${r.id}`)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold"
+                        >
+                          Details
+                        </button>
+                        {badge.label === 'Draft' && (
+                          <button
+                            onClick={() => handleDeleteDraft(r.id)}
+                            disabled={deletingDraftId === r.id}
+                            className="p-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/50 border border-rose-800/50 text-rose-300"
+                            title="Delete Draft"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </DashboardLayout>
   );
 };
