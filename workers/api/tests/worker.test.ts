@@ -1,0 +1,1362 @@
+import { describe, expect, it, beforeEach } from 'vitest';
+import { createApp } from '../src/index';
+import { SqlDriver, SqlQueryResult, WorkerEnv } from '../src/types';
+import { hmacSha256Hex, sha256Hex } from '../src/lib/crypto';
+import { ensureUserUnsubscribeToken } from '../src/lib/automationHelpers';
+
+/**
+ * In-memory PostgreSQL-compatible stateful SqlDriver shared across separate
+ * Worker instances (`workerA`, `workerB`) to verify stateless Cloudflare Worker
+ * horizontal scaling without relying on isolate memory.
+ */
+function createMockPgDriver(): SqlDriver {
+  const users = new Map<string, Record<string, any>>();
+  const otpCodes = new Map<string, Record<string, any>>();
+  const authRateLimits = new Map<string, Record<string, any>>();
+  const sessions = new Map<string, Record<string, any>>();
+  const dashboards = new Map<string, Record<string, any>>();
+  const orders = new Map<string, Record<string, any>>();
+  const webhookEvents = new Map<string, Record<string, any>>();
+  const notifications = new Map<string, Record<string, any>>();
+  const auditLogs: Array<Record<string, any>> = [];
+  const platformSettings = new Map<string, any>();
+  const uploadedFiles = new Map<string, Record<string, any>>();
+  const artistProfileSubmissions = new Map<string, Record<string, any>>();
+  const promotionalAllocations = new Map<string, Record<string, any>>();
+  const approvalRequests = new Map<string, Record<string, any>>();
+  const aiUsageLogs: Array<Record<string, any>> = [];
+  const aiServiceSettings = new Map<string, any>();
+  const aiReviewJobs = new Map<string, Record<string, any>>();
+  const aiReviewResults = new Map<string, Record<string, any>>();
+  const complianceReports = new Map<string, Record<string, any>>();
+  const reviewHistory: Array<Record<string, any>> = [];
+  const aiAuditLogs: Array<Record<string, any>> = [];
+  const appeals = new Map<string, Record<string, any>>();
+  const audioFingerprints = new Map<string, Record<string, any>>();
+  const acoustidMatches = new Map<string, Record<string, any>>();
+  const emailQueue = new Map<string, Record<string, any>>();
+  const ledgerEntries = new Map<string, Record<string, any>>();
+  const royaltyStatements = new Map<string, Record<string, any>>();
+  const payoutRequests = new Map<string, Record<string, any>>();
+
+  const ok = <T = Record<string, any>>(rows: T[] = [], rowCount?: number): SqlQueryResult<T> => ({
+    rows,
+    rowCount: rowCount ?? rows.length
+  });
+
+  const parseJsonParam = (v: unknown) => (typeof v === 'string' ? JSON.parse(v) : v);
+
+  return {
+    async query<T = Record<string, any>>(rawSql: string, params: unknown[] = []): Promise<SqlQueryResult<T>> {
+      const sql = rawSql.replace(/\s+/g, ' ').trim();
+      const sqlLower = sql.toLowerCase();
+
+      if (sql === 'SELECT 1') {
+        return ok([{ '?column?': 1 }] as any);
+      }
+
+      // USERS
+      if (sqlLower.startsWith('select * from users where lower(email) = lower($1)')) {
+        const target = String(params[0] || '').toLowerCase();
+        const found = [...users.values()].find((u) => String(u.email).toLowerCase() === target);
+        return ok(found ? [found as T] : []);
+      }
+      if (sqlLower.startsWith('select * from users where id = $1')) {
+        const u = users.get(String(params[0]));
+        return ok(u ? [u as T] : []);
+      }
+      if (sqlLower.startsWith('select * from users where promo_opt_out_token = $1')) {
+        const found = [...users.values()].find((u) => u.promo_opt_out_token === params[0]);
+        return ok(found ? [found as T] : []);
+      }
+      if (sqlLower === 'select * from users order by created_at desc') {
+        const list = [...users.values()].sort(
+          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        );
+        return ok(list as T[]);
+      }
+      if (sqlLower.startsWith('insert into users')) {
+        const row = {
+          id: params[0],
+          email: params[1],
+          full_name: params[2],
+          country: params[3],
+          password_hash: params[4],
+          role: params[5],
+          is_active: Boolean(params[6]),
+          is_test_user: Boolean(params[7]),
+          account_status: params[8],
+          status_reason: params[9],
+          selected_plan_id: params[10],
+          kyc: parseJsonParam(params[11]),
+          artist_profile: parseJsonParam(params[12]),
+          artist_profile_status: params[13],
+          promo_opt_out: Boolean(params[14]),
+          promo_opt_out_at: params[15],
+          promo_opt_out_token: params[16],
+          created_at: params[17] || new Date().toISOString()
+        };
+        users.set(String(row.id), row);
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('delete from users where lower(email) = lower($1)')) {
+        const target = String(params[0] || '').toLowerCase();
+        let count = 0;
+        for (const [id, u] of users.entries()) {
+          if (String(u.email).toLowerCase() === target) {
+            users.delete(id);
+            count++;
+          }
+        }
+        return ok([], count);
+      }
+
+      // OTP CODES
+      if (sqlLower.startsWith('insert into otp_codes')) {
+        otpCodes.set(String(params[0]), {
+          key: params[0],
+          email: params[1],
+          purpose: params[2],
+          code_hash: params[3],
+          expires_at: Number(params[4]),
+          attempts: Number(params[5]),
+          last_sent_at: Number(params[6])
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from otp_codes where key = $1')) {
+        const r = otpCodes.get(String(params[0]));
+        return ok(r ? [r as T] : []);
+      }
+      if (sqlLower.startsWith('delete from otp_codes where key = $1')) {
+        const existed = otpCodes.delete(String(params[0]));
+        return ok([], existed ? 1 : 0);
+      }
+
+      // AUTH RATE LIMITS
+      if (sqlLower.startsWith('select count, window_reset_at from auth_rate_limits where key = $1')) {
+        const r = authRateLimits.get(String(params[0]));
+        return ok(r ? [r as T] : []);
+      }
+      if (sqlLower.startsWith('select count, locked_until, last_attempt from auth_rate_limits where key = $1')) {
+        const r = authRateLimits.get(String(params[0]));
+        return ok(r ? [r as T] : []);
+      }
+      if (sqlLower.includes("from auth_rate_limits where key like 'login_fail:%'")) {
+        const rows = [...authRateLimits.values()]
+          .filter((r) => String(r.key).startsWith('login_fail:'))
+          .sort((a, b) => Number(b.last_attempt) - Number(a.last_attempt));
+        return ok(rows as T[]);
+      }
+      if (sqlLower.startsWith('insert into auth_rate_limits')) {
+        if (sqlLower.includes('locked_until')) {
+          authRateLimits.set(String(params[0]), {
+            key: params[0],
+            count: Number(params[1]),
+            locked_until: Number(params[2]),
+            last_attempt: Number(params[3]),
+            window_reset_at: 0
+          });
+        } else {
+          authRateLimits.set(String(params[0]), {
+            key: params[0],
+            count: 1,
+            locked_until: 0,
+            last_attempt: Number(params[1]),
+            window_reset_at: Number(params[2])
+          });
+        }
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('update auth_rate_limits set count = count + 1')) {
+        const r = authRateLimits.get(String(params[0]));
+        if (r) {
+          r.count = Number(r.count) + 1;
+          r.last_attempt = Number(params[1]);
+        }
+        return ok([], r ? 1 : 0);
+      }
+      if (sqlLower.startsWith('delete from auth_rate_limits where key = $1')) {
+        const existed = authRateLimits.delete(String(params[0]));
+        return ok([], existed ? 1 : 0);
+      }
+
+      // SESSIONS
+      if (sqlLower.startsWith('insert into sessions')) {
+        const prev = sessions.get(String(params[0]));
+        sessions.set(String(params[0]), {
+          token: params[0],
+          user_id: params[1],
+          expires_at: Number(params[2]),
+          created_at_ms: prev?.created_at_ms ?? Number(params[3]),
+          last_seen_at_ms: Number(params[4])
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from sessions where token = $1')) {
+        const s = sessions.get(String(params[0]));
+        return ok(s ? [s as T] : []);
+      }
+      if (sqlLower.startsWith('delete from sessions where token = $1')) {
+        const existed = sessions.delete(String(params[0]));
+        return ok([], existed ? 1 : 0);
+      }
+      if (sqlLower.startsWith('delete from sessions where user_id = $1')) {
+        let count = 0;
+        for (const [t, s] of sessions.entries()) {
+          if (s.user_id === params[0]) {
+            sessions.delete(t);
+            count++;
+          }
+        }
+        return ok([], count);
+      }
+      if (sqlLower.startsWith('select token, user_id, expires_at, created_at_ms, last_seen_at_ms from sessions')) {
+        const now = Number(params[0]);
+        const active = [...sessions.values()].filter((s) => Number(s.expires_at) > now);
+        return ok(active as T[]);
+      }
+
+      // DASHBOARDS
+      if (sqlLower.startsWith('select data from user_dashboards where user_id = $1')) {
+        const d = dashboards.get(String(params[0]));
+        return ok(d ? [{ data: d.data } as T] : []);
+      }
+      if (sqlLower === 'select user_id, data from user_dashboards') {
+        return ok([...dashboards.values()] as T[]);
+      }
+      if (sqlLower.startsWith('insert into user_dashboards')) {
+        dashboards.set(String(params[0]), {
+          user_id: params[0],
+          data: parseJsonParam(params[1])
+        });
+        return ok([], 1);
+      }
+
+      // ORDERS & WEBHOOKS
+      if (sqlLower.startsWith('insert into razorpay_orders')) {
+        orders.set(String(params[0]), {
+          order_id: params[0],
+          user_id: params[1],
+          user_email: params[2],
+          user_name: params[3],
+          plan_id: params[4],
+          plan_name: params[5],
+          plan_type: params[6],
+          amount: Number(params[7]),
+          amount_paise: Number(params[8]),
+          currency: params[9],
+          status: params[10],
+          recurring_consent: Boolean(params[11]),
+          auto_renew: Boolean(params[12]),
+          payment_id: params[13],
+          signature: params[14],
+          failure_reason: params[15],
+          created_at: params[16],
+          paid_at: params[17],
+          is_test_mode: Boolean(params[18]),
+          refunded_at: params[19],
+          refund_reason: params[20]
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from razorpay_orders where order_id = $1')) {
+        const o = orders.get(String(params[0]));
+        return ok(o ? [o as T] : []);
+      }
+      if (sqlLower.startsWith('select * from razorpay_orders where user_id = $1')) {
+        const rows = [...orders.values()]
+          .filter((o) => o.user_id === params[0])
+          .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+        return ok(rows as T[]);
+      }
+      if (sqlLower.startsWith('select * from razorpay_orders order by created_at desc')) {
+        const rows = [...orders.values()].sort(
+          (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        );
+        return ok(rows as T[]);
+      }
+      if (sqlLower.startsWith('insert into razorpay_webhook_events')) {
+        const eventId = String(params[0]);
+        if (webhookEvents.has(eventId)) return ok([], 0);
+        webhookEvents.set(eventId, { event_id: eventId, event_type: params[1] });
+        return ok([{ event_id: eventId } as T], 1);
+      }
+
+      // NOTIFICATIONS
+      if (sqlLower.startsWith('insert into notifications')) {
+        notifications.set(String(params[0]), {
+          id: params[0],
+          recipient_user_id: params[1],
+          release_id: params[2],
+          notification_type: params[3],
+          title: params[4],
+          message: params[5],
+          admin_reason: params[6],
+          release_title: params[7],
+          artist_name: params[8],
+          artwork_url: params[9],
+          created_at: params[10],
+          expires_at: Number(params[11]),
+          read_at: params[12],
+          dismissed_at: params[13]
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from notifications where id = $1')) {
+        const n = notifications.get(String(params[0]));
+        return ok(n ? [n as T] : []);
+      }
+      if (sqlLower.startsWith('select * from notifications where recipient_user_id = $1')) {
+        const rows = [...notifications.values()].filter((n) => n.recipient_user_id === params[0]);
+        return ok(rows as T[]);
+      }
+
+      // AUDIT LOGS
+      if (sqlLower.startsWith('insert into audit_logs')) {
+        if (!auditLogs.some((a) => a.id === params[0])) {
+          auditLogs.unshift({
+            id: params[0],
+            actor_email: params[1],
+            actor_role: params[2],
+            action: params[3],
+            entity_type: params[4],
+            entity_id: params[5],
+            details: params[6],
+            timestamp: params[7]
+          });
+        }
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from audit_logs order by timestamp desc limit $1')) {
+        return ok(auditLogs.slice(0, Number(params[0] || 500)) as T[]);
+      }
+
+      // PLATFORM SETTINGS
+      if (sqlLower.startsWith('insert into platform_settings')) {
+        platformSettings.set(String(params[0]), parseJsonParam(params[1]));
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select value from platform_settings where key = $1')) {
+        return ok(platformSettings.has(String(params[0])) ? [{ value: platformSettings.get(String(params[0])) } as T] : []);
+      }
+
+      // UPLOADED FILES
+      if (sqlLower.startsWith('insert into uploaded_files')) {
+        uploadedFiles.set(String(params[0]), {
+          id: params[0],
+          user_id: params[1],
+          category: params[2],
+          original_name: params[3],
+          mime_type: params[4],
+          size_bytes: Number(params[5]),
+          storage_provider: params[6],
+          storage_key: params[7],
+          file_bytes: params[8]
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.includes('from uploaded_files where id = $1')) {
+        const f = uploadedFiles.get(String(params[0]));
+        return ok(f ? [f as T] : []);
+      }
+
+      // ARTIST PROFILE SUBMISSIONS
+      if (sqlLower.startsWith('insert into artist_profile_submissions')) {
+        artistProfileSubmissions.set(String(params[1]), {
+          id: params[0],
+          user_id: params[1],
+          user_email: params[2],
+          status: params[3],
+          completion_percent: Number(params[4]),
+          profile_data: parseJsonParam(params[5]),
+          review_notes: params[6],
+          rejection_reason: params[7],
+          reviewed_by: params[8],
+          submitted_at: params[9],
+          reviewed_at: params[10],
+          updated_at: new Date().toISOString()
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from artist_profile_submissions where user_id = $1')) {
+        const s = artistProfileSubmissions.get(String(params[0]));
+        return ok(s ? [s as T] : []);
+      }
+      if (sqlLower.startsWith('select * from artist_profile_submissions where status = $1')) {
+        return ok([...artistProfileSubmissions.values()].filter((s) => s.status === params[0]) as T[]);
+      }
+      if (sqlLower.startsWith('select * from artist_profile_submissions order by updated_at desc')) {
+        return ok([...artistProfileSubmissions.values()] as T[]);
+      }
+
+      // PROMOTIONAL ALLOCATIONS
+      if (sqlLower.startsWith("update promotional_allocations set status = 'expired'")) {
+        const now = Date.now();
+        for (const p of promotionalAllocations.values()) {
+          if (p.status === 'ACTIVE' && new Date(p.expires_at).getTime() <= now) {
+            p.status = 'EXPIRED';
+          }
+        }
+        return ok([], 0);
+      }
+      if (sqlLower.startsWith('select * from promotional_allocations order by slot_number asc')) {
+        return ok([...promotionalAllocations.values()].sort((a, b) => a.slot_number - b.slot_number) as T[]);
+      }
+      if (sqlLower.startsWith('select * from promotional_allocations where user_id = $1')) {
+        const p = promotionalAllocations.get(String(params[0]));
+        return ok(p ? [p as T] : []);
+      }
+      if (sqlLower.startsWith("select slot_number from promotional_allocations where status != 'revoked'")) {
+        return ok(
+          [...promotionalAllocations.values()]
+            .filter((p) => p.status !== 'REVOKED')
+            .map((p) => ({ slot_number: p.slot_number })) as T[]
+        );
+      }
+      if (sqlLower.startsWith('insert into promotional_allocations')) {
+        const maxSlots = Number(params[8] || 10);
+        const used = [...promotionalAllocations.values()].filter((p) => p.status !== 'REVOKED').length;
+        if (used >= maxSlots || promotionalAllocations.has(String(params[2]))) {
+          return ok([], 0);
+        }
+        const row = {
+          id: params[0],
+          slot_number: Number(params[1]),
+          user_id: params[2],
+          user_email: params[3],
+          artist_name: params[4],
+          plan_id: 'promo-first-10-monthly',
+          status: 'ACTIVE',
+          approved_by: params[5],
+          granted_at: new Date().toISOString(),
+          expires_at: params[6],
+          notes: params[7]
+        };
+        promotionalAllocations.set(String(row.user_id), row);
+        return ok([row as T], 1);
+      }
+      if (sqlLower.startsWith("update promotional_allocations set status = 'revoked'")) {
+        const p = promotionalAllocations.get(String(params[0]));
+        if (!p) return ok([], 0);
+        p.status = 'REVOKED';
+        p.revoked_at = new Date().toISOString();
+        p.revoked_by = params[1];
+        if (params[2]) p.notes = params[2];
+        return ok([p as T], 1);
+      }
+
+      // ADMIN APPROVAL REQUESTS
+      if (sqlLower.startsWith('insert into admin_approval_requests')) {
+        approvalRequests.set(String(params[0]), {
+          id: params[0],
+          type: params[1],
+          entity_type: params[2],
+          entity_id: params[3],
+          target_user_id: params[4],
+          target_user_email: params[5],
+          title: params[6],
+          description: params[7],
+          payload: parseJsonParam(params[8]),
+          ai_summary: params[9],
+          risk_level: params[10],
+          requested_by: params[11],
+          status: params[12],
+          decided_by: params[13],
+          decision_reason: params[14],
+          created_at: params[15] || new Date().toISOString(),
+          decided_at: params[16]
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from admin_approval_requests where status = $1')) {
+        return ok([...approvalRequests.values()].filter((r) => r.status === params[0]) as T[]);
+      }
+      if (sqlLower.startsWith('select * from admin_approval_requests order by created_at desc')) {
+        return ok([...approvalRequests.values()] as T[]);
+      }
+      if (sqlLower.startsWith('select * from admin_approval_requests where id = $1')) {
+        const r = approvalRequests.get(String(params[0]));
+        return ok(r ? [r as T] : []);
+      }
+
+      // EMAIL QUEUE
+      if (sqlLower.startsWith('insert into email_queue')) {
+        emailQueue.set(String(params[0]), {
+          id: params[0],
+          recipient_email: params[1],
+          subject: params[2],
+          purpose: params[3],
+          payload: parseJsonParam(params[4]),
+          status: params[5],
+          attempts: Number(params[6]),
+          last_error: params[7],
+          created_at: new Date().toISOString(),
+          sent_at: params[8]
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.includes('from email_queue group by status')) {
+        const counts = new Map<string, number>();
+        for (const e of emailQueue.values()) {
+          counts.set(e.status, (counts.get(e.status) || 0) + 1);
+        }
+        return ok([...counts.entries()].map(([status, cnt]) => ({ status, cnt })) as T[]);
+      }
+      if (sqlLower.startsWith('select * from email_queue order by created_at desc')) {
+        return ok([...emailQueue.values()].slice(0, 50) as T[]);
+      }
+
+      // FINANCIAL LEDGER / STATEMENTS / PAYOUTS
+      if (sqlLower.startsWith('insert into financial_ledger_entries')) {
+        ledgerEntries.set(String(params[0]), {
+          id: params[0],
+          user_id: params[1],
+          entry_type: params[2],
+          amount_inr: Number(params[3]),
+          status: params[4],
+          reference_id: params[5],
+          statement_month: params[6],
+          description: params[7],
+          source: params[8],
+          created_by: params[9],
+          created_at: params[10] || new Date().toISOString()
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from financial_ledger_entries where user_id = $1')) {
+        return ok([...ledgerEntries.values()].filter((e) => e.user_id === params[0]) as T[]);
+      }
+      if (sqlLower.startsWith('select * from financial_ledger_entries order by created_at desc')) {
+        return ok([...ledgerEntries.values()] as T[]);
+      }
+      if (sqlLower.startsWith('insert into verified_royalty_statements')) {
+        royaltyStatements.set(String(params[0]), {
+          id: params[0],
+          user_id: params[1],
+          month: params[2],
+          month_label: params[3],
+          status: params[4],
+          gross_royalty: Number(params[5]),
+          net_royalty: Number(params[6]),
+          streams: Number(params[7]),
+          dsp_breakdown: parseJsonParam(params[8]),
+          statement_ref: params[9],
+          payout_date: params[10],
+          verified_by: params[11],
+          created_at: new Date().toISOString()
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from verified_royalty_statements where user_id = $1')) {
+        return ok([...royaltyStatements.values()].filter((s) => s.user_id === params[0]) as T[]);
+      }
+      if (sqlLower.startsWith('select * from verified_royalty_statements order by month desc')) {
+        return ok([...royaltyStatements.values()] as T[]);
+      }
+      if (sqlLower.startsWith('insert into payout_requests')) {
+        payoutRequests.set(String(params[0]), {
+          id: params[0],
+          user_id: params[1],
+          amount_inr: Number(params[2]),
+          method: params[3],
+          details: params[4],
+          reference: params[5],
+          status: params[6],
+          processed_by: params[7],
+          notes: params[8],
+          created_at: params[9] || new Date().toISOString(),
+          processed_at: params[10]
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from payout_requests where user_id = $1')) {
+        return ok([...payoutRequests.values()].filter((p) => p.user_id === params[0]) as T[]);
+      }
+      if (sqlLower.startsWith('select * from payout_requests order by created_at desc')) {
+        return ok([...payoutRequests.values()] as T[]);
+      }
+
+      // AI TABLES
+      if (sqlLower.startsWith('insert into ai_usage_logs')) {
+        aiUsageLogs.unshift({
+          id: params[0],
+          feature: params[1],
+          model: params[2],
+          prompt_tokens: Number(params[3]),
+          completion_tokens: Number(params[4]),
+          total_tokens: Number(params[5]),
+          estimated_cost_usd: Number(params[6]),
+          actor_email: params[7],
+          entity_id: params[8],
+          success: Boolean(params[9]),
+          created_at: new Date().toISOString()
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from ai_usage_logs order by created_at desc')) {
+        return ok(aiUsageLogs.slice(0, 500) as T[]);
+      }
+      if (sqlLower.startsWith("select value from ai_service_settings where key = 'default'")) {
+        return ok(aiServiceSettings.has('default') ? [{ value: aiServiceSettings.get('default') } as T] : []);
+      }
+      if (sqlLower.startsWith('insert into ai_service_settings')) {
+        aiServiceSettings.set(String(params[0]), parseJsonParam(params[1]));
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('insert into ai_review_jobs')) {
+        aiReviewJobs.set(String(params[0]), {
+          id: params[0],
+          release_id: params[1],
+          user_id: params[2],
+          status: params[3],
+          trigger_type: params[4],
+          attempts: Number(params[5]),
+          max_attempts: Number(params[6]),
+          last_error: params[7],
+          created_at: params[8] || new Date().toISOString(),
+          started_at: params[9],
+          completed_at: params[10]
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from ai_review_jobs where id = $1')) {
+        const j = aiReviewJobs.get(String(params[0]));
+        return ok(j ? [j as T] : []);
+      }
+      if (sqlLower.startsWith('select * from ai_review_jobs order by created_at desc')) {
+        return ok([...aiReviewJobs.values()] as T[]);
+      }
+      if (sqlLower.startsWith('insert into ai_review_results')) {
+        aiReviewResults.set(String(params[0]), {
+          id: params[0],
+          job_id: params[1],
+          release_id: params[2],
+          user_id: params[3],
+          decision: params[4],
+          risk_score: Number(params[5]),
+          summary: params[6],
+          findings: parseJsonParam(params[7]),
+          copyright_status: params[8],
+          metadata_score: Number(params[9]),
+          audio_compliance_score: Number(params[10]),
+          artwork_compliance_score: Number(params[11]),
+          recommended_action: params[12],
+          model_used: params[13],
+          raw_ai_output: parseJsonParam(params[14]),
+          created_at: params[15] || new Date().toISOString()
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from ai_review_results where release_id = $1')) {
+        const rows = [...aiReviewResults.values()].filter((r) => r.release_id === params[0]);
+        return ok(rows.slice(0, 1) as T[]);
+      }
+      if (sqlLower.startsWith('select * from ai_review_results order by created_at desc')) {
+        return ok([...aiReviewResults.values()] as T[]);
+      }
+      if (sqlLower.startsWith('insert into release_compliance_reports')) {
+        complianceReports.set(String(params[0]), {
+          id: params[0],
+          release_id: params[1],
+          user_id: params[2],
+          report_version: Number(params[3]),
+          overall_status: params[4],
+          metadata_audit: parseJsonParam(params[5]),
+          audio_audit: parseJsonParam(params[6]),
+          artwork_audit: parseJsonParam(params[7]),
+          duplicate_audit: parseJsonParam(params[8]),
+          copyright_audit: parseJsonParam(params[9]),
+          generated_at: params[10] || new Date().toISOString()
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from release_compliance_reports where release_id = $1')) {
+        const rows = [...complianceReports.values()].filter((r) => r.release_id === params[0]);
+        return ok(rows.slice(0, 1) as T[]);
+      }
+      if (sqlLower.startsWith('insert into release_review_history')) {
+        reviewHistory.unshift({
+          id: params[0],
+          release_id: params[1],
+          user_id: params[2],
+          actor_type: params[3],
+          actor_email: params[4],
+          previous_status: params[5],
+          new_status: params[6],
+          action: params[7],
+          reason: params[8],
+          details: parseJsonParam(params[9]),
+          created_at: new Date().toISOString()
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from release_review_history where release_id = $1')) {
+        return ok(reviewHistory.filter((r) => r.release_id === params[0]) as T[]);
+      }
+      if (sqlLower.startsWith('insert into ai_audit_logs')) {
+        aiAuditLogs.unshift({
+          id: params[0],
+          release_id: params[1],
+          job_id: params[2],
+          actor: params[3],
+          event_type: params[4],
+          message: params[5],
+          metadata: parseJsonParam(params[6]),
+          created_at: new Date().toISOString()
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from ai_audit_logs order by created_at desc')) {
+        return ok(aiAuditLogs.slice(0, Number(params[0] || 150)) as T[]);
+      }
+      if (sqlLower.startsWith('insert into release_appeals')) {
+        appeals.set(String(params[0]), {
+          id: params[0],
+          release_id: params[1],
+          user_id: params[2],
+          reason: params[3],
+          explanation: params[4],
+          evidence_urls: parseJsonParam(params[5]),
+          status: params[6],
+          admin_response: params[7],
+          reviewed_by: params[8],
+          created_at: params[9] || new Date().toISOString(),
+          reviewed_at: params[10]
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from release_appeals where id = $1')) {
+        const a = appeals.get(String(params[0]));
+        return ok(a ? [a as T] : []);
+      }
+      if (sqlLower.startsWith('select * from release_appeals where user_id = $1')) {
+        return ok([...appeals.values()].filter((a) => a.user_id === params[0]) as T[]);
+      }
+      if (sqlLower.startsWith('select * from release_appeals where release_id = $1')) {
+        return ok([...appeals.values()].filter((a) => a.release_id === params[0]) as T[]);
+      }
+      if (sqlLower.startsWith('select * from release_appeals where status = $1')) {
+        return ok([...appeals.values()].filter((a) => a.status === params[0]) as T[]);
+      }
+      if (sqlLower.startsWith('select * from release_appeals order by created_at desc')) {
+        return ok([...appeals.values()] as T[]);
+      }
+      if (sqlLower.startsWith('insert into audio_fingerprints')) {
+        audioFingerprints.set(String(params[0]), {
+          id: params[0],
+          release_id: params[1],
+          track_number: Number(params[2]),
+          track_title: params[3],
+          user_id: params[4],
+          duration_seconds: Number(params[5]),
+          fingerprint: params[6],
+          fingerprint_hash: params[7],
+          acoustid_lookup_id: params[8],
+          file_size_bytes: params[9]
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from audio_fingerprints where release_id = $1')) {
+        return ok([...audioFingerprints.values()].filter((f) => f.release_id === params[0]) as T[]);
+      }
+      if (sqlLower.startsWith('select * from audio_fingerprints order by created_at desc')) {
+        return ok([...audioFingerprints.values()] as T[]);
+      }
+      if (sqlLower.startsWith('insert into acoustid_matches')) {
+        acoustidMatches.set(String(params[0]), {
+          id: params[0],
+          release_id: params[1],
+          track_number: Number(params[2]),
+          fingerprint_id: params[3],
+          acoustid_score: Number(params[4]),
+          acoustid_id: params[5],
+          matched_title: params[6],
+          matched_artist: params[7],
+          matched_recording_mbid: params[8],
+          matched_release_group: params[9],
+          is_duplicate_internal: Boolean(params[10]),
+          matched_internal_release_id: params[11],
+          status: params[12]
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from acoustid_matches where release_id = $1')) {
+        return ok([...acoustidMatches.values()].filter((m) => m.release_id === params[0]) as T[]);
+      }
+
+      // OAUTH / DRIVE / GMAIL / YOUTUBE
+      if (sqlLower.startsWith('delete from oauth_states')) return ok([], 0);
+      if (sqlLower.startsWith('select * from youtube_connections where user_id = $1')) return ok([]);
+      if (sqlLower.startsWith('select * from drive_connections where user_id = $1')) return ok([]);
+      if (sqlLower.startsWith('select * from gmail_connections where user_id = $1')) return ok([]);
+
+      throw new Error(`Unhandled SQL in mock driver: ${sql}`);
+    }
+  };
+}
+
+interface CapturedEmail {
+  email?: string;
+  otp?: string;
+  purpose?: string;
+  subject?: string;
+}
+
+describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
+  let mockSql: SqlDriver;
+  let capturedEmails: CapturedEmail[];
+  let env: WorkerEnv;
+  let workerA: ReturnType<typeof createApp>;
+  let workerB: ReturnType<typeof createApp>;
+
+  const stubFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+
+    if (url.includes('script.google.com/macros/stub')) {
+      const parsed = init?.body ? JSON.parse(String(init.body)) : {};
+      capturedEmails.push(parsed);
+      return new Response(JSON.stringify({ success: true, status: 'sent' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    if (url === 'https://api.razorpay.com/v1/orders') {
+      const reqBody = init?.body ? JSON.parse(String(init.body)) : {};
+      return new Response(
+        JSON.stringify({
+          id: 'order_rzp_live_001',
+          amount: reqBody.amount,
+          currency: reqBody.currency || 'INR',
+          status: 'created'
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response(JSON.stringify({ error: `Unexpected external fetch to ${url}` }), { status: 500 });
+  };
+
+  beforeEach(() => {
+    mockSql = createMockPgDriver();
+    capturedEmails = [];
+    env = {
+      NODE_ENV: 'production',
+      APP_URL: 'https://rudraatma-music.workers.dev',
+      FRONTEND_URL: 'https://rudraatma-music.workers.dev',
+      DATABASE_URL: 'postgres://user:pass@ep-test.neon.tech/neondb?sslmode=require',
+      GOOGLE_SCRIPT_URL: 'https://script.google.com/macros/stub/exec',
+      GOOGLE_SCRIPT_SECRET: 'test-script-secret',
+      RAZORPAY_KEY_ID: 'rzp_test_123456',
+      RAZORPAY_KEY_SECRET: 'rzp_secret_test_key_123',
+      RAZORPAY_WEBHOOK_SECRET: 'rzp_webhook_secret_456',
+      SUPER_ADMIN_EMAIL: 'owner@rudraatma.com',
+      SUPER_ADMIN_PASSWORD: 'OwnerStrongPassword99!',
+      UNSUBSCRIBE_SECRET: 'unsub-hmac-test-secret'
+    };
+
+    workerA = createApp({ sqlDriverFactory: () => mockSql, fetchImpl: stubFetch });
+    workerB = createApp({ sqlDriverFactory: () => mockSql, fetchImpl: stubFetch });
+  });
+
+  async function req(
+    app: ReturnType<typeof createApp>,
+    path: string,
+    init: RequestInit = {},
+    customEnv: WorkerEnv = env
+  ) {
+    const headers = new Headers(init.headers || {});
+    if (!headers.has('Origin')) headers.set('Origin', 'https://rudraatma-music.workers.dev');
+    if (!headers.has('x-forwarded-for')) headers.set('x-forwarded-for', '203.0.113.10');
+    return app.fetch(new Request(`https://rudraatma-music-api.workers.dev${path}`, { ...init, headers }), customEnv);
+  }
+
+  async function registerAndVerifyArtist(email = 'artist1@example.com', password = 'Password123') {
+    const reg = await req(workerA, '/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.11' },
+      body: JSON.stringify({
+        fullName: 'Aarav Sharma',
+        email,
+        country: 'India',
+        password
+      })
+    });
+    expect(reg.status).toBe(200);
+    const otp = capturedEmails[capturedEmails.length - 1]?.otp;
+    expect(otp).toMatch(/^\d{6}$/);
+
+    // Verify OTP on a DIFFERENT Worker instance (workerB) to prove Neon statelessness
+    const ver = await req(workerB, '/api/auth/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.12' },
+      body: JSON.stringify({ email, otp })
+    });
+    expect(ver.status).toBe(200);
+    const body = (await ver.json()) as any;
+    expect(body.token).toBeTruthy();
+    return { token: body.token as string, user: body.user };
+  }
+
+  async function loginSuperAdmin() {
+    const res = await req(workerA, '/api/super-admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.99' },
+      body: JSON.stringify({
+        email: env.SUPER_ADMIN_EMAIL,
+        password: env.SUPER_ADMIN_PASSWORD
+      })
+    });
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as any;
+    expect(data.token).toMatch(/^sa_/);
+    return data.token as string;
+  }
+
+  it('returns 200 on /api/health when DB works and 503 JSON in production when DATABASE_URL is missing', async () => {
+    const okRes = await req(workerA, '/api/health');
+    expect(okRes.status).toBe(200);
+    const okJson = (await okRes.json()) as any;
+    expect(okJson.status).toBe('ok');
+    expect(okJson.runtime).toBe('cloudflare-workers');
+    expect(okJson.database).toBe('postgresql');
+
+    const unconfiguredWorker = createApp({ fetchImpl: stubFetch });
+    const failRes = await req(unconfiguredWorker, '/api/health', {}, { NODE_ENV: 'production' });
+    expect(failRes.status).toBe(503);
+    const failJson = (await failRes.json()) as any;
+    expect(failJson.database).toBe('disconnected');
+
+    const blockedDataRoute = await req(unconfiguredWorker, '/api/plans', {}, { NODE_ENV: 'production' });
+    expect(blockedDataRoute.status).toBe(503);
+  });
+
+  it('serves /api/plans and /api/public/platform-status accurately', async () => {
+    const plansRes = await req(workerA, '/api/plans');
+    expect(plansRes.status).toBe(200);
+    const plansBody = (await plansRes.json()) as any;
+    expect(plansBody.plans.length).toBeGreaterThanOrEqual(6);
+    expect(plansBody.plans.some((p: any) => p.id === 'promo-first-10-monthly')).toBe(false);
+
+    const statusRes = await req(workerB, '/api/public/platform-status');
+    expect(statusRes.status).toBe(200);
+    const statusBody = (await statusRes.json()) as any;
+    expect(statusBody.first10Promo.maxSlots).toBe(10);
+    expect(statusBody.first10Promo.remainingSlots).toBe(10);
+  });
+
+  it('completes stateless Auth flow across Worker A & B (register -> OTP -> login -> session -> logout -> lockout & legacy SHA-256 auto-upgrade)', async () => {
+    const { token } = await registerAndVerifyArtist('stateless@example.com', 'ArtistPass123');
+
+    // Session valid on workerA
+    const sess1 = await req(workerA, '/api/auth/session', {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    expect(sess1.status).toBe(200);
+    const sessData = (await sess1.json()) as any;
+    expect(sessData.user.email).toBe('stateless@example.com');
+    expect(sessData.user.passwordHash).toBeUndefined();
+
+    // Logout on workerB invalidates session on workerA
+    const logoutRes = await req(workerB, '/api/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    expect(logoutRes.status).toBe(200);
+
+    const sessAfter = await req(workerA, '/api/auth/session', {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    expect(sessAfter.status).toBe(401);
+
+    // Login flow with 2FA OTP
+    const loginRes = await req(workerA, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.21' },
+      body: JSON.stringify({ email: 'stateless@example.com', password: 'ArtistPass123' })
+    });
+    expect(loginRes.status).toBe(200);
+    const loginBody = (await loginRes.json()) as any;
+    expect(loginBody.requiresLoginOtp).toBe(true);
+    const loginOtp = capturedEmails[capturedEmails.length - 1]?.otp;
+
+    // Invalid OTP attempt fails
+    const badOtp = await req(workerB, '/api/auth/verify-login-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.22' },
+      body: JSON.stringify({ email: 'stateless@example.com', otp: '000000' })
+    });
+    expect(badOtp.status).toBe(400);
+
+    // Valid OTP succeeds
+    const goodOtp = await req(workerB, '/api/auth/verify-login-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.23' },
+      body: JSON.stringify({ email: 'stateless@example.com', otp: loginOtp })
+    });
+    expect(goodOtp.status).toBe(200);
+    expect(((await goodOtp.json()) as any).token).toBeTruthy();
+
+    // Legacy SHA-256 hash login auto-upgrades to pbkdf2_sha256$
+    const legacyHash = await sha256Hex('LegacyPass99');
+    await mockSql.query(
+      `INSERT INTO users (id, email, full_name, country, password_hash, role, is_active, is_test_user, account_status, status_reason, selected_plan_id, kyc, artist_profile, artist_profile_status, promo_opt_out, promo_opt_out_at, promo_opt_out_token, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13::jsonb,$14,$15,$16,$17,$18,NOW())`,
+      ['usr_legacy_1', 'legacy@example.com', 'Legacy Artist', 'India', legacyHash, 'artist', true, false, 'active', null, null, null, null, 'DRAFT', false, null, null, new Date().toISOString()]
+    );
+    const legacyLogin = await req(workerA, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.24' },
+      body: JSON.stringify({ email: 'legacy@example.com', password: 'LegacyPass99' })
+    });
+    expect(legacyLogin.status).toBe(200);
+    const updatedUser = await mockSql.query(`SELECT * FROM users WHERE id = $1`, ['usr_legacy_1']);
+    expect(String(updatedUser.rows[0].password_hash)).toMatch(/^pbkdf2_sha256\$/);
+
+    // Account lockout after 5 wrong password attempts
+    for (let i = 0; i < 5; i++) {
+      const fail = await req(workerA, '/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': `203.0.113.${30 + i}` },
+        body: JSON.stringify({ email: 'stateless@example.com', password: 'WrongPassword1' })
+      });
+      expect(fail.status).toBe(401);
+    }
+    const lockedRes = await req(workerB, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.36' },
+      body: JSON.stringify({ email: 'stateless@example.com', password: 'ArtistPass123' })
+    });
+    expect(lockedRes.status).toBe(429);
+  });
+
+  it('enforces upload eligibility, Razorpay HMAC verification, webhook idempotency, and full release CRUD + AI compliance', async () => {
+    const { token } = await registerAndVerifyArtist('release-artist@example.com');
+
+    // Without active plan, final release submission is denied (403)
+    const deniedSubmit = await req(workerA, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Midnight Raga',
+        artist: 'Aarav Sharma',
+        primaryGenre: 'Indian Classical',
+        tracks: [{ trackNumber: 1, title: 'Midnight Raga', primaryArtist: 'Aarav Sharma', composer: 'Aarav', lyricist: 'Aarav', explicit: false }]
+      })
+    });
+    expect(deniedSubmit.status).toBe(403);
+
+    // Draft save succeeds even before payment
+    const draftRes = await req(workerA, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ saveAsDraft: true, title: 'Draft Melody' })
+    });
+    expect(draftRes.status).toBe(200);
+    const draftId = ((await draftRes.json()) as any).release.id;
+
+    // Create Razorpay order -> reject tampered signature -> accept valid HMAC signature
+    const orderRes = await req(workerA, '/api/razorpay/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'growth-monthly', autoRenewConsent: true })
+    });
+    expect(orderRes.status).toBe(200);
+    const orderData = (await orderRes.json()) as any;
+    expect(orderData.orderId).toBe('order_rzp_live_001');
+
+    const tampered = await req(workerB, '/api/razorpay/verify-payment', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        orderId: orderData.orderId,
+        paymentId: 'pay_test_999',
+        signature: 'deadbeef0000'
+      })
+    });
+    expect(tampered.status).toBe(400);
+
+    const validSig = await hmacSha256Hex(env.RAZORPAY_KEY_SECRET!, `${orderData.orderId}|pay_test_999`);
+    const verified = await req(workerB, '/api/razorpay/verify-payment', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        orderId: orderData.orderId,
+        paymentId: 'pay_test_999',
+        signature: validSig,
+        planId: 'growth-monthly'
+      })
+    });
+    expect(verified.status).toBe(200);
+    const verifiedJson = (await verified.json()) as any;
+    expect(verifiedJson.subscription.status).toBe('active');
+
+    // Webhook idempotency: first event processed, replay returns already_processed
+    const whPayload = JSON.stringify({
+      event_id: 'evt_unique_001',
+      event: 'payment.captured',
+      payload: { payment: { entity: { id: 'pay_test_999', order_id: orderData.orderId } } }
+    });
+    const whSig = await hmacSha256Hex(env.RAZORPAY_WEBHOOK_SECRET!, whPayload);
+    const wh1 = await req(workerA, '/api/razorpay/webhook', {
+      method: 'POST',
+      headers: { 'x-razorpay-signature': whSig, 'Content-Type': 'application/json' },
+      body: whPayload
+    });
+    expect(wh1.status).toBe(200);
+    expect(((await wh1.json()) as any).status).toBe('ok');
+
+    const wh2 = await req(workerB, '/api/razorpay/webhook', {
+      method: 'POST',
+      headers: { 'x-razorpay-signature': whSig, 'Content-Type': 'application/json' },
+      body: whPayload
+    });
+    expect(wh2.status).toBe(200);
+    expect(((await wh2.json()) as any).status).toBe('already_processed');
+
+    // Now submit final release
+    const submitRes = await req(workerA, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Midnight Raga',
+        artist: 'Aarav Sharma',
+        primaryGenre: 'Indian Classical',
+        rightsConfirmed: true,
+        tracks: [
+          {
+            trackNumber: 1,
+            title: 'Midnight Raga',
+            primaryArtist: 'Aarav Sharma',
+            composer: 'Aarav Sharma',
+            lyricist: 'Aarav Sharma',
+            explicit: false
+          }
+        ]
+      })
+    });
+    expect(submitRes.status).toBe(200);
+    const submitJson = (await submitRes.json()) as any;
+    const releaseId = submitJson.release.id;
+    expect(submitJson.release.status).toBe('Under Review');
+
+    // Check AI status created by pipeline
+    const aiStatus = await req(workerB, `/api/ai/releases/${releaseId}/status`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    expect(aiStatus.status).toBe(200);
+    const aiJson = (await aiStatus.json()) as any;
+    expect(aiJson.releaseId).toBe(releaseId);
+
+    // Delete earlier draft
+    const delRes = await req(workerA, `/api/dashboard/releases/${draftId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    expect(delRes.status).toBe(200);
+  });
+
+  it('handles multipart artwork & private KYC uploads with strict privacy gate', async () => {
+    const artist1 = await registerAndVerifyArtist('media1@example.com');
+    const artist2 = await registerAndVerifyArtist('media2@example.com');
+    const saToken = await loginSuperAdmin();
+
+    // Valid PNG magic bytes upload for public artwork
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
+    const artForm = new FormData();
+    artForm.append('artwork', new File([pngBytes], 'cover.png', { type: 'image/png' }));
+
+    const artRes = await req(workerA, '/api/dashboard/upload/artwork', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artist1.token}` },
+      body: artForm
+    });
+    expect(artRes.status).toBe(200);
+    const artJson = (await artRes.json()) as any;
+    expect(artJson.storageProvider).toBe('postgres');
+
+    // Public artwork accessible via /api/media/:fileId
+    const mediaFetch = await req(workerB, `/api/media/${artJson.fileId}`);
+    expect(mediaFetch.status).toBe(200);
+    expect(new Uint8Array(await mediaFetch.arrayBuffer()).length).toBe(pngBytes.length);
+
+    // Private KYC upload
+    const kycForm = new FormData();
+    kycForm.append('document', new File([pngBytes], 'pan.png', { type: 'image/png' }));
+    const kycRes = await req(workerA, '/api/profile/kyc/upload', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artist1.token}` },
+      body: kycForm
+    });
+    expect(kycRes.status).toBe(200);
+    const kycFileId = ((await kycRes.json()) as any).fileId as string;
+
+    // Public /api/media/:fileId MUST forbid KYC document
+    const publicKycAttempt = await req(workerA, `/api/media/${kycFileId}`);
+    expect(publicKycAttempt.status).toBe(403);
+
+    // Another artist MUST get 403 on Super Admin KYC document route
+    const otherUserKycAttempt = await req(workerA, `/api/super-admin/kyc/document/${kycFileId}`, {
+      headers: { Authorization: `Bearer ${artist2.token}` }
+    });
+    expect(otherUserKycAttempt.status).toBe(403);
+
+    // Owner and Super Admin can fetch private KYC document
+    const ownerKycFetch = await req(workerB, `/api/super-admin/kyc/document/${kycFileId}`, {
+      headers: { Authorization: `Bearer ${artist1.token}` }
+    });
+    expect(ownerKycFetch.status).toBe(200);
+
+    const saKycFetch = await req(workerB, `/api/super-admin/kyc/document/${kycFileId}`, {
+      headers: { Authorization: `Bearer ${saToken}` }
+    });
+    expect(saKycFetch.status).toBe(200);
+  });
+
+  it('enforces RBAC, Super Admin First-10 promo allocation/revocation, Owner Approval gating, AI Automation pause, and unsubscribe HMAC', async () => {
+    const artist = await registerAndVerifyArtist('promo-artist@rudraatma-test.in');
+    const saToken = await loginSuperAdmin();
+
+    // Non-admin blocked from /api/super-admin/* and /api/admin/*
+    const nonAdminBlocked = await req(workerA, '/api/super-admin/overview', {
+      headers: { Authorization: `Bearer ${artist.token}` }
+    });
+    expect(nonAdminBlocked.status).toBe(403);
+
+    const unauthBlocked = await req(workerA, '/api/admin/overview');
+    expect(unauthBlocked.status).toBe(401);
+
+    // Artist submits complete artist profile (>=70%)
+    const profileRes = await req(workerA, '/api/artist-profile/submit', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        stageName: 'Rudra Vani',
+        legalName: 'Aarav Sharma',
+        bio: 'Independent devotional and ambient composer based in Mumbai, India.',
+        primaryGenre: 'Devotional',
+        country: 'India',
+        city: 'Mumbai',
+        language: 'Hindi',
+        profileImageUrl: '/api/media/art_sample.png'
+      })
+    });
+    expect(profileRes.status).toBe(200);
+
+    // Super Admin approves profile -> automatically claims First-10 promo slot #1
+    const approveProf = await req(workerB, `/api/super-admin/artist-profiles/${artist.user.id}/review`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve', notes: 'Verified indie catalog' })
+    });
+    expect(approveProf.status).toBe(200);
+    const approveJson = (await approveProf.json()) as any;
+    expect(approveJson.promoAllocation.slotNumber).toBe(1);
+
+    // Public status reflects 1 slot claimed / 9 remaining
+    const pubStatus = await req(workerA, '/api/public/platform-status');
+    const pubJson = (await pubStatus.json()) as any;
+    expect(pubJson.first10Promo.claimedSlots).toBe(1);
+    expect(pubJson.first10Promo.remainingSlots).toBe(9);
+
+    // Owner Approval Workflow: propose -> reject execute without ownerConfirmed: true -> execute with confirmation
+    const proposeRes = await req(workerA, '/api/super-admin/approvals/propose', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        actionType: 'PROMO_REVOKE',
+        targetType: 'promotional_allocation',
+        targetId: artist.user.id,
+        title: 'Revoke slot for audit',
+        explanation: 'Testing owner approval workflow execution.',
+        payload: { reason: 'Owner confirmed revocation' }
+      })
+    });
+    expect(proposeRes.status).toBe(200);
+    const proposalId = ((await proposeRes.json()) as any).approval.id;
+
+    const noConfirmExec = await req(workerB, `/api/super-admin/approvals/${proposalId}/execute`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ownerConfirmed: false })
+    });
+    expect(noConfirmExec.status).toBe(400);
+
+    const confirmExec = await req(workerB, `/api/super-admin/approvals/${proposalId}/execute`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ownerConfirmed: true })
+    });
+    expect(confirmExec.status).toBe(200);
+    expect(((await confirmExec.json()) as any).success).toBe(true);
+
+    // AI Automation Pause blocks campaign sends until resumed
+    const pauseRes = await req(workerA, '/api/super-admin/ai-automation/pause', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'Maintenance pause' })
+    });
+    expect(pauseRes.status).toBe(200);
+
+    const createCamp = await req(workerA, '/api/super-admin/ai-automation/campaigns', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Winter Promo',
+        subject: 'New Year Distribution Offer',
+        headline: 'Distribute Globally',
+        bodyText: 'Keep 100% royalties.'
+      })
+    });
+    expect(createCamp.status).toBe(200);
+    const campId = ((await createCamp.json()) as any).campaign.id;
+
+    const blockedSend = await req(workerB, `/api/super-admin/ai-automation/campaigns/${campId}/send`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmSend: true })
+    });
+    expect(blockedSend.status).toBe(403);
+
+    const resumeRes = await req(workerB, '/api/super-admin/ai-automation/resume', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}` }
+    });
+    expect(resumeRes.status).toBe(200);
+
+    // Unsubscribe HMAC verification
+    const token = await ensureUserUnsubscribeToken(env, artist.user);
+    const unsubRes = await req(workerA, '/api/unsubscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token })
+    });
+    expect(unsubRes.status).toBe(200);
+    expect(((await unsubRes.json()) as any).promoOptOut).toBe(true);
+  });
+
+  it('handles CORS origin allow/deny, 400 malformed JSON, and 404 unknown endpoints cleanly', async () => {
+    const blockedCors = await req(workerA, '/api/plans', {
+      headers: { Origin: 'https://malicious-site.example.com' }
+    });
+    expect(blockedCors.status).toBe(403);
+
+    const preflight = await req(workerA, '/api/auth/login', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://rudraatmamusic.netlify.app' }
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe('https://rudraatmamusic.netlify.app');
+
+    const badJson = await req(workerA, '/api/contact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"name": "Broken JSON'
+    });
+    expect(badJson.status).toBe(400);
+
+    const notFound = await req(workerA, '/api/non-existent-route');
+    expect(notFound.status).toBe(404);
+  });
+});

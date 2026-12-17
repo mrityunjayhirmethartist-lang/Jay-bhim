@@ -1,0 +1,575 @@
+export interface WorkerEnv {
+  NODE_ENV?: string;
+  APP_URL?: string;
+  FRONTEND_URL?: string;
+  API_BASE_URL?: string;
+  BACKEND_URL?: string;
+  DATABASE_URL?: string;
+  EXTERNAL_DATABASE_URL?: string;
+  SUPER_ADMIN_EMAIL?: string;
+  SUPER_ADMIN_PASSWORD?: string;
+  SUPER_ADMIN_PASSWORD_HASH?: string;
+  SUPER_ADMIN_BOOTSTRAP_SECRET?: string;
+  SUPER_ADMIN_NAME?: string;
+  GOOGLE_SCRIPT_URL?: string;
+  GOOGLE_SCRIPT_SECRET?: string;
+  RAZORPAY_KEY_ID?: string;
+  RAZORPAY_KEY_SECRET?: string;
+  RAZORPAY_WEBHOOK_SECRET?: string;
+  YOUTUBE_CLIENT_ID?: string;
+  YOUTUBE_CLIENT_SECRET?: string;
+  YOUTUBE_REDIRECT_URI?: string;
+  YOUTUBE_API_KEY?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GMAIL_REDIRECT_URI?: string;
+  GEMINI_API_KEY?: string;
+  ACOUSTID_API_KEY?: string;
+  UNSUBSCRIBE_SECRET?: string;
+  S3_BUCKET?: string;
+  S3_ENDPOINT?: string;
+  S3_REGION?: string;
+  S3_ACCESS_KEY_ID?: string;
+  S3_SECRET_ACCESS_KEY?: string;
+  S3_PUBLIC_URL?: string;
+  PASSWORD_VERIFIER_URL?: string;
+  PASSWORD_VERIFIER_TOKEN?: string;
+  MEDIA_BUCKET?: WorkerR2Bucket;
+}
+
+export interface WorkerR2Bucket {
+  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
+  put(
+    key: string,
+    value: Uint8Array | ArrayBuffer | string,
+    options?: { httpMetadata?: { contentType?: string } }
+  ): Promise<unknown>;
+}
+
+export type OtpPurpose = 'signup' | 'login' | 'reset';
+
+export interface OtpRecord {
+  email: string;
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+  lastSentAt: number;
+  purpose: OtpPurpose;
+}
+
+export interface ArtistProfilePayload {
+  stageName: string;
+  legalName: string;
+  bio: string;
+  primaryGenre: string;
+  secondaryGenre?: string;
+  country: string;
+  city: string;
+  language: string;
+  profileImageUrl: string;
+  instagramUrl?: string;
+  youtubeUrl?: string;
+  spotifyUrl?: string;
+  appleMusicUrl?: string;
+  websiteUrl?: string;
+  upiId?: string;
+  bankAccountHolder?: string;
+  bankAccountNumberMasked?: string;
+  bankIfsc?: string;
+  updatedAt?: string;
+}
+
+export type ArtistProfileStatus = 'DRAFT' | 'PENDING_REVIEW' | 'APPROVED' | 'CHANGES_REQUIRED' | 'REJECTED';
+
+export interface StoredUser {
+  id: string;
+  fullName: string;
+  email: string;
+  country: string;
+  passwordHash: string;
+  role: 'artist' | 'label_manager' | 'admin' | 'SUPER_ADMIN';
+  isActive: boolean;
+  isTestUser?: boolean;
+  accountStatus?: 'active' | 'suspended' | 'terminated';
+  statusReason?: string;
+  kyc?: any;
+  artistProfile?: ArtistProfilePayload;
+  artistProfileStatus?: ArtistProfileStatus;
+  promoOptOut?: boolean;
+  promoOptOutAt?: string;
+  promoOptOutToken?: string;
+  selectedPlanId?: string;
+  createdAt: string;
+}
+
+export interface Session {
+  token: string;
+  userId: string;
+  expiresAt: number;
+  createdAt?: number;
+  lastSeenAt?: number;
+}
+
+export interface ReleaseArtistSocialLinks {
+  instagram?: string;
+  youtube?: string;
+  twitter?: string;
+  website?: string;
+}
+
+export interface ReleaseArtistEntry {
+  id?: string;
+  role: string;
+  name: string;
+  spotifyProfile?: string;
+  appleMusicProfile?: string;
+  biography?: string;
+  imageUrl?: string;
+  socialLinks?: ReleaseArtistSocialLinks;
+}
+
+export interface ReleaseTrack {
+  trackNumber: number;
+  title: string;
+  version?: string;
+  isrc?: string;
+  primaryArtist: string;
+  featuredArtists?: string;
+  composer: string;
+  lyricist: string;
+  producer?: string;
+  musicDirector?: string;
+  language?: string;
+  duration?: string;
+  audioFileName?: string;
+  audioFileUrl?: string;
+  audioFileSize?: number;
+  audioQuality?: {
+    format: string;
+    sampleRate?: number;
+    bitDepth?: number;
+    channels?: number;
+    duration?: number;
+    bitrate?: number;
+    cbrVbr?: string;
+    isCompliant?: boolean;
+    issues?: string[];
+  };
+  explicit: boolean;
+}
+
+export interface StoredRelease {
+  id: string;
+  userId: string;
+  title: string;
+  version?: string;
+  aiContentDeclaration?: 'No AI' | 'Partially AI' | 'Entirely AI';
+  artist: string;
+  featuredArtists?: string;
+  isVariousArtists?: boolean;
+  label: string;
+  upc: string;
+  catalogNumber?: string;
+  type: 'Single' | 'EP' | 'Album';
+  status:
+    | 'Draft'
+    | 'Submitted'
+    | 'Under Review'
+    | 'Action Required'
+    | 'Changes Requested'
+    | 'Approved'
+    | 'Distributed'
+    | 'Delivered'
+    | 'Live'
+    | 'Rejected'
+    | 'Takedown Requested';
+  language: string;
+  primaryGenre: string;
+  secondaryGenre?: string;
+  releaseDate: string;
+  originalReleaseDate?: string;
+  digitalReleaseDate?: string;
+  preOrderDate?: string;
+  timeZone?: string;
+  distributionPlatforms?: string[];
+  productionYear?: number;
+  pLine?: string;
+  cLine?: string;
+  artistDetails?: {
+    primaryArtists: ReleaseArtistEntry[];
+    featuredArtists: ReleaseArtistEntry[];
+  };
+  tracks: ReleaseTrack[];
+  artworkUrl?: string;
+  lyrics?: string;
+  lyricsFileUrl?: string;
+  rightsDeclarations?: {
+    usesSamples?: boolean;
+    sampleLicenseConfirmed?: boolean;
+    sampleDetails?: string;
+    isRemix?: boolean;
+    remixPermissionConfirmed?: boolean;
+    isCoverSong?: boolean;
+    coverLicenseConfirmed?: boolean;
+    hasCollaborators?: boolean;
+    collaborationConfirmed?: boolean;
+  };
+  copyrightOwner: string;
+  copyrightYear: number;
+  recordingOwner: string;
+  territories: string;
+  rightsConfirmed: boolean;
+  submittedAt: string;
+  updatedAt?: string;
+  distributedAt?: string;
+  lastReviewedAt?: string;
+  reviewedByEmail?: string;
+  adminReviewNotes?: string;
+  adminRejectReason?: string;
+  adminChangesRequired?: string;
+  clientSubmissionToken?: string;
+}
+
+export interface StoredNotification {
+  id: string;
+  recipient_user_id: string;
+  release_id: string;
+  notification_type: 'approved' | 'changes_requested' | 'rejected';
+  title: string;
+  message: string;
+  admin_reason?: string;
+  release_title: string;
+  artist_name: string;
+  artwork_url?: string;
+  created_at: string;
+  expires_at: number;
+  read_at?: string;
+  dismissed_at?: string;
+}
+
+export interface AuditLog {
+  id: string;
+  actorEmail: string;
+  actorRole: string;
+  action: string;
+  entityType: string;
+  entityId: string;
+  details: string;
+  timestamp: string;
+}
+
+export interface RazorpayOrderRecord {
+  orderId: string;
+  userId: string;
+  userEmail: string;
+  userName: string;
+  planId: string;
+  planName: string;
+  planType: 'one-time' | 'monthly' | 'annual';
+  amount: number;
+  amountPaise: number;
+  currency: string;
+  status: 'created' | 'paid' | 'failed' | 'cancelled' | 'refunded';
+  recurringConsent: boolean;
+  autoRenew: boolean;
+  paymentId?: string;
+  signature?: string;
+  failureReason?: string;
+  createdAt: string;
+  paidAt?: string;
+  isTestMode: boolean;
+  refundedAt?: string;
+  refundReason?: string;
+}
+
+export interface UserSubscriptionInfo {
+  status: 'active' | 'cancelled' | 'expired' | 'pending' | 'revoked';
+  planId: string;
+  planName: string;
+  billingFrequency: 'one-time' | 'monthly' | 'annual';
+  startedAt: string;
+  renewsAt?: string;
+  expiresAt?: string;
+  orderId: string;
+  paymentId?: string;
+  amount: number;
+  autoRenew: boolean;
+  cancelledAt?: string;
+  revokedAt?: string;
+  revocationReason?: string;
+  paymentStatus?: string;
+  daysRemaining?: number;
+  isPromotional?: boolean;
+  promoSlotNumber?: number;
+}
+
+export interface PlanDefinition {
+  id: string;
+  name: string;
+  type: 'one-time' | 'monthly' | 'annual';
+  priceINR: number;
+  amountPaise: number;
+  billingText: string;
+  allowance: string;
+  description: string;
+  isSubscription: boolean;
+  validityDays: number;
+  enabled: boolean;
+  features: string[];
+}
+
+export interface MonthlyRoyalty {
+  month: string;
+  monthLabel: string;
+  grossRoyalty: number;
+  netRoyalty: number;
+  streams: number;
+  spotify: number;
+  appleMusic: number;
+  youtubeMusic: number;
+  jioSaavn: number;
+  amazonMusic: number;
+  otherDSPs: number;
+  status: 'Cleared' | 'In Clearance' | 'Processing';
+  statementId: string;
+  payoutDate?: string;
+}
+
+export interface DspRoyaltyShare {
+  name: string;
+  royalties: number;
+  streams: number;
+  percentage: number;
+  color: string;
+}
+
+export interface TrackRoyalty {
+  id: string;
+  title: string;
+  artist: string;
+  streams: number;
+  royalties: number;
+  topPlatform: string;
+}
+
+export interface UserDashboardData {
+  labels: Array<{ id: string; name: string; code: string; status: 'Approved' | 'Pending' | 'Rejected'; catalogCount: number; date: string }>;
+  releases: StoredRelease[];
+  artists: Array<{ id: string; name: string; primaryGenre: string; spotifyId?: string; appleMusicId?: string; releasesCount: number }>;
+  tickets: Array<{
+    id: string;
+    subject: string;
+    category: string;
+    priority: 'Low' | 'Medium' | 'High';
+    status: 'Open' | 'Pending' | 'Resolved';
+    updatedAt: string;
+    messages: Array<{ sender: string; text: string; time: string }>;
+  }>;
+  smartLinks: Array<{
+    id: string;
+    title: string;
+    artist: string;
+    slug: string;
+    clicks: number;
+    coverUrl?: string;
+    previewAudioUrl?: string;
+    releaseDate?: string;
+    description?: string;
+    genre?: string;
+    createdAt?: string;
+    stores: Record<string, string>;
+  }>;
+  requests: Array<{
+    id: string;
+    type: 'Metadata Correction' | 'Takedown' | 'Artist Name Update' | 'Other';
+    details: string;
+    status: 'Under Review' | 'Completed' | 'Pending';
+    date: string;
+  }>;
+  transactions: Array<{
+    id: string;
+    type: 'Credit' | 'Debit' | 'Payout' | 'Refund';
+    amount: number;
+    description: string;
+    status: 'Completed' | 'Processing';
+    reference: string;
+    date: string;
+  }>;
+  balance: number;
+  lastPayout: number;
+  planId: string;
+  subscription?: UserSubscriptionInfo;
+  teamMembers: Array<{ id: string; name: string; email: string; role: string; status: string }>;
+  monthlyRoyalties: MonthlyRoyalty[];
+  dspBreakdown: DspRoyaltyShare[];
+  topTracks: TrackRoyalty[];
+}
+
+export interface PlatformSettings {
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  websiteAnnouncement: string;
+  homepageBannerTitle: string;
+  homepageBannerSubtitle: string;
+  seoTitle: string;
+  seoDescription: string;
+  adsEnabled: boolean;
+  analyticsId: string;
+  services: {
+    distribution: boolean;
+    youtubeContentId: boolean;
+    smartLinks: boolean;
+    googleDrive: boolean;
+    googleSheets: boolean;
+    gmail: boolean;
+  };
+  paymentSettings: {
+    currency: string;
+    minPayoutThresholdINR: number;
+    razorpayEnabled: boolean;
+    gstPercentage: number;
+  };
+  platformPolicies: {
+    financialRetentionYears: number;
+    kycMandatoryForDistribution: boolean;
+    termsUpdatedAt: string;
+  };
+  adminTwoFactorEnabled: boolean;
+  adminTotpPinHash?: string;
+  newRegistrationsEnabled: boolean;
+  newReleaseSubmissionsEnabled: boolean;
+  announcementBanner: string;
+  announcementEnabled: boolean;
+  payoutMinimumINR: number;
+  kycRequiredForDistribution: boolean;
+  first10PromoEnabled?: boolean;
+  first10PromoLimit?: number;
+  first10PromoDurationDays?: number;
+  first10PromoMonthlyReleaseLimit?: number;
+  promoBannerText?: string;
+}
+
+export interface UserDriveConnection {
+  userId: string;
+  accessToken: string;
+  email?: string;
+  displayName?: string;
+  photoUrl?: string;
+  connectedAt: number;
+}
+
+export interface UserGmailConnection {
+  userId: string;
+  accessToken: string;
+  refreshToken?: string;
+  expiryDate?: number;
+  email?: string;
+  displayName?: string;
+  photoUrl?: string;
+  connectedAt: number;
+}
+
+export interface YoutubeConnectionRecord {
+  userId: string;
+  accessToken: string;
+  refreshToken?: string;
+  tokenType?: string;
+  scope?: string;
+  expiryDate?: number;
+  channelId?: string;
+  channelTitle?: string;
+  channelThumbnail?: string;
+  channelCustomUrl?: string;
+  subscriberCount?: number;
+  videoCount?: number;
+  viewCount?: number;
+  status: 'connected' | 'needs_reconnect' | 'error';
+  lastError?: string;
+  connectedAt: number;
+  updatedAt?: string;
+}
+
+export interface OAuthStateRecord {
+  state: string;
+  userId: string;
+  provider: string;
+  redirectUri: string;
+  appOrigin?: string;
+  expiresAt: number;
+}
+
+export interface AiServiceSettings {
+  aiAutoReviewEnabled: boolean;
+  autoApproveThreshold: number;
+  autoRejectThreshold: number;
+  acoustIdThreshold: number;
+  geminiModel: string;
+  maxRetries: number;
+}
+
+export interface AiReviewJob {
+  id: string;
+  releaseId: string;
+  userId: string;
+  status: 'queued' | 'processing' | 'completed' | 'failed';
+  triggerType: string;
+  attempts: number;
+  maxAttempts: number;
+  lastError?: string;
+  createdAt: string;
+  startedAt?: string;
+  completedAt?: string;
+}
+
+export interface AiReviewFinding {
+  category: 'metadata' | 'audio' | 'artwork' | 'copyright' | 'duplicate' | 'policy';
+  severity: 'info' | 'warning' | 'critical';
+  title: string;
+  description: string;
+  field?: string;
+  suggestion?: string;
+}
+
+export interface AiReviewResult {
+  id: string;
+  jobId: string;
+  releaseId: string;
+  userId: string;
+  decision: 'auto_approved' | 'flagged_for_review' | 'rejected' | 'manual_review_required';
+  riskScore: number;
+  summary: string;
+  findings: AiReviewFinding[];
+  copyrightStatus: 'clear' | 'possible_match' | 'high_risk' | 'unverified';
+  metadataScore: number;
+  audioComplianceScore: number;
+  artworkComplianceScore: number;
+  recommendedAction: string;
+  modelUsed: string;
+  rawAiOutput?: any;
+  createdAt: string;
+}
+
+export type ForecastModelType = 'ensemble' | 'holt_winters' | 'linear_regression' | 'polynomial';
+export type ForecastScenario = 'conservative' | 'baseline' | 'optimistic';
+
+export interface SqlQueryResult<T = Record<string, any>> {
+  rows: T[];
+  rowCount: number;
+}
+
+export interface SqlDriver {
+  query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<SqlQueryResult<T>>;
+}
+
+export interface AppContextVariables {
+  sql: SqlDriver;
+  authUser?: StoredUser;
+  authSession?: Session;
+  parsedBody?: unknown;
+  fetcher: typeof fetch;
+}
+
+export type AppHonoEnv = {
+  Bindings: WorkerEnv;
+  Variables: AppContextVariables;
+};

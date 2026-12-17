@@ -1,0 +1,145 @@
+import { Hono } from 'hono';
+import { AppHonoEnv } from '../types';
+import {
+  dbGetPlatformSetting,
+  dbGetPlatformSettings,
+  dbListPromotions,
+  dbSavePlatformSetting,
+  resolveDatabaseUrl
+} from '../db/neon';
+import { buildPlanCatalog } from '../lib/catalog';
+import { getStorageProviderName } from '../lib/storage';
+import { parseJsonBody } from '../lib/requestBody';
+
+export const healthRoutes = new Hono<AppHonoEnv>();
+
+healthRoutes.get('/api/health', async (c) => {
+  const dbUrl = resolveDatabaseUrl(c.env);
+  if (!dbUrl && c.env.NODE_ENV === 'production') {
+    return c.json(
+      {
+        status: 'error',
+        service: 'rudraatma-music-api',
+        runtime: 'cloudflare-workers',
+        environment: 'production',
+        database: 'disconnected',
+        error: 'Neon PostgreSQL DATABASE_URL is not configured.',
+        storage: getStorageProviderName(c.env),
+        timestamp: new Date().toISOString()
+      },
+      503
+    );
+  }
+
+  const start = Date.now();
+  try {
+    const sql = c.get('sql');
+    await sql.query('SELECT 1');
+    return c.json({
+      status: 'ok',
+      service: 'rudraatma-music-api',
+      runtime: 'cloudflare-workers',
+      environment: c.env.NODE_ENV || 'production',
+      database: 'postgresql',
+      dbLatencyMs: Date.now() - start,
+      storage: getStorageProviderName(c.env),
+      timestamp: new Date().toISOString()
+    });
+  } catch {
+    return c.json(
+      {
+        status: 'error',
+        service: 'rudraatma-music-api',
+        runtime: 'cloudflare-workers',
+        environment: c.env.NODE_ENV || 'production',
+        database: 'error',
+        error: 'Database health check failed.',
+        storage: getStorageProviderName(c.env),
+        timestamp: new Date().toISOString()
+      },
+      503
+    );
+  }
+});
+
+healthRoutes.get('/api/plans', async (c) => {
+  const sql = c.get('sql');
+  const overrides = await dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides');
+  const catalog = buildPlanCatalog(overrides || undefined);
+  return c.json({
+    plans: Object.values(catalog).filter((p) => p.id !== 'promo-first-10-monthly')
+  });
+});
+
+healthRoutes.get('/api/public/platform-status', async (c) => {
+  const sql = c.get('sql');
+  const [settings, promotions] = await Promise.all([dbGetPlatformSettings(sql), dbListPromotions(sql)]);
+  const occupiedSlots = promotions.filter((p) => p.status !== 'REVOKED').length;
+  const maxSlots = settings.first10PromoLimit || 10;
+  return c.json({
+    maintenanceMode: settings.maintenanceMode,
+    newRegistrationsEnabled: settings.newRegistrationsEnabled,
+    newReleaseSubmissionsEnabled: settings.newReleaseSubmissionsEnabled,
+    announcementEnabled: settings.announcementEnabled,
+    announcementBanner: settings.announcementBanner,
+    first10Promo: {
+      enabled: Boolean(settings.first10PromoEnabled),
+      maxSlots,
+      claimedSlots: occupiedSlots,
+      remainingSlots: Math.max(0, maxSlots - occupiedSlots),
+      bannerText: settings.promoBannerText
+    }
+  });
+});
+
+healthRoutes.post('/api/contact', async (c) => {
+  const body = await parseJsonBody<{ name?: string; email?: string; subject?: string; message?: string }>(c);
+  const { name, email, subject, message } = body;
+  if (!name || !email || !subject || !message) {
+    return c.json({ error: 'All fields are required.' }, 400);
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return c.json({ error: 'Please enter a valid email address.' }, 400);
+  }
+  const sql = c.get('sql');
+  const existing = (await dbGetPlatformSetting<any[]>(sql, 'contact_submissions')) || [];
+  existing.unshift({
+    id: 'cnt_' + Date.now(),
+    name: name.trim(),
+    email: email.trim().toLowerCase(),
+    subject: subject.trim(),
+    message: message.trim(),
+    date: new Date().toISOString()
+  });
+  await dbSavePlatformSetting(sql, 'contact_submissions', existing.slice(0, 500));
+  return c.json({
+    success: true,
+    ticketNumber: `RAD-${Date.now().toString().slice(-6)}`,
+    message:
+      'Thank you for contacting Rudraatma Music. Our artist relations desk will review your inquiry and respond within 24 to 48 business hours.'
+  });
+});
+
+healthRoutes.post('/api/feedback', async (c) => {
+  const body = await parseJsonBody<{ name?: string; email?: string; role?: string; feedback?: string; rating?: number }>(c);
+  const { name, email, role, feedback, rating } = body;
+  if (!name || !feedback) {
+    return c.json({ error: 'Name and feedback description are required.' }, 400);
+  }
+  const sql = c.get('sql');
+  const existing = (await dbGetPlatformSetting<any[]>(sql, 'artist_feedbacks')) || [];
+  existing.unshift({
+    id: 'fdb_' + Date.now(),
+    name: name.trim(),
+    email: (email || '').trim(),
+    role: role || 'Independent Artist',
+    feedback: feedback.trim(),
+    rating: Number(rating) || 5,
+    date: new Date().toISOString()
+  });
+  await dbSavePlatformSetting(sql, 'artist_feedbacks', existing.slice(0, 500));
+  return c.json({
+    success: true,
+    message: 'Thank you for your feedback! The Rudraatma Music team directly reviews all suggestions to enhance our artist tools.'
+  });
+});

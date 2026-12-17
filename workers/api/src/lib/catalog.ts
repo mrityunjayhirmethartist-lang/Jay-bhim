@@ -1,0 +1,511 @@
+import {
+  AiServiceSettings,
+  ArtistProfilePayload,
+  PlatformSettings,
+  PlanDefinition,
+  StoredUser,
+  UserDashboardData
+} from '../types';
+
+export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
+  maintenanceMode: false,
+  maintenanceMessage: 'Rudraatma Music Distribution is undergoing scheduled maintenance. Please check back shortly.',
+  websiteAnnouncement: '',
+  homepageBannerTitle: 'Distribution · Devotion · Beyond',
+  homepageBannerSubtitle: 'Global music distribution, 100% artist royalties, YouTube Content ID, and studio-grade catalog control.',
+  seoTitle: 'RUDRAATMA Music — Global Music Distribution',
+  seoDescription: 'Independent Indian and global music distribution platform with 100% royalty transparency.',
+  adsEnabled: false,
+  analyticsId: '',
+  services: {
+    distribution: true,
+    youtubeContentId: true,
+    smartLinks: true,
+    googleDrive: true,
+    googleSheets: true,
+    gmail: true
+  },
+  paymentSettings: {
+    currency: 'INR',
+    minPayoutThresholdINR: 100,
+    razorpayEnabled: true,
+    gstPercentage: 18
+  },
+  platformPolicies: {
+    financialRetentionYears: 7,
+    kycMandatoryForDistribution: false,
+    termsUpdatedAt: '2026-01-01'
+  },
+  adminTwoFactorEnabled: false,
+  newRegistrationsEnabled: true,
+  newReleaseSubmissionsEnabled: true,
+  announcementBanner: '',
+  announcementEnabled: false,
+  payoutMinimumINR: 100,
+  kycRequiredForDistribution: false,
+  first10PromoEnabled: true,
+  first10PromoLimit: 10,
+  first10PromoDurationDays: 30,
+  first10PromoMonthlyReleaseLimit: 5,
+  promoBannerText:
+    'Launch Offer: First 10 Verified Artists Receive 1 Month Complimentary Distribution (Up to 5 Releases)'
+};
+
+export const DEFAULT_AI_SETTINGS: AiServiceSettings = {
+  aiAutoReviewEnabled: true,
+  autoApproveThreshold: 22,
+  autoRejectThreshold: 80,
+  acoustIdThreshold: 0.72,
+  geminiModel: 'gemini-2.5-flash',
+  maxRetries: 3
+};
+
+export const BASE_PLAN_CATALOG: Record<string, PlanDefinition> = {
+  'single-track': {
+    id: 'single-track',
+    name: 'Single Track',
+    type: 'one-time',
+    priceINR: 20,
+    amountPaise: 2000,
+    billingText: 'one-time payment',
+    allowance: '1 single track submission',
+    description: '1 audio track distribution with free ISRC & UPC barcode generation.',
+    isSubscription: false,
+    validityDays: 365,
+    enabled: true,
+    features: [
+      '1 audio track distribution (up to 10 min)',
+      'Free ISRC & UPC barcode generation',
+      'Lossless WAV / FLAC audio ingestion',
+      'Cover artwork technical verification',
+      'Release scheduling (14+ days in advance)',
+      'Standard artist royalty reporting',
+      'Centralized artist dashboard access',
+      'Email support assistance'
+    ]
+  },
+  'ep-album': {
+    id: 'ep-album',
+    name: 'EP / Album',
+    type: 'one-time',
+    priceINR: 50,
+    amountPaise: 5000,
+    billingText: 'one-time payment',
+    allowance: '1 EP or full album submission (up to 15 tracks)',
+    description: 'Up to 15 tracks per album included with custom ISRCs and album UPC barcode.',
+    isSubscription: false,
+    validityDays: 365,
+    enabled: true,
+    features: [
+      'Up to 15 tracks per album included',
+      'Sequential track ordering & disc numbering',
+      'Custom ISRC assigned for every track',
+      'Single album-level UPC barcode included',
+      'Full metadata management & writer credits',
+      'Explicit content declarations per track',
+      'Consolidated album reporting breakdown',
+      'Priority metadata verification check'
+    ]
+  },
+  'starter-monthly': {
+    id: 'starter-monthly',
+    name: 'Starter Monthly',
+    type: 'monthly',
+    priceINR: 149,
+    amountPaise: 14900,
+    billingText: '/month',
+    allowance: '1 release submission per billing month',
+    description: '1 release each billing cycle for steady solo creators.',
+    isSubscription: true,
+    validityDays: 30,
+    enabled: true,
+    features: [
+      '1 release submission each billing cycle',
+      '1 primary artist profile management',
+      'Free automated ISRC & UPC assignment',
+      'Audio & artwork quality validation',
+      'Centralized catalog management',
+      'Monthly digital royalty statements',
+      'Standard support ticketing (24–48h response)'
+    ]
+  },
+  'growth-monthly': {
+    id: 'growth-monthly',
+    name: 'Growth Monthly',
+    type: 'monthly',
+    priceINR: 200,
+    amountPaise: 20000,
+    billingText: '/month',
+    allowance: '5 release submissions per billing month',
+    description: '5 releases per month, up to 3 artist profiles, and record label creation.',
+    isSubscription: true,
+    validityDays: 30,
+    enabled: true,
+    features: [
+      '5 release submissions each billing cycle',
+      'Up to 3 artist profiles managed',
+      'Record label profile creation (My Labels)',
+      'Smart Links generator with pre-save landing page',
+      'Catalog export & track-level breakdown',
+      'Direct payout requests (Bank IMPS / UPI)',
+      'Priority ticket queue handling'
+    ]
+  },
+  'unlimited-monthly': {
+    id: 'unlimited-monthly',
+    name: 'Unlimited Monthly',
+    type: 'monthly',
+    priceINR: 300,
+    amountPaise: 30000,
+    billingText: '/month',
+    allowance: 'Unlimited releases (fair use)',
+    description: 'Unlimited releases, unlimited artist profiles, and priority verification queue.',
+    isSubscription: true,
+    validityDays: 30,
+    enabled: true,
+    features: [
+      'Unlimited release submissions (fair-use policy)',
+      'Unlimited managed artist profiles',
+      'Multi-label catalog management',
+      'Team member workspace invites (Label Manager / Viewer)',
+      'Fast-track metadata inspection queue',
+      'Automated smart links & custom vanity URLs',
+      'Dedicated artist relations desk'
+    ]
+  },
+  'starter-annual': {
+    id: 'starter-annual',
+    name: 'Starter Annual',
+    type: 'annual',
+    priceINR: 1688,
+    amountPaise: 168800,
+    billingText: '/year',
+    allowance: '1 release submission per month (12 / year)',
+    description: 'Save with annual billing. ₹149 × 12 − ₹100 discount = ₹1,688/year.',
+    isSubscription: true,
+    validityDays: 365,
+    enabled: true,
+    features: [
+      '1 release per month for a full 12 months',
+      'Includes ₹100 direct annual savings',
+      '1 primary artist profile',
+      'Uninterrupted catalog preservation',
+      'ISRC & UPC barcodes included at no extra fee',
+      'Monthly royalty statements & CSV exports',
+      'Full year of locked pricing'
+    ]
+  },
+  'growth-annual': {
+    id: 'growth-annual',
+    name: 'Growth Annual',
+    type: 'annual',
+    priceINR: 2300,
+    amountPaise: 230000,
+    billingText: '/year',
+    allowance: '5 release submissions per month (60 / year)',
+    description: 'Save with annual billing. ₹200 × 12 − ₹100 discount = ₹2,300/year.',
+    isSubscription: true,
+    validityDays: 365,
+    enabled: true,
+    features: [
+      'Up to 5 releases per month (60 / year)',
+      'Includes ₹100 direct annual savings',
+      'Up to 3 artist profiles and label records',
+      'Smart Links & release landing pages included',
+      'Catalog batch metadata management',
+      'Priority customer assistance',
+      'Consolidated annual financial ledger'
+    ]
+  },
+  'unlimited-annual': {
+    id: 'unlimited-annual',
+    name: 'Unlimited Annual',
+    type: 'annual',
+    priceINR: 3500,
+    amountPaise: 350000,
+    billingText: '/year',
+    allowance: 'Unlimited releases for 12 months (fair use)',
+    description: 'Save with annual billing. ₹300 × 12 − ₹100 discount = ₹3,500/year.',
+    isSubscription: true,
+    validityDays: 365,
+    enabled: true,
+    features: [
+      'Unlimited release submissions all year long',
+      'Includes ₹100 direct annual savings',
+      'Unlimited artist profiles & label entities',
+      'Multi-user team management & permissions',
+      'Priority technical review queue',
+      'Custom pre-save landing pages & tracking links',
+      'Dedicated priority artist desk'
+    ]
+  },
+  'promo-first-10-monthly': {
+    id: 'promo-first-10-monthly',
+    name: 'First 10 Artists Complimentary Plan',
+    type: 'monthly',
+    priceINR: 0,
+    amountPaise: 0,
+    billingText: '1-Month Complimentary',
+    allowance: 'Up to 5 release submissions for 1 month',
+    description: 'Complimentary 1-month distribution access exclusively for the first 10 Super Admin approved verified artists.',
+    isSubscription: true,
+    validityDays: 30,
+    enabled: false,
+    features: [
+      '100% complimentary 1-month release access (Zero charges)',
+      'Up to 5 release submissions included during promotional month',
+      'Free automated ISRC & UPC barcode generation',
+      '100% artist royalties retention on cleared DSP statements',
+      'No automatic renewal or hidden billing after 1 month'
+    ]
+  }
+};
+
+export function buildPlanCatalog(overrides?: Record<string, Partial<PlanDefinition>>): Record<string, PlanDefinition> {
+  const catalog: Record<string, PlanDefinition> = {};
+  for (const [id, def] of Object.entries(BASE_PLAN_CATALOG)) {
+    const ov = overrides?.[id];
+    catalog[id] = {
+      ...def,
+      ...(ov || {}),
+      enabled: typeof ov?.enabled === 'boolean' ? ov.enabled : def.enabled
+    };
+  }
+  return catalog;
+}
+
+export function createEmptyDashboard(user: StoredUser): UserDashboardData {
+  return {
+    labels: [],
+    releases: [],
+    artists: [{ id: 'art-1', name: user.fullName, primaryGenre: 'Independent', releasesCount: 0 }],
+    tickets: [],
+    smartLinks: [],
+    requests: [],
+    transactions: [],
+    balance: 0,
+    lastPayout: 0,
+    planId: user.selectedPlanId || '',
+    teamMembers: [{ id: 'tm-1', name: user.fullName, email: user.email, role: 'Account Owner', status: 'Active' }],
+    monthlyRoyalties: [],
+    dspBreakdown: [],
+    topTracks: []
+  };
+}
+
+export function computeArtistProfileCompletion(profile?: Partial<ArtistProfilePayload> | null): {
+  percent: number;
+  missingFields: string[];
+} {
+  const p = profile || {};
+  const checks: Array<{ key: keyof ArtistProfilePayload; label: string; weight: number }> = [
+    { key: 'stageName', label: 'Artist / Stage Name', weight: 18 },
+    { key: 'legalName', label: 'Legal Full Name', weight: 14 },
+    { key: 'bio', label: 'Artist Biography', weight: 14 },
+    { key: 'primaryGenre', label: 'Primary Genre', weight: 12 },
+    { key: 'country', label: 'Country', weight: 10 },
+    { key: 'city', label: 'City', weight: 8 },
+    { key: 'language', label: 'Primary Language', weight: 8 },
+    { key: 'profileImageUrl', label: 'Official Artist Photo', weight: 16 }
+  ];
+
+  let score = 0;
+  const missingFields: string[] = [];
+  for (const c of checks) {
+    const val = String((p as any)[c.key] || '').trim();
+    if (val.length >= (c.key === 'bio' ? 20 : 2)) {
+      score += c.weight;
+    } else {
+      missingFields.push(c.label);
+    }
+  }
+  return {
+    percent: Math.min(100, Math.round(score)),
+    missingFields
+  };
+}
+
+export function getPlanReleaseLimit(planId: string): { limit: number | null; scope: 'one-time' | 'monthly' | 'annual' | 'promo' } {
+  switch (planId) {
+    case 'single-track':
+      return { limit: 1, scope: 'one-time' };
+    case 'ep-album':
+      return { limit: 1, scope: 'one-time' };
+    case 'starter-monthly':
+      return { limit: 1, scope: 'monthly' };
+    case 'starter-annual':
+      return { limit: 12, scope: 'annual' };
+    case 'growth-monthly':
+      return { limit: 5, scope: 'monthly' };
+    case 'growth-annual':
+      return { limit: 60, scope: 'annual' };
+    case 'promo-first-10-monthly':
+      return { limit: 5, scope: 'promo' };
+    case 'unlimited-monthly':
+    case 'unlimited-annual':
+      return { limit: null, scope: 'monthly' };
+    default:
+      return { limit: 0, scope: 'one-time' };
+  }
+}
+
+export function evaluateReleaseUploadEligibility(
+  user: StoredUser,
+  dashboard: UserDashboardData,
+  hasPaidOrder: boolean = false
+): {
+  eligible: boolean;
+  reason?: string;
+  code?: string;
+  planId?: string;
+  planName?: string;
+  isPromotional?: boolean;
+  promoSlotNumber?: number;
+  releasesUsedInCycle: number;
+  releasesLimit: number | null;
+  remainingReleases: number | null;
+  expiresAt?: string;
+  daysRemaining?: number;
+  subscriptionStatus: string;
+} {
+  if (user.role === 'SUPER_ADMIN' || user.role === 'admin') {
+    return {
+      eligible: true,
+      planId: 'admin-bypass',
+      planName: 'Administrative Access',
+      releasesUsedInCycle: 0,
+      releasesLimit: null,
+      remainingReleases: null,
+      subscriptionStatus: 'active'
+    };
+  }
+
+  if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
+    return {
+      eligible: false,
+      code: 'ACCOUNT_RESTRICTED',
+      reason: user.statusReason || `Your account is ${user.accountStatus}.`,
+      releasesUsedInCycle: 0,
+      releasesLimit: 0,
+      remainingReleases: 0,
+      subscriptionStatus: user.accountStatus
+    };
+  }
+
+  const sub = dashboard.subscription;
+  if (!sub) {
+    return {
+      eligible: false,
+      code: 'NO_ACTIVE_PLAN',
+      reason: 'An active paid plan or Super Admin approved First-10 promotional allocation is required before uploading a release.',
+      releasesUsedInCycle: 0,
+      releasesLimit: 0,
+      remainingReleases: 0,
+      subscriptionStatus: 'none'
+    };
+  }
+
+  if (sub.status === 'revoked' || sub.status === 'cancelled' || sub.status === 'expired' || sub.status === 'pending') {
+    return {
+      eligible: false,
+      code: 'PLAN_INACTIVE',
+      reason: `Your distribution plan is ${sub.status}. Activate a valid plan to submit releases.`,
+      planId: sub.planId,
+      planName: sub.planName,
+      releasesUsedInCycle: 0,
+      releasesLimit: 0,
+      remainingReleases: 0,
+      expiresAt: sub.expiresAt,
+      subscriptionStatus: sub.status
+    };
+  }
+
+  const nowMs = Date.now();
+  const expiresMs = sub.expiresAt ? new Date(sub.expiresAt).getTime() : 0;
+  if (expiresMs && expiresMs <= nowMs) {
+    return {
+      eligible: false,
+      code: 'PLAN_EXPIRED',
+      reason: 'Your active plan or promotional period has expired. Please renew or select a distribution plan.',
+      planId: sub.planId,
+      planName: sub.planName,
+      releasesUsedInCycle: 0,
+      releasesLimit: 0,
+      remainingReleases: 0,
+      expiresAt: sub.expiresAt,
+      daysRemaining: 0,
+      subscriptionStatus: 'expired'
+    };
+  }
+
+  const isPromo = Boolean(sub.isPromotional || sub.planId === 'promo-first-10-monthly');
+  const isVerifiedGrant = Boolean(
+    hasPaidOrder ||
+      (sub.orderId &&
+        (sub.orderId.startsWith('GRANT-') || sub.orderId.startsWith('PROMO-') || sub.orderId.startsWith('order_'))) ||
+      (sub.paymentId && String(sub.paymentId).trim().length > 0)
+  );
+
+  if (!isPromo && !isVerifiedGrant && sub.amount <= 0) {
+    return {
+      eligible: false,
+      code: 'PAYMENT_NOT_VERIFIED',
+      reason: 'Distribution plan payment has not been verified.',
+      planId: sub.planId,
+      planName: sub.planName,
+      releasesUsedInCycle: 0,
+      releasesLimit: 0,
+      remainingReleases: 0,
+      subscriptionStatus: 'pending'
+    };
+  }
+
+  const startedMs = sub.startedAt ? new Date(sub.startedAt).getTime() : 0;
+  const activeReleasesInWindow = (dashboard.releases || []).filter((r) => {
+    if (r.status === 'Draft' || r.status === 'Rejected') return false;
+    if (!startedMs) return true;
+    const t = new Date(r.submittedAt || Date.now()).getTime();
+    return t >= startedMs - 60_000;
+  });
+
+  const { limit } = getPlanReleaseLimit(sub.planId);
+  const used = activeReleasesInWindow.length;
+  const daysRemaining = expiresMs ? Math.max(0, Math.ceil((expiresMs - nowMs) / 86_400_000)) : sub.daysRemaining ?? 30;
+
+  if (limit !== null && used >= limit) {
+    return {
+      eligible: false,
+      code: 'RELEASE_LIMIT_REACHED',
+      reason: `You have reached the ${limit} release submission limit for ${sub.planName}. Upgrade or renew to upload more releases.`,
+      planId: sub.planId,
+      planName: sub.planName,
+      isPromotional: isPromo,
+      promoSlotNumber: sub.promoSlotNumber,
+      releasesUsedInCycle: used,
+      releasesLimit: limit,
+      remainingReleases: 0,
+      expiresAt: sub.expiresAt,
+      daysRemaining,
+      subscriptionStatus: 'active'
+    };
+  }
+
+  return {
+    eligible: true,
+    planId: sub.planId,
+    planName: sub.planName,
+    isPromotional: isPromo,
+    promoSlotNumber: sub.promoSlotNumber,
+    releasesUsedInCycle: used,
+    releasesLimit: limit,
+    remainingReleases: limit === null ? null : Math.max(0, limit - used),
+    expiresAt: sub.expiresAt,
+    daysRemaining,
+    subscriptionStatus: 'active'
+  };
+}
+
+export function sanitizeUserForClient(user: StoredUser): Omit<StoredUser, 'passwordHash'> {
+  const { passwordHash: _ignored, ...rest } = user;
+  return rest;
+}

@@ -1,0 +1,127 @@
+import { Hono } from 'hono';
+import { AppHonoEnv, SqlDriver, WorkerEnv } from './types';
+import { createNeonSqlDriver, resolveDatabaseUrl } from './db/neon';
+import { corsAndSecurityHeaders } from './middleware/corsAndSecurity';
+import { healthRoutes } from './routes/health';
+import { authRoutes } from './routes/auth';
+import { notificationRoutes } from './routes/notifications';
+import { paymentRoutes } from './routes/payments';
+import { dashboardRoutes } from './routes/dashboard';
+import { integrationRoutes } from './routes/integrations';
+import { adminRoutes } from './routes/admin';
+import { aiRoutes } from './routes/ai';
+import { superAdminRoutes } from './routes/superAdmin';
+
+export interface CreateAppOptions {
+  sqlDriverFactory?: (env: WorkerEnv) => SqlDriver;
+  fetchImpl?: typeof fetch;
+}
+
+const UNCONFIGURED_SQL_DRIVER: SqlDriver = {
+  async query() {
+    throw new Error('Neon PostgreSQL DATABASE_URL is not configured.');
+  }
+};
+
+export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
+  const app = new Hono<AppHonoEnv>();
+
+  app.use('*', corsAndSecurityHeaders);
+
+  app.use('*', async (c, next) => {
+    c.set('fetcher', options.fetchImpl || fetch);
+
+    const method = c.req.method.toUpperCase();
+    const contentType = (c.req.header('content-type') || '').toLowerCase();
+    if (
+      (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
+      contentType.includes('application/json')
+    ) {
+      try {
+        const rawText = await c.req.raw.clone().text();
+        if (rawText.trim().length > 0) {
+          JSON.parse(rawText);
+        }
+      } catch {
+        return c.json({ error: 'Invalid JSON request body.' }, 400);
+      }
+    }
+
+    await next();
+  });
+
+  app.use('/api/*', async (c, next) => {
+    if (options.sqlDriverFactory) {
+      c.set('sql', options.sqlDriverFactory(c.env));
+      await next();
+      return;
+    }
+
+    if (resolveDatabaseUrl(c.env)) {
+      c.set('sql', createNeonSqlDriver(c.env));
+      await next();
+      return;
+    }
+
+    if (c.req.path === '/api/health' || c.req.path === '/api/razorpay/config') {
+      c.set('sql', UNCONFIGURED_SQL_DRIVER);
+      await next();
+      return;
+    }
+
+    return c.json(
+      {
+        error: 'Neon PostgreSQL DATABASE_URL is not configured.',
+        dataUnavailable: true
+      },
+      503
+    );
+  });
+
+  app.get('/', (c) =>
+    c.json({
+      service: 'rudraatma-music-api',
+      runtime: 'cloudflare-workers',
+      status: 'ok'
+    })
+  );
+
+  app.route('/', healthRoutes);
+  app.route('/', authRoutes);
+  app.route('/', notificationRoutes);
+  app.route('/', paymentRoutes);
+  app.route('/', dashboardRoutes);
+  app.route('/', integrationRoutes);
+  app.route('/', adminRoutes);
+  app.route('/', aiRoutes);
+  app.route('/', superAdminRoutes);
+
+  app.notFound((c) => c.json({ error: 'API endpoint not found.' }, 404));
+
+  app.onError((err, c) => {
+    const safeMsg = err instanceof Error ? err.message : 'Internal server error.';
+    console.error('[rudraatma-music-api] Unhandled error:', safeMsg);
+    const isProd = c.env?.NODE_ENV === 'production';
+    return c.json(
+      {
+        error: isProd ? 'Internal server error.' : safeMsg
+      },
+      500
+    );
+  });
+
+  return app;
+}
+
+export interface ExecutionContextLike {
+  waitUntil(promise: Promise<unknown>): void;
+  passThroughOnException(): void;
+}
+
+const defaultApp = createApp();
+
+export default {
+  fetch(request: Request, env: WorkerEnv, ctx?: ExecutionContextLike): Promise<Response> | Response {
+    return defaultApp.fetch(request, env, ctx as any);
+  }
+};

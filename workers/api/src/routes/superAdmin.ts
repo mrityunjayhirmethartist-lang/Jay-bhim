@@ -1,0 +1,3511 @@
+import bcrypt from 'bcryptjs';
+import { Hono } from 'hono';
+import {
+  AppHonoEnv,
+  AuditLog,
+  RazorpayOrderRecord,
+  Session,
+  SqlDriver,
+  StoredNotification,
+  StoredUser,
+  UserDashboardData,
+  WorkerEnv
+} from '../types';
+import {
+  bootstrapSuperAdminIfNeeded,
+  computeRealFinancialSummary,
+  dbClaimFirst10PromoSlot,
+  dbDeleteLoginAttempt,
+  dbDeleteUserSessions,
+  dbGetAiSettings,
+  dbGetAiUsageStats,
+  dbGetApprovalRequestById,
+  dbGetArtistProfileSubmission,
+  dbGetDashboard,
+  dbGetEmailQueueStats,
+  dbGetLoginAttempt,
+  dbGetOrderById,
+  dbGetPayoutRequests,
+  dbGetPlatformSetting,
+  dbGetPlatformSettings,
+  dbGetUserByEmail,
+  dbGetUserById,
+  dbGetVerifiedRoyaltyStatements,
+  dbListActiveSessions,
+  dbListAiAuditLogs,
+  dbListAiJobs,
+  dbListAiResults,
+  dbListAppeals,
+  dbListApprovalRequests,
+  dbListArtistProfileSubmissions,
+  dbListAuditLogs,
+  dbListDashboards,
+  dbListLoginAttempts,
+  dbListOrders,
+  dbListPromotions,
+  dbListUsers,
+  dbRevokePromoSlot,
+  dbSaveApprovalRequest,
+  dbSaveArtistProfileSubmission,
+  dbSaveAuditLog,
+  dbSaveDashboard,
+  dbSaveLedgerEntry,
+  dbSaveLoginAttempt,
+  dbSaveNotification,
+  dbSaveOrder,
+  dbSavePayoutRequest,
+  dbSavePlatformSetting,
+  dbSaveReviewHistory,
+  dbSaveSession,
+  dbSaveVerifiedRoyaltyStatement,
+  dbUpsertUser,
+  dbGetLedgerEntries,
+  resolveDatabaseUrl
+} from '../db/neon';
+import {
+  buildPlanCatalog,
+  computeArtistProfileCompletion,
+  sanitizeUserForClient
+} from '../lib/catalog';
+import {
+  hashPassword,
+  randomHex,
+  timingSafeEqualStr,
+  verifyAndUpgradePassword,
+  verifyPbkdf2Password
+} from '../lib/crypto';
+import {
+  buildOtpEmailTemplate,
+  getSafeEmailDiagnostics,
+  resolveAppsScriptEmailConfig,
+  sendArtistNotificationEmail
+} from '../lib/email';
+import { callGeminiJson } from '../lib/aiEngine';
+import {
+  appendAutomationLog,
+  isAiMasterActive,
+  isTestOrDemoOrder,
+  isTestOrDemoUser,
+  loadAiAutomationSettings,
+  mergeDeep,
+  recordAiChatTurn
+} from '../lib/automationHelpers';
+import { parseJsonBody } from '../lib/requestBody';
+import { getStorageProviderName, getStoredMedia } from '../lib/storage';
+import {
+  authIpRateLimiter,
+  getClientIp
+} from '../middleware/corsAndSecurity';
+import {
+  getAuthenticatedUser,
+  requireSuperAdmin,
+  resolveAuthenticatedSession,
+  SESSION_IDLE_TIMEOUT_MS
+} from '../middleware/auth';
+
+export const superAdminRoutes = new Hono<AppHonoEnv>();
+
+const LOGIN_LOCK_MAX = 5;
+const LOGIN_LOCK_DURATION_MS = 15 * 60 * 1000;
+
+const ALLOWED_APPROVAL_ACTIONS = new Set([
+  'KYC_APPROVE',
+  'KYC_REJECT',
+  'KYC_REQUEST_REUPLOAD',
+  'RELEASE_APPROVE',
+  'RELEASE_REJECT',
+  'RELEASE_REQUEST_CORRECTIONS',
+  'RELEASE_PUBLISH',
+  'RELEASE_METADATA_UPDATE',
+  'USER_SUSPEND',
+  'USER_TERMINATE',
+  'USER_REACTIVATE',
+  'SUBSCRIPTION_MANAGE',
+  'PAYMENT_REFUND',
+  'SETTINGS_UPDATE',
+  'AI_SETTINGS_UPDATE',
+  'PROFILE_APPROVE',
+  'PROFILE_REJECT',
+  'PROFILE_REQUEST_CHANGES',
+  'PROMO_REVOKE',
+  'PAYOUT_COMPLETE',
+  'PAYOUT_REJECT'
+]);
+
+function normalizeProfileStatus(status?: string): 'DRAFT' | 'PENDING_REVIEW' | 'UNDER_REVIEW' | 'APPROVED' | 'CHANGES_REQUIRED' | 'REJECTED' {
+  const s = String(status || '').trim().toUpperCase().replace(/\s+/g, '_');
+  if (s === 'APPROVED') return 'APPROVED';
+  if (s === 'SUBMITTED' || s === 'PENDING_REVIEW') return 'PENDING_REVIEW';
+  if (s === 'UNDER_REVIEW') return 'UNDER_REVIEW';
+  if (s === 'CHANGES_REQUESTED' || s === 'CHANGES_REQUIRED') return 'CHANGES_REQUIRED';
+  if (s === 'REJECTED') return 'REJECTED';
+  return 'DRAFT';
+}
+
+function getMainSuperAdminEmail(env: WorkerEnv): string {
+  return (env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+}
+
+async function verifySecretOrPin(plain: string, storedHash: string): Promise<{ valid: boolean; upgradeNeeded: boolean }> {
+  if (!storedHash) return { valid: false, upgradeNeeded: false };
+  if (storedHash.startsWith('pbkdf2_sha256$')) {
+    return { valid: await verifyPbkdf2Password(plain, storedHash), upgradeNeeded: false };
+  }
+  if (storedHash.startsWith('$2a$') || storedHash.startsWith('$2b$') || storedHash.startsWith('$2y$')) {
+    try {
+      const matched = await bcrypt.compare(plain, storedHash);
+      return { valid: matched, upgradeNeeded: matched };
+    } catch {
+      return { valid: false, upgradeNeeded: false };
+    }
+  }
+  return { valid: timingSafeEqualStr(plain, storedHash), upgradeNeeded: true };
+}
+
+function getTimeBuckets(range: string): Array<{ label: string; startMs: number; endMs: number }> {
+  const now = Date.now();
+  const buckets: Array<{ label: string; startMs: number; endMs: number }> = [];
+  if (range === '24h') {
+    for (let i = 5; i >= 0; i--) {
+      const endMs = now - i * 4 * 3600_000;
+      const startMs = endMs - 4 * 3600_000;
+      const d = new Date(endMs);
+      buckets.push({ label: `${String(d.getUTCHours()).padStart(2, '0')}:00`, startMs, endMs });
+    }
+    return buckets;
+  }
+  if (range === '7d') {
+    for (let i = 6; i >= 0; i--) {
+      const endMs = now - i * 86_400_000;
+      const startMs = endMs - 86_400_000;
+      const d = new Date(endMs);
+      buckets.push({ label: d.toISOString().slice(5, 10), startMs, endMs });
+    }
+    return buckets;
+  }
+  if (range === '30d') {
+    for (let i = 5; i >= 0; i--) {
+      const endMs = now - i * 5 * 86_400_000;
+      const startMs = endMs - 5 * 86_400_000;
+      const d = new Date(endMs);
+      buckets.push({ label: d.toISOString().slice(5, 10), startMs, endMs });
+    }
+    return buckets;
+  }
+  // Default: 6m / 1y / all
+  const count = range === '1y' || range === 'all' ? 12 : 6;
+  const nowDate = new Date();
+  for (let i = count - 1; i >= 0; i--) {
+    const start = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() - i, 1));
+    const end = new Date(Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth() - i + 1, 0, 23, 59, 59, 999));
+    const label = `${start.getUTCFullYear()}-${String(start.getUTCMonth() + 1).padStart(2, '0')}`;
+    buckets.push({ label, startMs: start.getTime(), endMs: end.getTime() });
+  }
+  return buckets;
+}
+
+function toCsvCell(val: unknown): string {
+  const str = String(val ?? '');
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function rowsToCsv(headers: string[], rows: Array<Array<unknown>>): string {
+  const head = headers.map(toCsvCell).join(',');
+  const body = rows.map((r) => r.map(toCsvCell).join(',')).join('\n');
+  return `${head}\n${body}`;
+}
+
+interface LivePlatformSnapshot {
+  ok: boolean;
+  error?: string;
+  dataSource: 'postgresql-live';
+  connectionStatus: 'connected';
+  lastSyncedAt: string;
+  latencyMs: number;
+  includeTest: boolean;
+  excludedTestCounts: {
+    users: number;
+    releases: number;
+    orders: number;
+    subscriptions: number;
+  };
+  users: Array<StoredUser & { isTestRecord?: boolean }>;
+  dashboards: Map<string, UserDashboardData>;
+  releases: any[];
+  orders: Array<RazorpayOrderRecord & { isTestRecord?: boolean }>;
+  paidOrders: RazorpayOrderRecord[];
+  pendingOrders: RazorpayOrderRecord[];
+  failedOrders: RazorpayOrderRecord[];
+  refundedOrders: RazorpayOrderRecord[];
+  subscriptions: any[];
+  auditLogs: AuditLog[];
+  aiJobs: any[];
+  aiResults: any[];
+  releaseAppeals: any[];
+  takedownRequests: any[];
+  contactSubmissions: any[];
+  artistFeedbacks: any[];
+}
+
+async function loadLiveSnapshot(
+  sql: SqlDriver,
+  options: { includeTest?: boolean; includeAi?: boolean } = {}
+): Promise<LivePlatformSnapshot> {
+  const includeTest = Boolean(options.includeTest);
+  const started = Date.now();
+
+  const [
+    rawUsers,
+    rawDashboardsList,
+    rawOrders,
+    rawAuditLogs,
+    contacts,
+    feedbacks,
+    aiJobs,
+    aiResults,
+    appeals
+  ] = await Promise.all([
+    dbListUsers(sql),
+    dbListDashboards(sql),
+    dbListOrders(sql),
+    dbListAuditLogs(sql, 500),
+    dbGetPlatformSetting<any[]>(sql, 'contact_submissions'),
+    dbGetPlatformSetting<any[]>(sql, 'artist_feedbacks'),
+    options.includeAi ? dbListAiJobs(sql, 200) : Promise.resolve([]),
+    options.includeAi ? dbListAiResults(sql, 200) : Promise.resolve([]),
+    options.includeAi ? dbListAppeals(sql) : Promise.resolve([])
+  ]);
+
+  const dashboardsMap = new Map<string, UserDashboardData>();
+  for (const row of rawDashboardsList) {
+    dashboardsMap.set(row.userId, row.data);
+  }
+
+  const testUserIds = new Set<string>();
+  const nonAdminUsers: StoredUser[] = [];
+  for (const u of rawUsers) {
+    if (isTestOrDemoUser(u)) testUserIds.add(u.id);
+    if (u.role !== 'SUPER_ADMIN') nonAdminUsers.push(u);
+  }
+
+  const excludedTestUsers = nonAdminUsers.filter((u) => isTestOrDemoUser(u));
+  const users = includeTest ? nonAdminUsers : nonAdminUsers.filter((u) => !isTestOrDemoUser(u));
+  const userLookup = new Map(rawUsers.map((u) => [u.id, u]));
+
+  const allReleases: any[] = [];
+  const takedownRequests: any[] = [];
+  let excludedReleases = 0;
+
+  for (const u of nonAdminUsers) {
+    const isTestU = isTestOrDemoUser(u);
+    const dash = dashboardsMap.get(u.id);
+    for (const rel of dash?.releases || []) {
+      const enriched = {
+        ...rel,
+        ownerId: u.id,
+        ownerName: u.fullName,
+        ownerEmail: u.email,
+        isTestRecord: isTestU
+      };
+      if (!includeTest && isTestU) {
+        excludedReleases++;
+      } else {
+        allReleases.push(enriched);
+      }
+      if (rel.status === 'Takedown Requested') {
+        if (includeTest || !isTestU) takedownRequests.push(enriched);
+      }
+    }
+    for (const req of dash?.requests || []) {
+      if (req.type === 'Takedown') {
+        if (includeTest || !isTestU) {
+          takedownRequests.push({
+            id: req.id,
+            title: req.details,
+            ownerEmail: u.email,
+            ownerName: u.fullName,
+            status: req.status,
+            submittedAt: req.date
+          });
+        }
+      }
+    }
+  }
+
+  let excludedOrders = 0;
+  const orders: Array<RazorpayOrderRecord & { isTestRecord?: boolean }> = [];
+  for (const o of rawOrders) {
+    const isTestO = isTestOrDemoOrder(o, testUserIds);
+    if (!includeTest && isTestO) {
+      excludedOrders++;
+    } else {
+      orders.push({ ...o, isTestRecord: isTestO });
+    }
+  }
+
+  let excludedSubs = 0;
+  const subscriptions: any[] = [];
+  for (const u of nonAdminUsers) {
+    const dash = dashboardsMap.get(u.id);
+    if (dash?.subscription) {
+      const isTestU = isTestOrDemoUser(u);
+      if (!includeTest && isTestU) {
+        excludedSubs++;
+      } else {
+        subscriptions.push({
+          ...dash.subscription,
+          userId: u.id,
+          userName: u.fullName,
+          userEmail: u.email,
+          isTestRecord: isTestU
+        });
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    dataSource: 'postgresql-live',
+    connectionStatus: 'connected',
+    lastSyncedAt: new Date().toISOString(),
+    latencyMs: Date.now() - started,
+    includeTest,
+    excludedTestCounts: {
+      users: excludedTestUsers.length,
+      releases: excludedReleases,
+      orders: excludedOrders,
+      subscriptions: excludedSubs
+    },
+    users: users.map((u) => ({ ...u, isTestRecord: isTestOrDemoUser(u) || testUserIds.has(u.id) || userLookup.get(u.id)?.isTestUser })),
+    dashboards: dashboardsMap,
+    releases: allReleases,
+    orders,
+    paidOrders: orders.filter((o) => o.status === 'paid'),
+    pendingOrders: orders.filter((o) => o.status === 'created'),
+    failedOrders: orders.filter((o) => o.status === 'failed' || o.status === 'cancelled'),
+    refundedOrders: orders.filter((o) => o.status === 'refunded'),
+    subscriptions,
+    auditLogs: rawAuditLogs,
+    aiJobs,
+    aiResults,
+    releaseAppeals: appeals,
+    takedownRequests,
+    contactSubmissions: Array.isArray(contacts) ? contacts : [],
+    artistFeedbacks: Array.isArray(feedbacks) ? feedbacks : []
+  };
+}
+
+async function buildPlatformIntelligence(
+  env: WorkerEnv,
+  sql: SqlDriver,
+  snapshot: LivePlatformSnapshot
+) {
+  const emailDiag = getSafeEmailDiagnostics(env);
+  const settings = await dbGetPlatformSettings(sql);
+  const aiSettings = await dbGetAiSettings(sql);
+  const approvals = await dbListApprovalRequests(sql);
+
+  const hasRazorpayKeys = Boolean(env.RAZORPAY_KEY_ID?.trim() && env.RAZORPAY_KEY_SECRET?.trim());
+  const hasGeminiKey = Boolean(env.GEMINI_API_KEY?.trim());
+  const hasAcoustIdKey = Boolean(env.ACOUSTID_API_KEY?.trim());
+
+  const completed = [
+    'Super Admin Command Center RBAC & Executive Session Guard',
+    'Creator Onboarding Pipeline & 5-Step Distribution Submission',
+    'Verified Financial Ledger & DSP Statement Governance'
+  ];
+  const working: string[] = [
+    `Neon PostgreSQL Serverless Connected (${snapshot.latencyMs}ms latency)`,
+    `Media Storage Provider Active: ${getStorageProviderName(env).toUpperCase()}`
+  ];
+  const notWorking: string[] = [];
+  const pending: string[] = [];
+  const needsConfiguration: string[] = [];
+  const immediateAttention: string[] = [];
+  const nextSteps: Array<{
+    id: string;
+    order: number;
+    category: string;
+    title: string;
+    actualStatus: string;
+    technicalExplanation: string;
+    severity: 'critical' | 'high' | 'medium' | 'info';
+    recommendedSolution: string;
+    requiredPermissions: string;
+    ownerApprovalRequired: boolean;
+    suggestedActionType?: string;
+    targetId?: string;
+  }> = [];
+
+  let orderCounter = 1;
+
+  if (emailDiag.configured && emailDiag.validHttpsUrl) {
+    working.push('Google Apps Script Email OTP Relay configured');
+  } else {
+    notWorking.push('Transactional Email OTP Relay (GOOGLE_SCRIPT_URL / GOOGLE_SCRIPT_SECRET incomplete)');
+    immediateAttention.push('Artist signup, login 2FA, and password reset OTP emails cannot send until Apps Script secrets are set.');
+    nextSteps.push({
+      id: 'email_relay_config',
+      order: orderCounter++,
+      category: 'Email & Auth',
+      title: 'Configure Valid Google Apps Script Email Relay',
+      actualStatus: 'NOT_CONFIGURED',
+      technicalExplanation: 'Production OTP delivery requires GOOGLE_SCRIPT_URL (https://...) and GOOGLE_SCRIPT_SECRET.',
+      severity: 'critical',
+      recommendedSolution: 'Set GOOGLE_SCRIPT_URL and GOOGLE_SCRIPT_SECRET via Wrangler secrets and test in Settings.',
+      requiredPermissions: 'Environment Owner / Super Admin',
+      ownerApprovalRequired: false
+    });
+  }
+
+  if (hasRazorpayKeys && settings.paymentSettings.razorpayEnabled) {
+    working.push('Razorpay Server-Side Payment Gateway Keys Configured');
+  } else {
+    needsConfiguration.push('Razorpay Gateway Keys (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) not configured or disabled');
+    nextSteps.push({
+      id: 'razorpay_config',
+      order: orderCounter++,
+      category: 'Payments',
+      title: 'Configure Live Razorpay API Credentials',
+      actualStatus: hasRazorpayKeys ? 'DISABLED_IN_SETTINGS' : 'KEYS_NOT_CONFIGURED',
+      technicalExplanation: 'Paid checkouts and webhook HMAC validation require RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.',
+      severity: 'high',
+      recommendedSolution: 'Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET secrets and enable Razorpay in Payment Settings.',
+      requiredPermissions: 'Super Admin + Environment Owner',
+      ownerApprovalRequired: true,
+      suggestedActionType: 'SETTINGS_UPDATE'
+    });
+  }
+
+  if (hasGeminiKey) {
+    working.push(`Gemini API Configured (${aiSettings.geminiModel || 'gemini-2.5-flash'})`);
+  } else {
+    needsConfiguration.push('GEMINI_API_KEY missing — AI compliance and executive assistant run in deterministic mode');
+    nextSteps.push({
+      id: 'gemini_config',
+      order: orderCounter++,
+      category: 'AI Services',
+      title: 'Add GEMINI_API_KEY for Live AI Intelligence',
+      actualStatus: 'NOT_CONFIGURED',
+      technicalExplanation: 'Server-side Gemini API calls require GEMINI_API_KEY in Cloudflare Worker secrets.',
+      severity: 'medium',
+      recommendedSolution: 'Configure GEMINI_API_KEY via `wrangler secret put GEMINI_API_KEY`.',
+      requiredPermissions: 'Environment Owner',
+      ownerApprovalRequired: false
+    });
+  }
+
+  if (hasAcoustIdKey) {
+    working.push('AcoustID Audio Fingerprint Lookup Key Configured');
+  } else {
+    needsConfiguration.push('ACOUSTID_API_KEY missing + native ffmpeg/fpcalc binaries unavailable in Cloudflare Workers isolate');
+  }
+
+  const pendingKycs = snapshot.users.filter((u) => u.kyc?.status === 'Pending');
+  if (pendingKycs.length > 0) {
+    pending.push(`${pendingKycs.length} artist KYC submission(s) awaiting manual review`);
+    nextSteps.push({
+      id: 'pending_kyc',
+      order: orderCounter++,
+      category: 'KYC Verification',
+      title: `Review ${pendingKycs.length} Pending KYC Submission(s)`,
+      actualStatus: `${pendingKycs.length} PENDING`,
+      technicalExplanation: 'Artists require explicit KYC approval before unlocking payouts and protected distribution flows.',
+      severity: 'high',
+      recommendedSolution: 'Inspect KYC documents under User Management and approve/reject via Owner Approval.',
+      requiredPermissions: 'SUPER_ADMIN',
+      ownerApprovalRequired: true,
+      suggestedActionType: 'KYC_APPROVE',
+      targetId: pendingKycs[0].id
+    });
+  }
+
+  const pendingReleases = snapshot.releases.filter((r) => r.status === 'Submitted' || r.status === 'Under Review');
+  if (pendingReleases.length > 0) {
+    pending.push(`${pendingReleases.length} release submission(s) waiting in Review Queue`);
+    nextSteps.push({
+      id: 'pending_releases',
+      order: orderCounter++,
+      category: 'Release Operations',
+      title: `Review ${pendingReleases.length} Pending Music Release(s)`,
+      actualStatus: `${pendingReleases.length} PENDING_REVIEW`,
+      technicalExplanation: 'Submitted releases await metadata and compliance approval.',
+      severity: 'high',
+      recommendedSolution: 'Review metadata and AI compliance scores before approving.',
+      requiredPermissions: 'SUPER_ADMIN',
+      ownerApprovalRequired: true,
+      suggestedActionType: 'RELEASE_APPROVE',
+      targetId: pendingReleases[0].id
+    });
+  }
+
+  const highRiskAi = snapshot.aiResults.filter((r) => r.riskScore >= 65 || r.decision === 'rejected');
+  if (highRiskAi.length > 0) {
+    immediateAttention.push(`${highRiskAi.length} HIGH-RISK copyright/metadata AI alert(s) flagged.`);
+  }
+
+  const pendingApprovals = approvals.filter((a) => a.status === 'PENDING' || a.status === 'PENDING_OWNER_APPROVAL');
+  if (pendingApprovals.length > 0) {
+    immediateAttention.push(`${pendingApprovals.length} proposed action(s) awaiting explicit Owner Approval.`);
+  }
+
+  if (settings.maintenanceMode) {
+    immediateAttention.push('Maintenance Mode is currently ENABLED globally.');
+  }
+
+  if (nextSteps.length === 0) {
+    nextSteps.push({
+      id: 'all_clear',
+      order: 1,
+      category: 'Operations',
+      title: 'All Platform Subsystems & Operational Queues Clear',
+      actualStatus: 'HEALTHY',
+      technicalExplanation: 'No pending KYC verifications, release backlogs, or critical failures detected in Neon PostgreSQL.',
+      severity: 'info',
+      recommendedSolution: 'Monitor Executive Reports and Audit Logs as creator activity grows.',
+      requiredPermissions: 'SUPER_ADMIN',
+      ownerApprovalRequired: false
+    });
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    dataSource: snapshot.dataSource,
+    connectionStatus: snapshot.connectionStatus,
+    counts: {
+      completed: completed.length,
+      working: working.length,
+      notWorking: notWorking.length,
+      pending: pending.length,
+      needsConfiguration: needsConfiguration.length,
+      immediateAttention: immediateAttention.length
+    },
+    completed,
+    working,
+    notWorking,
+    pending,
+    needsConfiguration,
+    immediateAttention,
+    nextSteps
+  };
+}
+
+// ==================== 1. BOOTSTRAP & AUTHENTICATION ====================
+
+superAdminRoutes.post('/api/super-admin/bootstrap', authIpRateLimiter, async (c) => {
+  const configuredSecret = (c.env.SUPER_ADMIN_BOOTSTRAP_SECRET || '').trim();
+  if (!configuredSecret) {
+    return c.json({ error: 'Super Admin bootstrap is not configured on this server.' }, 503);
+  }
+
+  const { bootstrapSecret, email, password, fullName } = await parseJsonBody<{
+    bootstrapSecret?: string;
+    email?: string;
+    password?: string;
+    fullName?: string;
+  }>(c);
+  if (!bootstrapSecret || !timingSafeEqualStr(String(bootstrapSecret).trim(), configuredSecret)) {
+    return c.json({ error: 'Invalid bootstrap authorization secret.' }, 403);
+  }
+
+  const cleanEmail = (email || getMainSuperAdminEmail(c.env)).trim().toLowerCase();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return c.json({ error: 'Valid Super Admin email is required.' }, 400);
+  }
+  if (!password || password.length < 10) {
+    return c.json({ error: 'Super Admin password must be at least 10 characters.' }, 400);
+  }
+
+  const sql = c.get('sql');
+  const existing = await dbGetUserByEmail(sql, cleanEmail);
+  const user: StoredUser = existing
+    ? {
+        ...existing,
+        fullName: fullName?.trim() || existing.fullName || 'Rudraatma Super Admin',
+        passwordHash: await hashPassword(password),
+        role: 'SUPER_ADMIN',
+        isActive: true,
+        accountStatus: 'active'
+      }
+    : {
+        id: 'usr_sa_' + randomHex(4),
+        fullName: fullName?.trim() || 'Rudraatma Super Admin',
+        email: cleanEmail,
+        country: 'India',
+        passwordHash: await hashPassword(password),
+        role: 'SUPER_ADMIN',
+        isActive: true,
+        accountStatus: 'active',
+        createdAt: new Date().toISOString()
+      };
+
+  await dbUpsertUser(sql, user);
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now(),
+    actorEmail: cleanEmail,
+    actorRole: 'SUPER_ADMIN',
+    action: 'SUPER_ADMIN_BOOTSTRAPPED',
+    entityType: 'user',
+    entityId: user.id,
+    details: `Bootstrapped Super Admin credentials for ${cleanEmail}.`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({ success: true, user: sanitizeUserForClient(user) });
+});
+
+superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => {
+  const { email, password, twoFactorPin } = await parseJsonBody<{
+    email?: string;
+    password?: string;
+    twoFactorPin?: string;
+  }>(c);
+  if (!email || !password) {
+    return c.json({ error: 'Email and password are required.' }, 400);
+  }
+
+  const sql = c.get('sql');
+  await bootstrapSuperAdminIfNeeded(sql, c.env);
+
+  const cleanEmail = email.trim().toLowerCase();
+  const attempt = await dbGetLoginAttempt(sql, cleanEmail);
+  if (attempt && attempt.lockedUntil > Date.now()) {
+    const mins = Math.ceil((attempt.lockedUntil - Date.now()) / 60_000);
+    return c.json({ error: `Account locked due to repeated failed attempts. Retry in ${mins} minute(s).` }, 423);
+  }
+
+  const [user, settings] = await Promise.all([dbGetUserByEmail(sql, cleanEmail), dbGetPlatformSettings(sql)]);
+  if (!user || user.role !== 'SUPER_ADMIN') {
+    const count = (attempt?.count || 0) + 1;
+    await dbSaveLoginAttempt(sql, cleanEmail, {
+      count,
+      lockedUntil: count >= LOGIN_LOCK_MAX ? Date.now() + LOGIN_LOCK_DURATION_MS : 0,
+      lastAttempt: Date.now()
+    });
+    await dbSaveAuditLog(sql, {
+      id: 'aud_' + Date.now(),
+      actorEmail: cleanEmail,
+      actorRole: 'ANONYMOUS',
+      action: 'SUPER_ADMIN_LOGIN_FAILED',
+      entityType: 'security',
+      entityId: cleanEmail,
+      details: `Unauthorized Super Admin login attempt for ${cleanEmail} from IP ${getClientIp(c.req.raw)}.`,
+      timestamp: new Date().toISOString()
+    });
+    return c.json({ error: 'Invalid Super Admin credentials.' }, 401);
+  }
+
+  const pwRes = await verifyAndUpgradePassword(user, password, c.env, (u) => dbUpsertUser(sql, u), c.get('fetcher'));
+  if (!pwRes.valid) {
+    const count = (attempt?.count || 0) + 1;
+    await dbSaveLoginAttempt(sql, cleanEmail, {
+      count,
+      lockedUntil: count >= LOGIN_LOCK_MAX ? Date.now() + LOGIN_LOCK_DURATION_MS : 0,
+      lastAttempt: Date.now()
+    });
+    await dbSaveAuditLog(sql, {
+      id: 'aud_' + Date.now(),
+      actorEmail: cleanEmail,
+      actorRole: 'SUPER_ADMIN',
+      action: 'SUPER_ADMIN_LOGIN_FAILED',
+      entityType: 'security',
+      entityId: user.id,
+      details: `Invalid Super Admin password attempt for ${cleanEmail} from IP ${getClientIp(c.req.raw)}.`,
+      timestamp: new Date().toISOString()
+    });
+    return c.json({ error: pwRes.cpuLimitNote || 'Invalid Super Admin credentials.' }, 401);
+  }
+
+  if (settings.adminTwoFactorEnabled && settings.adminTotpPinHash) {
+    if (!twoFactorPin) {
+      return c.json({ error: 'Two-Factor Security PIN required.', requires2FA: true }, 403);
+    }
+    const pinRes = await verifySecretOrPin(String(twoFactorPin).trim(), settings.adminTotpPinHash);
+    if (!pinRes.valid) {
+      await dbSaveAuditLog(sql, {
+        id: 'aud_' + Date.now(),
+        actorEmail: cleanEmail,
+        actorRole: 'SUPER_ADMIN',
+        action: 'SUPER_ADMIN_2FA_FAILED',
+        entityType: 'security',
+        entityId: user.id,
+        details: `Invalid 2FA PIN entered during Super Admin login from IP ${getClientIp(c.req.raw)}.`,
+        timestamp: new Date().toISOString()
+      });
+      return c.json({ error: 'Invalid 2FA Security PIN.' }, 401);
+    }
+    if (pinRes.upgradeNeeded) {
+      settings.adminTotpPinHash = await hashPassword(String(twoFactorPin).trim());
+      await dbSavePlatformSetting(sql, 'platform_settings', settings);
+    }
+  }
+
+  await dbDeleteLoginAttempt(sql, cleanEmail);
+
+  const now = Date.now();
+  const token = 'sa_' + randomHex(32);
+  const session: Session = {
+    token,
+    userId: user.id,
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt: now + SESSION_IDLE_TIMEOUT_MS
+  };
+  await dbSaveSession(sql, session);
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now(),
+    actorEmail: cleanEmail,
+    actorRole: 'SUPER_ADMIN',
+    action: 'SUPER_ADMIN_LOGIN',
+    entityType: 'session',
+    entityId: user.id,
+    details: `Super Admin authenticated from IP ${getClientIp(c.req.raw)}.`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({
+    success: true,
+    token,
+    user: sanitizeUserForClient(user),
+    session: {
+      expiresAt: session.expiresAt,
+      createdAt: session.createdAt,
+      idleTimeoutMinutes: Math.round(SESSION_IDLE_TIMEOUT_MS / 60_000)
+    }
+  });
+});
+
+// ==================== 2. EMAIL DIAGNOSTICS & PREVIEW ====================
+
+superAdminRoutes.post('/api/super-admin/test-smtp', requireSuperAdmin, async (c) => {
+  const diag = getSafeEmailDiagnostics(c.env);
+  const cfg = resolveAppsScriptEmailConfig(c.env);
+  if (!cfg.configured) {
+    return c.json(
+      {
+        connected: false,
+        ...diag,
+        error: `Email relay not configured (missing: ${cfg.missingVars.join(', ')}).`
+      },
+      503
+    );
+  }
+
+  try {
+    const fetcher = c.get('fetcher');
+    const res = await fetcher(cfg.url, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ secret: cfg.secret, type: 'healthcheck', action: 'ping' })
+    });
+    const text = await res.text().catch(() => '');
+    let parsed: any = null;
+    try {
+      parsed = text ? JSON.parse(text) : null;
+    } catch {
+      parsed = null;
+    }
+    const connected = res.ok && (parsed === null || parsed.success !== false);
+    return c.json(
+      {
+        connected,
+        status: res.status,
+        ...diag,
+        error: connected ? undefined : `Apps Script healthcheck returned HTTP ${res.status}`
+      },
+      connected ? 200 : 502
+    );
+  } catch (err: any) {
+    return c.json(
+      {
+        connected: false,
+        ...diag,
+        error: err?.message || 'Apps Script relay unreachable'
+      },
+      502
+    );
+  }
+});
+
+superAdminRoutes.post('/api/super-admin/otp-email-preview', requireSuperAdmin, async (c) => {
+  const { otp = '482910', purpose = 'signup', recipientEmail } = await parseJsonBody<{
+    otp?: string;
+    purpose?: 'signup' | 'login' | 'reset';
+    recipientEmail?: string;
+  }>(c);
+  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatma-music.workers.dev').trim().replace(/\/+$/, '');
+  const rendered = buildOtpEmailTemplate({
+    otp: String(otp),
+    purpose: purpose === 'login' || purpose === 'reset' ? purpose : 'signup',
+    websiteUrl
+  });
+  return c.json({
+    success: true,
+    recipientEmail: recipientEmail || 'artist@example.com',
+    ...rendered,
+    diagnostics: getSafeEmailDiagnostics(c.env)
+  });
+});
+
+// ==================== 3. OVERVIEW, ANALYTICS & INTELLIGENCE ====================
+
+superAdminRoutes.get('/api/super-admin/overview', requireSuperAdmin, async (c) => {
+  const includeTest = c.req.query('includeTest') === 'true';
+  const range = c.req.query('range') || '6m';
+  const sql = c.get('sql');
+
+  const snapshot = await loadLiveSnapshot(sql, { includeTest, includeAi: true });
+  const allUsers = snapshot.users;
+  const allReleases = snapshot.releases;
+  const orders = snapshot.orders;
+  const successfulOrders = snapshot.paidOrders;
+
+  const totalRevenue = successfulOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
+  const activeSubs = snapshot.subscriptions.filter((s) => s.status === 'active').length;
+
+  let openTicketsCount = snapshot.contactSubmissions.filter((x) => (x.status || 'Open') !== 'Resolved').length;
+  for (const u of allUsers) {
+    const dash = snapshot.dashboards.get(u.id);
+    openTicketsCount += (dash?.tickets || []).filter((t) => t.status !== 'Resolved').length;
+  }
+
+  const kpis = {
+    totalUsers: allUsers.length,
+    activeUsers: allUsers.filter((u) => (u.accountStatus || 'active') === 'active' && u.isActive).length,
+    suspendedUsers: allUsers.filter((u) => u.accountStatus === 'suspended').length,
+    terminatedUsers: allUsers.filter((u) => u.accountStatus === 'terminated').length,
+    pendingKyc: allUsers.filter((u) => u.kyc?.status === 'Pending').length,
+    approvedKyc: allUsers.filter((u) => u.kyc?.status === 'Approved').length,
+    totalReleases: allReleases.length,
+    draftReleases: allReleases.filter((r) => r.status === 'Draft').length,
+    pendingReleaseReviews: allReleases.filter((r) => r.status === 'Submitted' || r.status === 'Under Review').length,
+    approvedReleases: allReleases.filter((r) => r.status === 'Approved').length,
+    publishedReleases: allReleases.filter((r) => ['Live', 'Published', 'Delivered', 'Distributed'].includes(r.status)).length,
+    rejectedReleases: allReleases.filter((r) => r.status === 'Rejected' || r.status === 'Action Required' || r.status === 'Changes Requested').length,
+    takedownRequestsCount: snapshot.takedownRequests.length,
+    totalOrders: orders.length,
+    paidOrdersCount: successfulOrders.length,
+    pendingOrdersCount: snapshot.pendingOrders.length,
+    failedOrdersCount: snapshot.failedOrders.length,
+    refundedOrdersCount: snapshot.refundedOrders.length,
+    totalRevenue,
+    activeSubscriptions: activeSubs,
+    openTickets: openTicketsCount,
+    totalFeedbacks: snapshot.artistFeedbacks.length
+  };
+
+  const buckets = getTimeBuckets(range);
+  const userGrowth = buckets.map((b) => {
+    const newUsers = allUsers.filter((u) => {
+      const ts = new Date(u.createdAt || 0).getTime();
+      return ts >= b.startMs && ts <= b.endMs;
+    }).length;
+    const totalUsersToDate = allUsers.filter((u) => new Date(u.createdAt || 0).getTime() <= b.endMs).length;
+    return { month: b.label, newUsers, totalUsers: totalUsersToDate };
+  });
+
+  const revenueTrend = buckets.map((b) => {
+    const bucketOrders = successfulOrders.filter((o) => {
+      const ts = new Date(o.paidAt || o.createdAt || 0).getTime();
+      return ts >= b.startMs && ts <= b.endMs;
+    });
+    const revenue = bucketOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
+    const releases = allReleases.filter((r) => {
+      const ts = new Date(r.submittedAt || r.releaseDate || 0).getTime();
+      return ts >= b.startMs && ts <= b.endMs;
+    }).length;
+    return { month: b.label, revenue, orders: bucketOrders.length, releases };
+  });
+
+  const releaseStatusBreakdown = [
+    { name: 'Published / Live', value: kpis.publishedReleases, color: '#10b981' },
+    { name: 'Approved', value: kpis.approvedReleases, color: '#d4af37' },
+    { name: 'Pending Review', value: kpis.pendingReleaseReviews, color: '#f59e0b' },
+    { name: 'Rejected / Action Req', value: kpis.rejectedReleases, color: '#ef4444' },
+    { name: 'Draft', value: kpis.draftReleases, color: '#64748b' }
+  ];
+
+  const platformActivity = buckets.map((b) => {
+    const adminActions = snapshot.auditLogs.filter((l) => {
+      const ts = new Date(l.timestamp || 0).getTime();
+      return ts >= b.startMs && ts <= b.endMs;
+    }).length;
+    const releases = allReleases.filter((r) => {
+      const ts = new Date(r.submittedAt || r.releaseDate || 0).getTime();
+      return ts >= b.startMs && ts <= b.endMs;
+    }).length;
+    const payments = successfulOrders.filter((o) => {
+      const ts = new Date(o.paidAt || o.createdAt || 0).getTime();
+      return ts >= b.startMs && ts <= b.endMs;
+    }).length;
+    return { day: b.label, adminActions, releases, payments };
+  });
+
+  const topContent = allReleases
+    .map((r) => ({
+      id: r.id,
+      title: r.title,
+      artist: r.artist,
+      type: r.type || 'Single',
+      status: r.status,
+      tracksCount: Array.isArray(r.tracks) ? r.tracks.length : 1,
+      streams: Number(r.streams || r.totalStreams || 0),
+      submittedAt: r.submittedAt || r.releaseDate || ''
+    }))
+    .sort((a, b) => b.streams - a.streams || new Date(b.submittedAt || 0).getTime() - new Date(a.submittedAt || 0).getTime())
+    .slice(0, 6);
+
+  const recentActivity = [
+    ...allUsers.map((u) => ({
+      id: `act_u_${u.id}`,
+      kind: 'user' as const,
+      title: `Artist registered: ${u.fullName}`,
+      subtitle: `${u.email} · ${u.country || 'India'}`,
+      timestamp: u.createdAt
+    })),
+    ...allReleases.map((r) => ({
+      id: `act_r_${r.id}`,
+      kind: 'release' as const,
+      title: `Release ${r.status}: ${r.title}`,
+      subtitle: `${r.artist} · ${r.ownerEmail || ''}`,
+      timestamp: r.lastReviewedAt || r.submittedAt || r.releaseDate || new Date().toISOString()
+    })),
+    ...orders.map((o) => ({
+      id: `act_o_${o.orderId}`,
+      kind: 'payment' as const,
+      title: `Order ${o.status}: ₹${Number(o.amount || 0).toLocaleString('en-IN')}`,
+      subtitle: `${o.planName || o.planId} · ${o.userEmail || ''}`,
+      timestamp: o.paidAt || o.createdAt
+    })),
+    ...snapshot.auditLogs.slice(0, 20).map((l) => ({
+      id: `act_a_${l.id}`,
+      kind: 'audit' as const,
+      title: l.action,
+      subtitle: `${l.actorEmail} · ${l.details}`,
+      timestamp: l.timestamp
+    }))
+  ]
+    .filter((item) => item.timestamp)
+    .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+    .slice(0, 10);
+
+  return c.json({
+    dataUnavailable: false,
+    range,
+    kpis,
+    charts: { userGrowth, revenueTrend, releaseStatusBreakdown, platformActivity },
+    topContent,
+    recentActivity,
+    _integrity: {
+      dataSource: snapshot.dataSource,
+      connectionStatus: snapshot.connectionStatus,
+      lastSyncedAt: snapshot.lastSyncedAt,
+      latencyMs: snapshot.latencyMs,
+      includeTest: snapshot.includeTest,
+      excludedTestCounts: snapshot.excludedTestCounts
+    }
+  });
+});
+
+superAdminRoutes.get('/api/super-admin/session', requireSuperAdmin, async (c) => {
+  const resolved = await resolveAuthenticatedSession(c);
+  if (!resolved) return c.json({ error: 'Authentication required.' }, 401);
+  const { user, session } = resolved;
+  const settings = await dbGetPlatformSettings(c.get('sql'));
+
+  return c.json({
+    session: {
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+      tokenPrefix: session.token.slice(0, 12) + '...',
+      loginAt: session.createdAt ? new Date(session.createdAt).toISOString() : new Date().toISOString(),
+      lastActivityAt: session.lastSeenAt ? new Date(session.lastSeenAt).toISOString() : new Date().toISOString(),
+      expiresAt: new Date(session.expiresAt).toISOString(),
+      idleTimeoutMinutes: Math.round(SESSION_IDLE_TIMEOUT_MS / 60_000),
+      twoFactorEnabled: Boolean(settings.adminTwoFactorEnabled && settings.adminTotpPinHash),
+      ip: getClientIp(c.req.raw)
+    }
+  });
+});
+
+superAdminRoutes.get('/api/super-admin/intelligence', requireSuperAdmin, async (c) => {
+  const includeTest = c.req.query('includeTest') === 'true';
+  const sql = c.get('sql');
+  const snapshot = await loadLiveSnapshot(sql, { includeTest, includeAi: true });
+  const intelligence = await buildPlatformIntelligence(c.env, sql, snapshot);
+
+  return c.json({
+    dataUnavailable: false,
+    intelligence,
+    integrity: {
+      dataSource: snapshot.dataSource,
+      connectionStatus: snapshot.connectionStatus,
+      lastSyncedAt: snapshot.lastSyncedAt,
+      latencyMs: snapshot.latencyMs,
+      excludedTestCounts: snapshot.excludedTestCounts
+    }
+  });
+});
+
+// ==================== 4. USERS & KYC MANAGEMENT ====================
+
+superAdminRoutes.get('/api/super-admin/users', requireSuperAdmin, async (c) => {
+  const q = String(c.req.query('q') || '').trim().toLowerCase();
+  const statusFilter = String(c.req.query('status') || 'all').toLowerCase();
+  const kycFilter = String(c.req.query('kyc') || 'all').toLowerCase();
+  const dateFrom = String(c.req.query('dateFrom') || '').trim();
+  const dateTo = String(c.req.query('dateTo') || '').trim();
+  const includeTest = c.req.query('includeTest') === 'true';
+
+  const snapshot = await loadLiveSnapshot(c.get('sql'), { includeTest });
+
+  const list = snapshot.users
+    .map((u) => {
+      const dash = snapshot.dashboards.get(u.id);
+      const orders = snapshot.orders.filter((o) => o.userId === u.id);
+      const completion = computeArtistProfileCompletion(u.artistProfile);
+      return {
+        id: u.id,
+        fullName: u.fullName,
+        email: u.email,
+        country: u.country,
+        role: u.role,
+        isActive: u.isActive,
+        isTestRecord: Boolean(u.isTestRecord || isTestOrDemoUser(u)),
+        accountStatus: u.accountStatus || 'active',
+        statusReason: u.statusReason || '',
+        createdAt: u.createdAt,
+        selectedPlanId: u.selectedPlanId,
+        profileCompletion: completion.percent,
+        kycStatus: u.kyc?.status || 'Not Submitted',
+        servicesUnlocked: Boolean(u.kyc?.servicesUnlocked),
+        releasesCount: dash?.releases?.length || 0,
+        subscriptionStatus: dash?.subscription?.status || 'none',
+        planName: dash?.subscription?.planName || 'None',
+        totalSpent: orders.filter((o) => o.status === 'paid').reduce((s, o) => s + Number(o.amount || 0), 0),
+        paymentsCount: orders.length
+      };
+    })
+    .filter((u) => {
+      if (q && !u.fullName.toLowerCase().includes(q) && !u.email.toLowerCase().includes(q) && !u.id.toLowerCase().includes(q)) {
+        return false;
+      }
+      if (statusFilter !== 'all' && u.accountStatus !== statusFilter) return false;
+      if (kycFilter !== 'all' && u.kycStatus.toLowerCase() !== kycFilter) return false;
+      if (dateFrom && u.createdAt.slice(0, 10) < dateFrom) return false;
+      if (dateTo && u.createdAt.slice(0, 10) > dateTo) return false;
+      return true;
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  return c.json({
+    users: list,
+    total: list.length,
+    _integrity: {
+      dataSource: snapshot.dataSource,
+      connectionStatus: snapshot.connectionStatus,
+      lastSyncedAt: snapshot.lastSyncedAt,
+      excludedTestCounts: snapshot.excludedTestCounts
+    }
+  });
+});
+
+superAdminRoutes.get('/api/super-admin/users/:userId', requireSuperAdmin, async (c) => {
+  const sql = c.get('sql');
+  const target = await dbGetUserById(sql, c.req.param('userId'));
+  if (!target) return c.json({ error: 'User not found.' }, 404);
+
+  const [dash, orders, allLogs] = await Promise.all([
+    dbGetDashboard(sql, target),
+    dbListOrders(sql, target.id),
+    dbListAuditLogs(sql, 200)
+  ]);
+  const activity = allLogs.filter((l) => l.actorEmail === target.email || l.entityId === target.id).slice(0, 40);
+  const completion = computeArtistProfileCompletion(target.artistProfile);
+
+  return c.json({
+    user: {
+      id: target.id,
+      fullName: target.fullName,
+      email: target.email,
+      country: target.country,
+      role: target.role,
+      isActive: target.isActive,
+      accountStatus: target.accountStatus || 'active',
+      statusReason: target.statusReason || '',
+      createdAt: target.createdAt,
+      selectedPlanId: target.selectedPlanId,
+      profileCompletion: completion.percent,
+      kyc: target.kyc || null
+    },
+    subscription: dash.subscription || null,
+    releases: dash.releases || [],
+    payments: orders,
+    transactions: dash.transactions || [],
+    tickets: dash.tickets || [],
+    activity
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/users/:userId/status', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const target = await dbGetUserById(sql, c.req.param('userId'));
+  if (!target) return c.json({ error: 'User not found.' }, 404);
+
+  if (target.email === getMainSuperAdminEmail(c.env) || target.role === 'SUPER_ADMIN') {
+    return c.json({ error: 'Main Super Admin account is protected and cannot be suspended or terminated.' }, 403);
+  }
+
+  const { action, reason, forceReactivate } = await parseJsonBody<{
+    action?: string;
+    reason?: string;
+    forceReactivate?: boolean;
+  }>(c);
+  if (!action || !['suspend', 'reactivate', 'terminate'].includes(action)) {
+    return c.json({ error: 'Invalid status action. Must be suspend, reactivate, or terminate.' }, 400);
+  }
+  if ((action === 'suspend' || action === 'terminate') && (!reason || !String(reason).trim())) {
+    return c.json({ error: 'A mandatory reason is required to suspend or terminate an account.' }, 400);
+  }
+
+  const previousStatus = target.accountStatus || 'active';
+  if (action === 'suspend') {
+    target.accountStatus = 'suspended';
+    target.statusReason = String(reason).trim();
+    await dbDeleteUserSessions(sql, target.id);
+  } else if (action === 'terminate') {
+    target.accountStatus = 'terminated';
+    target.statusReason = String(reason).trim();
+    await dbDeleteUserSessions(sql, target.id);
+  } else {
+    if (previousStatus === 'terminated' && !forceReactivate) {
+      return c.json({ error: 'Terminated accounts require explicit confirmation to restore.' }, 400);
+    }
+    target.accountStatus = 'active';
+    target.statusReason = String(reason || 'Reactivated by Super Admin').trim();
+  }
+
+  await dbUpsertUser(sql, target);
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now(),
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: `USER_${action.toUpperCase()}`,
+    entityType: 'user',
+    entityId: target.id,
+    details: `Changed account ${target.email} from ${previousStatus} to ${target.accountStatus}. Reason: ${target.statusReason}`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({
+    success: true,
+    accountStatus: target.accountStatus,
+    statusReason: target.statusReason
+  });
+});
+
+superAdminRoutes.get('/api/super-admin/kyc', requireSuperAdmin, async (c) => {
+  const statusFilter = String(c.req.query('status') || 'all').toLowerCase();
+  const includeTest = c.req.query('includeTest') === 'true';
+  const includeUnsubmitted = c.req.query('includeUnsubmitted') === 'true';
+
+  const snapshot = await loadLiveSnapshot(c.get('sql'), { includeTest });
+  const records = snapshot.users
+    .map((u) => ({
+      userId: u.id,
+      fullName: u.fullName,
+      email: u.email,
+      country: u.country,
+      accountStatus: u.accountStatus || 'active',
+      isTestRecord: Boolean(u.isTestRecord),
+      profileCompletion: computeArtistProfileCompletion(u.artistProfile).percent,
+      kyc: u.kyc || { status: 'Not Submitted', servicesUnlocked: false }
+    }))
+    .filter((r) => {
+      if (statusFilter === 'all') return r.kyc.status !== 'Not Submitted' || includeUnsubmitted;
+      return String(r.kyc.status || '').toLowerCase() === statusFilter;
+    })
+    .sort((a, b) => {
+      const order: Record<string, number> = { Pending: 0, 'Reupload Required': 1, Rejected: 2, Approved: 3, 'Not Submitted': 4 };
+      return (order[a.kyc.status] ?? 5) - (order[b.kyc.status] ?? 5);
+    });
+
+  return c.json({
+    records,
+    _integrity: {
+      dataSource: snapshot.dataSource,
+      connectionStatus: snapshot.connectionStatus,
+      lastSyncedAt: snapshot.lastSyncedAt,
+      excludedTestCounts: snapshot.excludedTestCounts
+    }
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/kyc/:userId/review', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const target = await dbGetUserById(sql, c.req.param('userId'));
+  if (!target) return c.json({ error: 'User not found.' }, 404);
+  if (!target.kyc) return c.json({ error: 'User has not submitted KYC documents.' }, 400);
+
+  const { decision, reason } = await parseJsonBody<{ decision?: string; reason?: string }>(c);
+  if (!decision || !['approve', 'reject', 'request_reupload'].includes(decision)) {
+    return c.json({ error: 'Decision must be approve, reject, or request_reupload.' }, 400);
+  }
+  if ((decision === 'reject' || decision === 'request_reupload') && (!reason || !String(reason).trim())) {
+    return c.json({ error: 'A clear reason is required when rejecting or requesting re-upload.' }, 400);
+  }
+
+  target.kyc.reviewedAt = new Date().toISOString();
+  target.kyc.reviewedBy = admin.email;
+  if (decision === 'approve') {
+    target.kyc.status = 'Approved';
+    target.kyc.servicesUnlocked = true;
+    target.kyc.rejectionReason = undefined;
+  } else if (decision === 'reject') {
+    target.kyc.status = 'Rejected';
+    target.kyc.servicesUnlocked = false;
+    target.kyc.rejectionReason = String(reason).trim();
+  } else {
+    target.kyc.status = 'Reupload Required';
+    target.kyc.servicesUnlocked = false;
+    target.kyc.rejectionReason = String(reason).trim();
+  }
+
+  await dbUpsertUser(sql, target);
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now(),
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: `KYC_${decision.toUpperCase()}`,
+    entityType: 'kyc',
+    entityId: target.id,
+    details: `KYC ${target.kyc.status} for ${target.email}${reason ? ` — Reason: ${reason}` : ''}`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({ success: true, kyc: target.kyc });
+});
+
+superAdminRoutes.get('/api/super-admin/kyc/document/:fileId', async (c) => {
+  const viewer = await getAuthenticatedUser(c);
+  if (!viewer) return c.json({ error: 'Unauthorized.' }, 401);
+
+  const sql = c.get('sql');
+  const fileId = c.req.param('fileId');
+  const users = await dbListUsers(sql);
+  let ownerUserId: string | null = null;
+  for (const u of users) {
+    const k = u.kyc;
+    if (
+      k &&
+      (k.aadhaarFrontFileId === fileId ||
+        k.aadhaarBackFileId === fileId ||
+        k.panCardFileId === fileId ||
+        k.profilePhotoFileId === fileId ||
+        JSON.stringify(k).includes(fileId))
+    ) {
+      ownerUserId = u.id;
+      break;
+    }
+  }
+
+  const stored = await getStoredMedia(c.env, sql, fileId, c.get('fetcher'));
+  if (!ownerUserId && stored) {
+    ownerUserId = stored.userId;
+  }
+
+  if (viewer.role !== 'SUPER_ADMIN' && viewer.id !== ownerUserId) {
+    return c.json({ error: 'Access forbidden to private KYC document.' }, 403);
+  }
+  if (!stored) return c.json({ error: 'KYC document not found.' }, 404);
+
+  if (viewer.role === 'SUPER_ADMIN') {
+    await dbSaveAuditLog(sql, {
+      id: 'aud_' + Date.now(),
+      actorEmail: viewer.email,
+      actorRole: 'SUPER_ADMIN',
+      action: 'KYC_DOCUMENT_VIEWED',
+      entityType: 'kyc_file',
+      entityId: fileId,
+      details: `Viewed private KYC document ${fileId} (owner: ${ownerUserId || 'unknown'}).`,
+      timestamp: new Date().toISOString()
+    });
+  }
+
+  return new Response(stored.bytes as any, {
+    status: 200,
+    headers: {
+      'Content-Type': stored.mimeType || 'application/octet-stream',
+      'Content-Disposition': `inline; filename="${encodeURIComponent(stored.originalName)}"`,
+      'Cache-Control': 'no-store'
+    }
+  });
+});
+
+// ==================== 5. RELEASES & PAYMENTS ====================
+
+superAdminRoutes.get('/api/super-admin/releases', requireSuperAdmin, async (c) => {
+  const statusFilter = String(c.req.query('status') || 'all').toLowerCase();
+  const q = String(c.req.query('q') || '').trim().toLowerCase();
+  const includeTest = c.req.query('includeTest') === 'true';
+
+  const snapshot = await loadLiveSnapshot(c.get('sql'), { includeTest });
+
+  const filtered = snapshot.releases
+    .filter((r) => {
+      if (statusFilter === 'pending') {
+        if (r.status !== 'Submitted' && r.status !== 'Under Review') return false;
+      } else if (statusFilter === 'published' || statusFilter === 'distributed') {
+        if (!['Distributed', 'Live', 'Published', 'Delivered'].includes(r.status)) return false;
+      } else if (statusFilter === 'changes requested' || statusFilter === 'action required') {
+        if (r.status !== 'Changes Requested' && r.status !== 'Action Required') return false;
+      } else if (statusFilter !== 'all' && String(r.status || '').toLowerCase() !== statusFilter) {
+        return false;
+      }
+      if (
+        q &&
+        !String(r.title || '').toLowerCase().includes(q) &&
+        !String(r.artist || '').toLowerCase().includes(q) &&
+        !String(r.upc || '').toLowerCase().includes(q) &&
+        !String(r.ownerEmail || '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => new Date(b.submittedAt || 0).getTime() - new Date(a.submittedAt || 0).getTime());
+
+  return c.json({
+    releases: filtered,
+    takedownRequests: snapshot.takedownRequests,
+    _integrity: {
+      dataSource: snapshot.dataSource,
+      connectionStatus: snapshot.connectionStatus,
+      lastSyncedAt: snapshot.lastSyncedAt,
+      excludedTestCounts: snapshot.excludedTestCounts
+    }
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/releases/:id/review', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const releaseId = c.req.param('id');
+  const { action, reason, notes } = await parseJsonBody<{ action?: string; reason?: string; notes?: string }>(c);
+
+  if (!action || !['approve', 'reject', 'request_corrections', 'publish', 'mark_distributed'].includes(action)) {
+    return c.json({ error: 'Action must be approve, publish, mark_distributed, reject, or request_corrections.' }, 400);
+  }
+  if ((action === 'reject' || action === 'request_corrections') && (!reason || !String(reason).trim())) {
+    return c.json({ error: 'A clear reason is required when rejecting or requesting corrections.' }, 400);
+  }
+
+  const sql = c.get('sql');
+  const dashboards = await dbListDashboards(sql);
+
+  for (const row of dashboards) {
+    const idx = (row.data?.releases || []).findIndex((r) => r.id === releaseId);
+    if (idx >= 0) {
+      if (row.userId === admin.id) {
+        return c.json({ error: 'Administrators cannot approve, reject, or review their own releases.' }, 403);
+      }
+
+      const rel = row.data.releases[idx] as any;
+      const prevStatus = rel.status;
+      rel.lastReviewedAt = new Date().toISOString();
+      rel.reviewedByEmail = admin.email;
+      rel.adminReviewNotes = notes?.trim() || reason?.trim() || '';
+
+      let notifType: 'approved' | 'rejected' | 'changes_requested' = 'approved';
+      let notifTitle = 'Release Approved!';
+      let notifMessage = `Your release "${rel.title}" has been approved by Rudraatma Admin.`;
+
+      if (action === 'approve') {
+        rel.status = 'Approved';
+        rel.adminRejectReason = undefined;
+        rel.adminChangesRequired = undefined;
+      } else if (action === 'publish' || action === 'mark_distributed') {
+        rel.status = 'Distributed';
+        rel.distributedAt = new Date().toISOString();
+        rel.publishedAt = rel.distributedAt;
+        rel.adminRejectReason = undefined;
+        rel.adminChangesRequired = undefined;
+        notifTitle = 'Release Distributed!';
+        notifMessage = `Your release "${rel.title}" is now marked Distributed across streaming platforms.`;
+      } else if (action === 'reject') {
+        rel.status = 'Rejected';
+        rel.adminRejectReason = String(reason).trim();
+        notifType = 'rejected';
+        notifTitle = 'Release Rejected';
+        notifMessage = `Your release "${rel.title}" was rejected: ${rel.adminRejectReason}`;
+      } else {
+        rel.status = 'Changes Requested';
+        rel.adminChangesRequired = String(reason).trim();
+        notifType = 'changes_requested';
+        notifTitle = 'Changes Requested';
+        notifMessage = `Corrections required for "${rel.title}": ${rel.adminChangesRequired}`;
+      }
+
+      const notif: StoredNotification = {
+        id: `notif_${Date.now()}_${randomHex(3)}`,
+        recipient_user_id: row.userId,
+        release_id: rel.id,
+        notification_type: notifType,
+        title: notifTitle,
+        message: notifMessage,
+        admin_reason: reason?.trim() || notes?.trim() || '',
+        release_title: rel.title,
+        artist_name: rel.artist,
+        artwork_url: rel.artworkUrl || rel.coverUrl,
+        created_at: new Date().toISOString(),
+        expires_at: Date.now() + 48 * 3600_000
+      };
+
+      await Promise.all([
+        dbSaveDashboard(sql, row.userId, row.data),
+        dbSaveNotification(sql, notif),
+        dbSaveReviewHistory(sql, {
+          id: `revh_${Date.now()}`,
+          releaseId: rel.id,
+          userId: row.userId,
+          actorType: 'SUPER_ADMIN',
+          actorEmail: admin.email,
+          previousStatus: prevStatus,
+          newStatus: rel.status,
+          action: `RELEASE_${action.toUpperCase()}`,
+          reason: reason?.trim() || notes?.trim()
+        }),
+        dbSaveAuditLog(sql, {
+          id: `aud_${Date.now()}`,
+          actorEmail: admin.email,
+          actorRole: 'SUPER_ADMIN',
+          action: `RELEASE_${action.toUpperCase()}`,
+          entityType: 'release',
+          entityId: rel.id,
+          details: `${rel.title} (${rel.artist}) -> ${rel.status}${reason ? ` | Reason: ${reason}` : ''}`,
+          timestamp: new Date().toISOString()
+        })
+      ]);
+
+      return c.json({ success: true, release: rel });
+    }
+  }
+
+  return c.json({ error: 'Release not found.' }, 404);
+});
+
+superAdminRoutes.get('/api/super-admin/payments', requireSuperAdmin, async (c) => {
+  const includeTest = c.req.query('includeTest') === 'true';
+  const snapshot = await loadLiveSnapshot(c.get('sql'), { includeTest });
+
+  const orders = snapshot.orders
+    .map((o) => ({
+      orderId: o.orderId,
+      userId: o.userId,
+      userEmail: o.userEmail,
+      userName: o.userName,
+      planId: o.planId,
+      planName: o.planName,
+      planType: o.planType,
+      amount: o.amount,
+      currency: o.currency,
+      status: o.status,
+      paymentId: o.paymentId || '',
+      failureReason: o.failureReason || '',
+      createdAt: o.createdAt,
+      paidAt: o.paidAt || '',
+      refundedAt: o.refundedAt || '',
+      refundReason: o.refundReason || '',
+      isTestMode: Boolean(o.isTestMode || o.isTestRecord)
+    }))
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const paidOrders = orders.filter((o) => o.status === 'paid');
+  const totalRevenue = paidOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
+
+  return c.json({
+    orders,
+    subscriptions: snapshot.subscriptions,
+    summary: {
+      totalOrders: orders.length,
+      paidOrders: paidOrders.length,
+      pendingOrders: orders.filter((o) => o.status === 'created').length,
+      failedOrders: orders.filter((o) => o.status === 'failed' || o.status === 'cancelled').length,
+      refundedOrders: orders.filter((o) => o.status === 'refunded').length,
+      totalRevenue
+    },
+    _integrity: {
+      dataSource: snapshot.dataSource,
+      connectionStatus: snapshot.connectionStatus,
+      lastSyncedAt: snapshot.lastSyncedAt,
+      excludedTestCounts: snapshot.excludedTestCounts
+    }
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/payments/:orderId/refund', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const order = await dbGetOrderById(sql, c.req.param('orderId'));
+  if (!order) return c.json({ error: 'Payment order not found.' }, 404);
+  if (order.status !== 'paid') {
+    return c.json({ error: 'Only paid orders can be marked for refund.' }, 400);
+  }
+
+  const { reason, revokeSubscription } = await parseJsonBody<{ reason?: string; revokeSubscription?: boolean }>(c);
+  const cleanReason = String(reason || 'Refunded by Super Admin').trim();
+  order.status = 'refunded';
+  order.refundedAt = new Date().toISOString();
+  order.refundReason = cleanReason;
+  await dbSaveOrder(sql, order);
+
+  const owner = await dbGetUserById(sql, order.userId);
+  if (owner) {
+    const dash = await dbGetDashboard(sql, owner);
+    dash.transactions = dash.transactions || [];
+    dash.transactions.unshift({
+      id: 'tx-ref-' + Date.now().toString().slice(-6),
+      type: 'Refund',
+      amount: order.amount,
+      description: `Refund for ${order.planName} (${order.orderId})`,
+      status: 'Completed',
+      reference: order.paymentId || order.orderId,
+      date: new Date().toISOString().split('T')[0]
+    });
+    if (revokeSubscription && dash.subscription?.orderId === order.orderId) {
+      dash.subscription.status = 'revoked';
+      dash.subscription.autoRenew = false;
+    }
+    await dbSaveDashboard(sql, owner.id, dash);
+  }
+
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now(),
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: 'PAYMENT_REFUNDED',
+    entityType: 'payment',
+    entityId: order.orderId,
+    details: `Marked order ${order.orderId} (₹${order.amount}) for ${order.userEmail} as refunded. Reason: ${cleanReason}`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({ success: true, order });
+});
+
+// ==================== 6. SUPPORT & COMMUNICATION ====================
+
+superAdminRoutes.get('/api/super-admin/support', requireSuperAdmin, async (c) => {
+  const sql = c.get('sql');
+  const [users, dashboards, contacts, feedbacks] = await Promise.all([
+    dbListUsers(sql),
+    dbListDashboards(sql),
+    dbGetPlatformSetting<any[]>(sql, 'contact_submissions'),
+    dbGetPlatformSetting<any[]>(sql, 'artist_feedbacks')
+  ]);
+  const dashMap = new Map(dashboards.map((d) => [d.userId, d.data]));
+
+  const tickets: any[] = [];
+  for (const u of users) {
+    if (u.role === 'SUPER_ADMIN') continue;
+    const dash = dashMap.get(u.id);
+    for (const t of dash?.tickets || []) {
+      tickets.push({
+        ...t,
+        sourceType: 'ticket',
+        priority: t.priority || 'Medium',
+        assignedTo: (t as any).assignedTo || 'Unassigned',
+        resolutionHistory: (t as any).resolutionHistory || [],
+        userId: u.id,
+        userName: u.fullName,
+        userEmail: u.email
+      });
+    }
+  }
+
+  return c.json({
+    tickets,
+    contacts: (Array.isArray(contacts) ? contacts : []).map((x) => ({
+      ...x,
+      sourceType: 'contact',
+      priority: x.priority || 'Medium',
+      assignedTo: x.assignedTo || 'Unassigned',
+      resolutionHistory: x.resolutionHistory || [],
+      status: x.status || 'Open'
+    })),
+    feedbacks: (Array.isArray(feedbacks) ? feedbacks : []).map((x) => ({
+      ...x,
+      sourceType: 'feedback',
+      priority: x.priority || 'Low',
+      assignedTo: x.assignedTo || 'Unassigned',
+      resolutionHistory: x.resolutionHistory || [],
+      status: x.status || 'Open'
+    }))
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/support/:id/respond', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const id = c.req.param('id');
+  const { sourceType, status, response, priority, assignedTo } = await parseJsonBody<{
+    sourceType?: string;
+    status?: string;
+    response?: string;
+    priority?: string;
+    assignedTo?: string;
+  }>(c);
+  if (!response || !String(response).trim()) {
+    return c.json({ error: 'Admin response message is required.' }, 400);
+  }
+
+  const sql = c.get('sql');
+  const validPriority = priority && ['Low', 'Medium', 'High', 'Urgent'].includes(priority) ? priority : undefined;
+  const historyEntry = {
+    id: 'hist_' + Date.now(),
+    actor: admin.email,
+    status: status || 'Resolved',
+    priority: validPriority,
+    assignedTo: assignedTo?.trim() || undefined,
+    note: response.trim(),
+    timestamp: new Date().toISOString()
+  };
+
+  if (sourceType === 'ticket') {
+    const dashboards = await dbListDashboards(sql);
+    for (const row of dashboards) {
+      const ticket: any = (row.data?.tickets || []).find((t) => t.id === id);
+      if (ticket) {
+        ticket.status = status || 'Resolved';
+        if (validPriority) ticket.priority = validPriority;
+        if (assignedTo !== undefined) ticket.assignedTo = assignedTo.trim() || 'Unassigned';
+        ticket.updatedAt = new Date().toISOString();
+        ticket.resolutionHistory = ticket.resolutionHistory || [];
+        ticket.resolutionHistory.unshift(historyEntry);
+        ticket.messages = ticket.messages || [];
+        ticket.messages.push({
+          sender: 'Rudraatma Support (Super Admin)',
+          text: response.trim(),
+          time: new Date().toISOString()
+        });
+        await dbSaveDashboard(sql, row.userId, row.data);
+        await dbSaveAuditLog(sql, {
+          id: 'aud_' + Date.now(),
+          actorEmail: admin.email,
+          actorRole: 'SUPER_ADMIN',
+          action: 'SUPPORT_TICKET_RESPONDED',
+          entityType: 'ticket',
+          entityId: id,
+          details: `Updated ticket ${id} to ${ticket.status}`,
+          timestamp: new Date().toISOString()
+        });
+        return c.json({ success: true, item: ticket });
+      }
+    }
+    return c.json({ error: 'Support ticket not found.' }, 404);
+  }
+
+  if (sourceType === 'contact') {
+    const contacts = (await dbGetPlatformSetting<any[]>(sql, 'contact_submissions')) || [];
+    const contact = contacts.find((x) => x.id === id);
+    if (!contact) return c.json({ error: 'Contact inquiry not found.' }, 404);
+    contact.status = status || 'Resolved';
+    if (validPriority) contact.priority = validPriority;
+    if (assignedTo !== undefined) contact.assignedTo = assignedTo.trim() || 'Unassigned';
+    contact.adminResponse = response.trim();
+    contact.respondedAt = new Date().toISOString();
+    contact.resolutionHistory = contact.resolutionHistory || [];
+    contact.resolutionHistory.unshift(historyEntry);
+    await dbSavePlatformSetting(sql, 'contact_submissions', contacts);
+    return c.json({ success: true, item: contact });
+  }
+
+  const feedbacks = (await dbGetPlatformSetting<any[]>(sql, 'artist_feedbacks')) || [];
+  const fb = feedbacks.find((x) => x.id === id);
+  if (!fb) return c.json({ error: 'Feedback record not found.' }, 404);
+  fb.status = status || 'Resolved';
+  fb.adminResponse = response.trim();
+  fb.respondedAt = new Date().toISOString();
+  fb.resolutionHistory = fb.resolutionHistory || [];
+  fb.resolutionHistory.unshift(historyEntry);
+  await dbSavePlatformSetting(sql, 'artist_feedbacks', feedbacks);
+  return c.json({ success: true, item: fb });
+});
+
+superAdminRoutes.post('/api/super-admin/support/:id/ai-suggest', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const settings = await loadAiAutomationSettings(sql);
+  const master = isAiMasterActive(settings);
+  if (!master.allowed) {
+    await appendAutomationLog(sql, {
+      actorEmail: admin.email,
+      actorRole: 'SUPER_ADMIN',
+      permissionKey: 'aiBehaviour.aiMasterPaused',
+      action: 'AI_SUPPORT_REPLY_BLOCKED',
+      targetType: 'support_ticket',
+      targetId: c.req.param('id'),
+      status: 'BLOCKED',
+      details: master.reason || 'AI Engine paused by Super Admin.'
+    });
+    return c.json({ error: master.reason }, 403);
+  }
+  if (!settings.supportManagement.allowAiGenerateSupportReplies) {
+    return c.json({ error: 'Permission disabled: Allow AI to Generate Support Replies is turned OFF.' }, 403);
+  }
+
+  const { subject, message, sourceType } = await parseJsonBody<{
+    subject?: string;
+    message?: string;
+    sourceType?: string;
+  }>(c);
+  if (!subject && !message) {
+    return c.json({ error: 'Ticket subject or message context required.' }, 400);
+  }
+
+  const fallbackDraft = `Hello,\n\nThank you for contacting Rudraatma Music Distribution regarding "${subject || 'your support inquiry'}". We have reviewed your message and our artist support team is actively looking into this.\n\nPlease ensure your release metadata and KYC details match your registered artist profile. We will update you shortly once processed.\n\nBest regards,\nRudraatma Support Team`;
+
+  if (!c.env.GEMINI_API_KEY?.trim()) {
+    return c.json({ draft: fallbackDraft, aiStatus: 'NOT_CONFIGURED' });
+  }
+
+  try {
+    const res = await callGeminiJson(
+      c.env,
+      sql,
+      {
+        model: settings.aiBehaviour.activeModel,
+        feature: 'support_reply_draft',
+        actorEmail: admin.email,
+        entityId: c.req.param('id'),
+        systemInstruction:
+          'You are drafting a polite, accurate support reply for Rudraatma Music Distribution. Never promise refunds, guaranteed DSP dates, or policy exceptions.',
+        prompt: `Source Type: ${sourceType || 'ticket'}\nSubject: ${subject || ''}\nMessage: ${message || ''}\nWrite ONLY the customer-ready plain text reply.`
+      },
+      c.get('fetcher')
+    );
+    return c.json({
+      draft: res.text || fallbackDraft,
+      aiStatus: 'CONNECTED',
+      model: res.model
+    });
+  } catch (err: any) {
+    return c.json({ draft: fallbackDraft, aiStatus: 'UNAVAILABLE', error: err?.message });
+  }
+});
+
+superAdminRoutes.post('/api/super-admin/notifications/broadcast', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const { title, message, targetEmail } = await parseJsonBody<{
+    title?: string;
+    message?: string;
+    targetEmail?: string;
+  }>(c);
+  if (!title?.trim() || !message?.trim()) {
+    return c.json({ error: 'Broadcast title and message are required.' }, 400);
+  }
+
+  const sql = c.get('sql');
+  const users = await dbListUsers(sql);
+  const recipients = users.filter((u) => {
+    if (u.role === 'SUPER_ADMIN') return false;
+    if (targetEmail?.trim()) return u.email === targetEmail.trim().toLowerCase();
+    return u.isActive && u.accountStatus !== 'terminated';
+  });
+
+  const nowIso = new Date().toISOString();
+  let count = 0;
+  for (const u of recipients) {
+    await dbSaveNotification(sql, {
+      id: `bcast_${Date.now()}_${randomHex(3)}`,
+      recipient_user_id: u.id,
+      release_id: 'platform_broadcast',
+      notification_type: 'approved',
+      title: title.trim(),
+      message: message.trim(),
+      release_title: 'Platform Announcement',
+      artist_name: 'Rudraatma Music',
+      created_at: nowIso,
+      expires_at: Date.now() + 7 * 86_400_000
+    });
+    count++;
+  }
+
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now(),
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: 'PLATFORM_BROADCAST_SENT',
+    entityType: 'notification',
+    entityId: 'broadcast',
+    details: `Broadcast "${title.trim()}" delivered to ${count} artist account(s).`,
+    timestamp: nowIso
+  });
+
+  return c.json({ success: true, deliveredCount: count });
+});
+
+// ==================== 7. AUDIT LOGS & PLATFORM SETTINGS ====================
+
+superAdminRoutes.get('/api/super-admin/audit-logs', requireSuperAdmin, async (c) => {
+  const q = String(c.req.query('q') || '').trim().toLowerCase();
+  const sql = c.get('sql');
+  const t0 = Date.now();
+  const logs = await dbListAuditLogs(sql, 500);
+  const filtered = q
+    ? logs.filter(
+        (l) =>
+          String(l.actorEmail || '').toLowerCase().includes(q) ||
+          String(l.action || '').toLowerCase().includes(q) ||
+          String(l.details || '').toLowerCase().includes(q) ||
+          String(l.entityId || '').toLowerCase().includes(q)
+      )
+    : logs;
+
+  return c.json({
+    dataUnavailable: false,
+    logs: filtered.slice(0, 300),
+    total: filtered.length,
+    _integrity: {
+      dataSource: 'postgresql-live',
+      connectionStatus: 'connected',
+      lastSyncedAt: new Date().toISOString(),
+      latencyMs: Date.now() - t0
+    }
+  });
+});
+
+superAdminRoutes.get('/api/super-admin/settings', requireSuperAdmin, async (c) => {
+  const sql = c.get('sql');
+  const [settings, overrides] = await Promise.all([
+    dbGetPlatformSettings(sql),
+    dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides')
+  ]);
+  const safeSettings: any = { ...settings };
+  const twoFactorConfigured = Boolean(settings.adminTotpPinHash);
+  delete safeSettings.adminTotpPinHash;
+
+  return c.json({
+    settings: { ...safeSettings, twoFactorConfigured },
+    plans: Object.values(buildPlanCatalog(overrides || undefined)),
+    emailConfig: getSafeEmailDiagnostics(c.env),
+    gatewayConfig: {
+      razorpayConfigured: Boolean(c.env.RAZORPAY_KEY_ID?.trim() && c.env.RAZORPAY_KEY_SECRET?.trim()),
+      webhookConfigured: Boolean(c.env.RAZORPAY_WEBHOOK_SECRET?.trim()),
+      mode: c.env.RAZORPAY_KEY_ID?.startsWith('rzp_live_') ? 'live' : 'test'
+    }
+  });
+});
+
+superAdminRoutes.put('/api/super-admin/settings', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const body = await parseJsonBody<Record<string, any>>(c);
+  const current = await dbGetPlatformSettings(sql);
+
+  const patch = { ...(body.settings || body || {}) };
+  delete patch.adminTotpPinHash;
+  delete patch.twoFactorConfigured;
+
+  const updated = mergeDeep(current, patch);
+  if (typeof body.newAdminTwoFactorPin === 'string' && body.newAdminTwoFactorPin.trim().length >= 4) {
+    updated.adminTotpPinHash = await hashPassword(body.newAdminTwoFactorPin.trim());
+    updated.adminTwoFactorEnabled = true;
+  }
+
+  await dbSavePlatformSetting(sql, 'platform_settings', updated);
+
+  if (body.planOverrides && typeof body.planOverrides === 'object') {
+    const existingOverrides = (await dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides')) || {};
+    const mergedOverrides = mergeDeep(existingOverrides, body.planOverrides);
+    await dbSavePlatformSetting(sql, 'plan_catalog_overrides', mergedOverrides);
+  }
+
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now(),
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: 'PLATFORM_SETTINGS_UPDATED',
+    entityType: 'settings',
+    entityId: 'platform_settings',
+    details: `Super Admin updated platform settings / service controls.`,
+    timestamp: new Date().toISOString()
+  });
+
+  const safeUpdated: any = { ...updated };
+  const twoFactorConfigured = Boolean(updated.adminTotpPinHash);
+  delete safeUpdated.adminTotpPinHash;
+  const overrides = await dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides');
+
+  return c.json({
+    success: true,
+    settings: { ...safeUpdated, twoFactorConfigured },
+    plans: Object.values(buildPlanCatalog(overrides || undefined))
+  });
+});
+
+// ==================== 8. OWNER APPROVAL WORKFLOW ====================
+
+function formatApprovalDto(a: any) {
+  const p = a.payload || {};
+  return {
+    id: a.id,
+    actionType: a.type,
+    type: a.type,
+    targetType: a.entityType,
+    entityType: a.entityType,
+    targetId: a.entityId,
+    entityId: a.entityId,
+    title: a.title,
+    explanation: a.description,
+    description: a.description,
+    consequences: p._consequences || 'Applies administrative change upon Owner confirmation.',
+    proposedChanges: p._proposedChanges || p,
+    payload: p,
+    requestedBy: a.requestedBy,
+    status: a.status === 'PENDING' ? 'PENDING_OWNER_APPROVAL' : a.status,
+    decidedBy: a.decidedBy,
+    decisionReason: a.decisionReason,
+    createdAt: a.createdAt,
+    decidedAt: a.decidedAt
+  };
+}
+
+superAdminRoutes.get('/api/super-admin/approvals', requireSuperAdmin, async (c) => {
+  const rows = await dbListApprovalRequests(c.get('sql'));
+  const approvals = rows.map(formatApprovalDto);
+  return c.json({
+    approvals,
+    pendingCount: approvals.filter((a) => a.status === 'PENDING_OWNER_APPROVAL').length
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/approvals/propose', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const body = await parseJsonBody<Record<string, any>>(c);
+  const actionType = String(body.actionType || body.type || '').trim();
+  const targetType = String(body.targetType || body.entityType || 'platform').trim();
+  const targetId = String(body.targetId || body.entityId || '').trim();
+  const title = String(body.title || '').trim();
+  const explanation = String(body.explanation || body.description || '').trim();
+
+  if (!actionType || !ALLOWED_APPROVAL_ACTIONS.has(actionType)) {
+    return c.json({ error: 'Invalid or unsupported approval actionType.' }, 400);
+  }
+  if (!title || !explanation) {
+    return c.json({ error: 'Proposal title and explanation are required.' }, 400);
+  }
+
+  const sql = c.get('sql');
+  const payloadObj = {
+    ...(body.payload || {}),
+    ...(body.proposedChanges ? { _proposedChanges: body.proposedChanges } : {}),
+    ...(body.consequences ? { _consequences: body.consequences } : {})
+  };
+  const record = {
+    id: `apr_${Date.now()}_${randomHex(3)}`,
+    type: actionType,
+    entityType: targetType,
+    entityId: targetId || 'platform',
+    title,
+    description: explanation,
+    payload: payloadObj,
+    riskLevel: actionType.includes('TERMINATE') || actionType.includes('REFUND') || actionType.includes('REVOKE') ? 'HIGH' : 'MEDIUM',
+    requestedBy: admin.email,
+    status: 'PENDING_OWNER_APPROVAL',
+    createdAt: new Date().toISOString()
+  };
+
+  await dbSaveApprovalRequest(sql, record);
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now(),
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: 'OWNER_APPROVAL_PROPOSED',
+    entityType: targetType,
+    entityId: record.entityId,
+    details: `Proposed "${title}" (${actionType}) — awaiting explicit owner confirmation.`,
+    timestamp: record.createdAt
+  });
+
+  return c.json({ success: true, approval: formatApprovalDto(record) });
+});
+
+async function executeArtistProfileDecision(params: {
+  sql: SqlDriver;
+  env: WorkerEnv;
+  fetcher: typeof fetch;
+  userId: string;
+  decision: string;
+  reason?: string;
+  notes?: string;
+  actorEmail: string;
+}): Promise<{ ok: boolean; status: number; data?: any; error?: string }> {
+  const { sql, env, fetcher, userId, decision, reason, notes, actorEmail } = params;
+  const user = await dbGetUserById(sql, userId);
+  if (!user) return { ok: false, status: 404, error: 'Artist account not found.' };
+
+  const submission = await dbGetArtistProfileSubmission(sql, userId);
+  const profileData = submission?.profileData || user.artistProfile || {};
+  const completion = computeArtistProfileCompletion(profileData);
+  const nowIso = new Date().toISOString();
+
+  let newStatus: 'APPROVED' | 'REJECTED' | 'CHANGES_REQUIRED' | 'UNDER_REVIEW' = 'UNDER_REVIEW';
+  if (decision === 'approve') newStatus = 'APPROVED';
+  else if (decision === 'reject') {
+    if (!reason?.trim()) return { ok: false, status: 400, error: 'A rejection reason is required.' };
+    newStatus = 'REJECTED';
+  } else if (decision === 'request_changes') {
+    if (!reason?.trim()) return { ok: false, status: 400, error: 'Feedback explaining required changes is required.' };
+    newStatus = 'CHANGES_REQUIRED';
+  }
+
+  user.artistProfile = profileData as any;
+  user.artistProfileStatus = newStatus as any;
+  await dbUpsertUser(sql, user);
+
+  await dbSaveArtistProfileSubmission(sql, {
+    id: submission?.id || `ap_${user.id}`,
+    userId: user.id,
+    userEmail: user.email,
+    status: newStatus,
+    completionPercent: completion.percent,
+    profileData,
+    reviewNotes: notes?.trim() || reason?.trim(),
+    rejectionReason: newStatus === 'REJECTED' || newStatus === 'CHANGES_REQUIRED' ? reason?.trim() : undefined,
+    reviewedBy: actorEmail,
+    submittedAt: submission?.submittedAt || nowIso,
+    reviewedAt: nowIso
+  });
+
+  let promoClaimed: any = null;
+  if (newStatus === 'APPROVED') {
+    const settings = await dbGetPlatformSettings(sql);
+    if (settings.first10PromoEnabled !== false) {
+      const claimRes = await dbClaimFirst10PromoSlot(
+        sql,
+        {
+          userId: user.id,
+          userEmail: user.email,
+          artistName: (profileData as any).stageName || user.fullName,
+          approvedBy: actorEmail,
+          durationDays: settings.first10PromoDurationDays || 30,
+          maxSlots: settings.first10PromoLimit || 10,
+          notes: notes?.trim()
+        }
+      );
+      if (claimRes.claimed && claimRes.allocation) {
+        promoClaimed = claimRes.allocation;
+        const dash = await dbGetDashboard(sql, user);
+        const days = settings.first10PromoDurationDays || 30;
+        dash.planId = 'promo-first-10-monthly';
+        user.selectedPlanId = 'promo-first-10-monthly';
+        dash.subscription = {
+          status: 'active',
+          planId: 'promo-first-10-monthly',
+          planName: 'First 10 Artists Complimentary Plan',
+          billingFrequency: 'monthly',
+          startedAt: claimRes.allocation.grantedAt,
+          expiresAt: claimRes.allocation.expiresAt,
+          renewsAt: String(claimRes.allocation.expiresAt).split('T')[0],
+          orderId: `PROMO-${claimRes.allocation.slotNumber}-${Date.now().toString().slice(-5)}`,
+          amount: 0,
+          autoRenew: false,
+          paymentStatus: 'Promotional Slot Activated',
+          daysRemaining: days,
+          isPromotional: true,
+          promoSlotNumber: claimRes.allocation.slotNumber
+        };
+        await dbUpsertUser(sql, user);
+        await dbSaveDashboard(sql, user.id, dash);
+      }
+    }
+
+    await dbSaveNotification(sql, {
+      id: `prof_ok_${Date.now()}_${randomHex(3)}`,
+      recipient_user_id: user.id,
+      release_id: 'artist_profile',
+      notification_type: 'approved',
+      title: promoClaimed
+        ? `Profile Approved & First-10 Free Slot #${promoClaimed.slotNumber} Activated!`
+        : 'Artist Profile Approved!',
+      message: promoClaimed
+        ? `Your artist profile has been approved and complimentary 1-month distribution (up to 5 releases) is now active.`
+        : 'Your artist profile has been verified and approved by Rudraatma Music Distribution.',
+      release_title: 'Artist Profile Verification',
+      artist_name: (profileData as any).stageName || user.fullName,
+      created_at: nowIso,
+      expires_at: Date.now() + 7 * 86_400_000
+    });
+
+    await sendArtistNotificationEmail(
+      env,
+      sql,
+      {
+        email: user.email,
+        subject: promoClaimed
+          ? 'Rudraatma Music: Artist Profile Approved + 1-Month Free Distribution Activated'
+          : 'Rudraatma Music: Artist Profile Approved',
+        title: promoClaimed ? `Welcome to First-10 Free Plan (Slot #${promoClaimed.slotNumber})` : 'Artist Profile Verified',
+        body: promoClaimed
+          ? `Congratulations ${user.fullName}! Your artist profile was approved and Slot #${promoClaimed.slotNumber} (1 month free, up to 5 releases) is now active.`
+          : `Hello ${user.fullName}, your artist profile has been verified and approved.`,
+        purpose: promoClaimed ? 'promo_activated' : 'profile_approved'
+      },
+      fetcher
+    );
+  } else if (newStatus === 'REJECTED' || newStatus === 'CHANGES_REQUIRED') {
+    const isRej = newStatus === 'REJECTED';
+    await dbSaveNotification(sql, {
+      id: `prof_rev_${Date.now()}_${randomHex(3)}`,
+      recipient_user_id: user.id,
+      release_id: 'artist_profile',
+      notification_type: isRej ? 'rejected' : 'changes_requested',
+      title: isRej ? 'Artist Profile Not Approved' : 'Artist Profile Needs Updates',
+      message: reason?.trim() || 'Please review your artist profile details and resubmit.',
+      admin_reason: reason?.trim(),
+      release_title: 'Artist Profile Verification',
+      artist_name: (profileData as any).stageName || user.fullName,
+      created_at: nowIso,
+      expires_at: Date.now() + 7 * 86_400_000
+    });
+    await sendArtistNotificationEmail(
+      env,
+      sql,
+      {
+        email: user.email,
+        subject: isRej ? 'Rudraatma Music: Artist Profile Rejected' : 'Rudraatma Music: Profile Changes Requested',
+        title: isRej ? 'Artist Profile Not Approved' : 'Updates Needed on Your Artist Profile',
+        body: `Reason: ${reason?.trim() || 'Updates required.'}`,
+        purpose: isRej ? 'profile_rejected' : 'profile_changes_requested'
+      },
+      fetcher
+    );
+  }
+
+  await dbSaveAuditLog(sql, {
+    id: `aud_${Date.now()}`,
+    actorEmail,
+    actorRole: 'SUPER_ADMIN',
+    action: `ARTIST_PROFILE_${newStatus}`,
+    entityType: 'ArtistProfile',
+    entityId: user.id,
+    details: `${actorEmail} marked artist profile ${user.email} -> ${newStatus}${promoClaimed ? ` (Promo Slot #${promoClaimed.slotNumber})` : ''}`,
+    timestamp: nowIso
+  });
+
+  return {
+    ok: true,
+    status: 200,
+    data: {
+      success: true,
+      status: newStatus,
+      promoAllocation: promoClaimed
+    }
+  };
+}
+
+superAdminRoutes.post('/api/super-admin/approvals/:id/execute', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const proposal = await dbGetApprovalRequestById(sql, c.req.param('id'));
+  if (!proposal) return c.json({ error: 'Approval proposal not found.' }, 404);
+  if (proposal.status !== 'PENDING' && proposal.status !== 'PENDING_OWNER_APPROVAL') {
+    return c.json({ error: `Proposal already processed with status: ${proposal.status}` }, 400);
+  }
+
+  const { ownerConfirmed, reasonOverride } = await parseJsonBody<{ ownerConfirmed?: boolean; reasonOverride?: string }>(c);
+  if (ownerConfirmed !== true) {
+    return c.json(
+      { error: 'Explicit Owner confirmation (ownerConfirmed: true) is strictly required before executing any approved action.' },
+      400
+    );
+  }
+
+  const payload = { ...(proposal.payload || {}), reason: reasonOverride || proposal.payload?.reason };
+  const actionType = proposal.type;
+  const targetId = proposal.entityId;
+  let executionResult: any = {};
+
+  try {
+    if (actionType === 'KYC_APPROVE' || actionType === 'KYC_REJECT' || actionType === 'KYC_REQUEST_REUPLOAD') {
+      const target = (await dbGetUserById(sql, targetId)) || (await dbGetUserByEmail(sql, targetId));
+      if (!target || !target.kyc) throw new Error('Target user or KYC submission not found.');
+      const reason = String(payload.reason || '').trim();
+      if (actionType !== 'KYC_APPROVE' && !reason) {
+        throw new Error('A clear reason is required to reject or request KYC re-upload.');
+      }
+      target.kyc.reviewedAt = new Date().toISOString();
+      target.kyc.reviewedBy = admin.email;
+      if (actionType === 'KYC_APPROVE') {
+        target.kyc.status = 'Approved';
+        target.kyc.servicesUnlocked = true;
+        target.kyc.rejectionReason = undefined;
+      } else if (actionType === 'KYC_REJECT') {
+        target.kyc.status = 'Rejected';
+        target.kyc.servicesUnlocked = false;
+        target.kyc.rejectionReason = reason;
+      } else {
+        target.kyc.status = 'Reupload Required';
+        target.kyc.servicesUnlocked = false;
+        target.kyc.rejectionReason = reason;
+      }
+      await dbUpsertUser(sql, target);
+      executionResult = { userId: target.id, kycStatus: target.kyc.status };
+    } else if (
+      actionType === 'RELEASE_APPROVE' ||
+      actionType === 'RELEASE_REJECT' ||
+      actionType === 'RELEASE_REQUEST_CORRECTIONS' ||
+      actionType === 'RELEASE_PUBLISH'
+    ) {
+      const dashboards = await dbListDashboards(sql);
+      let foundRow: { userId: string; data: UserDashboardData } | null = null;
+      let rel: any = null;
+      for (const row of dashboards) {
+        const match = (row.data?.releases || []).find((r) => r.id === targetId);
+        if (match) {
+          foundRow = row;
+          rel = match;
+          break;
+        }
+      }
+      if (!foundRow || !rel) throw new Error('Target release not found.');
+      if (foundRow.userId === admin.id) {
+        throw new Error('Administrators cannot approve, reject, or review their own releases.');
+      }
+      const reason = String(payload.reason || '').trim();
+      if ((actionType === 'RELEASE_REJECT' || actionType === 'RELEASE_REQUEST_CORRECTIONS') && !reason) {
+        throw new Error('A clear reason is required when rejecting or requesting corrections.');
+      }
+      rel.lastReviewedAt = new Date().toISOString();
+      rel.reviewedByEmail = admin.email;
+      if (actionType === 'RELEASE_APPROVE') {
+        rel.status = 'Approved';
+        rel.adminRejectReason = undefined;
+        rel.adminChangesRequired = undefined;
+      } else if (actionType === 'RELEASE_PUBLISH') {
+        rel.status = 'Distributed';
+        rel.distributedAt = new Date().toISOString();
+        rel.publishedAt = rel.distributedAt;
+      } else if (actionType === 'RELEASE_REJECT') {
+        rel.status = 'Rejected';
+        rel.adminRejectReason = reason;
+      } else {
+        rel.status = 'Changes Requested';
+        rel.adminChangesRequired = reason;
+      }
+      await dbSaveDashboard(sql, foundRow.userId, foundRow.data);
+      await dbSaveNotification(sql, {
+        id: `notif_${Date.now()}_${randomHex(3)}`,
+        recipient_user_id: foundRow.userId,
+        release_id: rel.id,
+        notification_type: rel.status === 'Rejected' ? 'rejected' : rel.status === 'Changes Requested' ? 'changes_requested' : 'approved',
+        title: `Release ${rel.status}`,
+        message: `Your release "${rel.title}" is now ${rel.status}.`,
+        admin_reason: reason,
+        release_title: rel.title,
+        artist_name: rel.artist,
+        created_at: new Date().toISOString(),
+        expires_at: Date.now() + 48 * 3600_000
+      });
+      executionResult = { releaseId: rel.id, status: rel.status };
+    } else if (actionType === 'RELEASE_METADATA_UPDATE') {
+      const dashboards = await dbListDashboards(sql);
+      let foundRow: { userId: string; data: UserDashboardData } | null = null;
+      let rel: any = null;
+      for (const row of dashboards) {
+        const match = (row.data?.releases || []).find((r) => r.id === targetId);
+        if (match) {
+          foundRow = row;
+          rel = match;
+          break;
+        }
+      }
+      if (!foundRow || !rel) throw new Error('Target release not found.');
+      const fields = payload.metadata || {};
+      const allowedKeys = ['title', 'artist', 'label', 'type', 'upc', 'language', 'primaryGenre', 'releaseDate'];
+      const changed: string[] = [];
+      for (const key of allowedKeys) {
+        if (typeof fields[key] === 'string' && fields[key].trim() !== '' && fields[key] !== rel[key]) {
+          changed.push(`${key}: "${rel[key] || ''}" -> "${fields[key].trim()}"`);
+          rel[key] = fields[key].trim();
+        }
+      }
+      if (typeof fields.primaryIsrc === 'string' && Array.isArray(rel.tracks) && rel.tracks[0]) {
+        if (fields.primaryIsrc.trim() !== (rel.tracks[0].isrc || '')) {
+          changed.push(`primaryIsrc: "${rel.tracks[0].isrc || ''}" -> "${fields.primaryIsrc.trim()}"`);
+          rel.tracks[0].isrc = fields.primaryIsrc.trim();
+        }
+      }
+      rel.lastReviewedAt = new Date().toISOString();
+      await dbSaveDashboard(sql, foundRow.userId, foundRow.data);
+      executionResult = { releaseId: rel.id, updatedFields: changed };
+    } else if (actionType === 'USER_SUSPEND' || actionType === 'USER_TERMINATE' || actionType === 'USER_REACTIVATE') {
+      const target = (await dbGetUserById(sql, targetId)) || (await dbGetUserByEmail(sql, targetId));
+      if (!target) throw new Error('Target user not found.');
+      if (target.role === 'SUPER_ADMIN') throw new Error('Super Admin account cannot be modified.');
+      if (actionType === 'USER_SUSPEND') {
+        target.accountStatus = 'suspended';
+        target.statusReason = String(payload.reason || 'Suspended by Owner Approval');
+        await dbDeleteUserSessions(sql, target.id);
+      } else if (actionType === 'USER_TERMINATE') {
+        target.accountStatus = 'terminated';
+        target.statusReason = String(payload.reason || 'Terminated by Owner Approval');
+        await dbDeleteUserSessions(sql, target.id);
+      } else {
+        target.accountStatus = 'active';
+        target.statusReason = String(payload.reason || 'Reactivated by Owner Approval');
+      }
+      await dbUpsertUser(sql, target);
+      executionResult = { userId: target.id, accountStatus: target.accountStatus };
+    } else if (actionType === 'SUBSCRIPTION_MANAGE') {
+      const target = (await dbGetUserById(sql, targetId)) || (await dbGetUserByEmail(sql, targetId));
+      if (!target) throw new Error('Target artist account not found.');
+      const dash = await dbGetDashboard(sql, target);
+      const operation = String(payload.operation || 'activate');
+      const now = new Date();
+      if (operation === 'cancel') {
+        if (!dash.subscription) throw new Error('User has no subscription record to cancel.');
+        dash.subscription.status = 'cancelled';
+        dash.subscription.autoRenew = false;
+        dash.subscription.cancelledAt = now.toISOString();
+        dash.subscription.revocationReason = String(payload.reason || 'Cancelled by Super Admin').trim();
+        dash.subscription.daysRemaining = 0;
+        await dbSaveDashboard(sql, target.id, dash);
+        executionResult = { userId: target.id, status: 'cancelled' };
+      } else {
+        const overrides = await dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides');
+        const catalog = buildPlanCatalog(overrides || undefined);
+        const plan = catalog[String(payload.planId || '')];
+        if (!plan) throw new Error('Valid planId is required.');
+        const days = Number(payload.validityDays) || plan.validityDays || 30;
+        const expiresAtIso = new Date(now.getTime() + days * 86_400_000).toISOString();
+        dash.planId = plan.id;
+        target.selectedPlanId = plan.id;
+        dash.subscription = {
+          status: 'active',
+          planId: plan.id,
+          planName: plan.name,
+          billingFrequency: plan.type,
+          startedAt: now.toISOString(),
+          expiresAt: expiresAtIso,
+          renewsAt: expiresAtIso.split('T')[0],
+          orderId: `GRANT-${Date.now().toString().slice(-6)}`,
+          amount: 0,
+          autoRenew: false,
+          paymentStatus: 'Owner Approved Grant',
+          daysRemaining: days
+        };
+        await dbUpsertUser(sql, target);
+        await dbSaveDashboard(sql, target.id, dash);
+        executionResult = { userId: target.id, planId: plan.id, expiresAt: expiresAtIso };
+      }
+    } else if (actionType === 'PAYMENT_REFUND') {
+      const order = await dbGetOrderById(sql, targetId);
+      if (!order || order.status !== 'paid') throw new Error('Paid order not found.');
+      order.status = 'refunded';
+      order.refundedAt = new Date().toISOString();
+      order.refundReason = String(payload.reason || 'Refund approved by Owner').trim();
+      await dbSaveOrder(sql, order);
+      executionResult = { orderId: order.orderId, status: 'refunded' };
+    } else if (actionType === 'PROFILE_APPROVE' || actionType === 'PROFILE_REJECT' || actionType === 'PROFILE_REQUEST_CHANGES') {
+      const dec = actionType === 'PROFILE_APPROVE' ? 'approve' : actionType === 'PROFILE_REJECT' ? 'reject' : 'request_changes';
+      const profRes = await executeArtistProfileDecision({
+        sql,
+        env: c.env,
+        fetcher: c.get('fetcher'),
+        userId: targetId,
+        decision: dec,
+        reason: payload.reason,
+        notes: payload.notes,
+        actorEmail: admin.email
+      });
+      if (!profRes.ok) throw new Error(profRes.error || 'Profile update failed.');
+      executionResult = profRes.data;
+    } else if (actionType === 'PROMO_REVOKE') {
+      const reason = String(payload.reason || 'Revoked by Owner Approval').trim();
+      const alloc = await dbRevokePromoSlot(sql, targetId, admin.email, reason);
+      const user = await dbGetUserById(sql, targetId);
+      if (user) {
+        const dash = await dbGetDashboard(sql, user);
+        if (dash.subscription?.isPromotional || dash.subscription?.planId === 'promo-first-10-monthly') {
+          dash.subscription.status = 'revoked';
+          dash.subscription.revokedAt = new Date().toISOString();
+          dash.subscription.revocationReason = reason;
+          await dbSaveDashboard(sql, user.id, dash);
+        }
+      }
+      executionResult = { userId: targetId, revoked: Boolean(alloc), allocation: alloc };
+    } else if (actionType === 'PAYOUT_COMPLETE' || actionType === 'PAYOUT_REJECT') {
+      const payouts = await dbGetPayoutRequests(sql);
+      const payout = payouts.find((p) => p.id === targetId);
+      if (!payout) throw new Error('Payout request not found.');
+      payout.status = actionType === 'PAYOUT_COMPLETE' ? 'Completed' : 'Rejected';
+      payout.processedBy = admin.email;
+      payout.processedAt = new Date().toISOString();
+      payout.notes = payload.reason || payout.notes;
+      await dbSavePayoutRequest(sql, payout);
+      if (actionType === 'PAYOUT_COMPLETE') {
+        await dbSaveLedgerEntry(sql, {
+          id: `led_pout_${payout.id}`,
+          userId: payout.userId,
+          entryType: 'PAYOUT_SETTLED',
+          amountINR: payout.amountINR,
+          status: 'CLEARED',
+          referenceId: payout.reference,
+          description: `Settled payout ${payout.reference}`,
+          source: 'payout_settlement',
+          createdBy: admin.email
+        });
+      }
+      executionResult = { payoutId: payout.id, status: payout.status };
+    } else if (actionType === 'SETTINGS_UPDATE') {
+      const current = await dbGetPlatformSettings(sql);
+      const updated = mergeDeep(current, payload.settings || {});
+      await dbSavePlatformSetting(sql, 'platform_settings', updated);
+      executionResult = { updated: true };
+    } else if (actionType === 'AI_SETTINGS_UPDATE') {
+      const current = await dbGetAiSettings(sql);
+      const updated = { ...current, ...(payload.settings || {}) };
+      await dbSavePlatformSetting(sql, 'ai_service_settings', updated);
+      executionResult = { updated: true };
+    }
+
+    proposal.status = 'EXECUTED';
+    proposal.decidedBy = admin.email;
+    proposal.decisionReason = payload.reason || 'Approved by Owner';
+    proposal.decidedAt = new Date().toISOString();
+    await dbSaveApprovalRequest(sql, proposal);
+
+    await dbSaveAuditLog(sql, {
+      id: 'aud_' + Date.now(),
+      actorEmail: admin.email,
+      actorRole: 'SUPER_ADMIN',
+      action: 'OWNER_APPROVAL_EXECUTED',
+      entityType: proposal.entityType,
+      entityId: proposal.entityId,
+      details: `Executed owner-approved proposal "${proposal.title}" (${proposal.id}). Result: ${JSON.stringify(executionResult)}`,
+      timestamp: new Date().toISOString()
+    });
+
+    return c.json({ success: true, approval: formatApprovalDto(proposal), executionResult });
+  } catch (err: any) {
+    return c.json({ error: err?.message || 'Execution failed.' }, 400);
+  }
+});
+
+superAdminRoutes.post('/api/super-admin/approvals/:id/dismiss', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const proposal = await dbGetApprovalRequestById(sql, c.req.param('id'));
+  if (!proposal) return c.json({ error: 'Approval proposal not found.' }, 404);
+
+  proposal.status = 'DISMISSED';
+  proposal.decidedBy = admin.email;
+  proposal.decidedAt = new Date().toISOString();
+  await dbSaveApprovalRequest(sql, proposal);
+
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now(),
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: 'OWNER_APPROVAL_DISMISSED',
+    entityType: proposal.entityType,
+    entityId: proposal.entityId,
+    details: `Dismissed proposed action "${proposal.title}" (${proposal.id}).`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({ success: true, approval: formatApprovalDto(proposal) });
+});
+
+// ==================== 9. RUDRA AI EXECUTIVE ASSISTANT & USAGE ====================
+
+superAdminRoutes.post('/api/super-admin/ai-assistant/chat', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const { message, activeTab, activeSubmenu, history } = await parseJsonBody<{
+    message?: string;
+    activeTab?: string;
+    activeSubmenu?: string;
+    history?: Array<{ role?: string; content?: string }>;
+  }>(c);
+  if (!message || !String(message).trim()) {
+    return c.json({ error: 'Message is required.' }, 400);
+  }
+
+  const autoCfg = await loadAiAutomationSettings(sql);
+  const master = isAiMasterActive(autoCfg);
+  if (!master.allowed) {
+    await appendAutomationLog(sql, {
+      actorEmail: admin.email,
+      actorRole: 'SUPER_ADMIN',
+      permissionKey: 'aiBehaviour.aiMasterPaused',
+      action: 'AI_ASSISTANT_CHAT_BLOCKED',
+      targetType: 'ai_assistant',
+      targetId: 'rudra_chat',
+      status: 'BLOCKED',
+      details: master.reason || 'AI Engine paused by Super Admin.'
+    });
+    return c.json({ error: master.reason }, 403);
+  }
+
+  const sessionId = `sa_${admin.id}_${new Date().toISOString().slice(0, 10)}`;
+  await recordAiChatTurn(sql, autoCfg, {
+    sessionId,
+    actorEmail: admin.email,
+    role: 'user',
+    content: String(message).trim(),
+    activeTab,
+    activeSubmenu
+  });
+
+  const snapshot = await loadLiveSnapshot(sql, { includeTest: false, includeAi: true });
+  const intelligence = await buildPlatformIntelligence(c.env, sql, snapshot);
+  const paidRevenue = snapshot.paidOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
+  const activeModel = autoCfg.aiBehaviour.activeModel || 'gemini-2.5-flash';
+
+  if (!c.env.GEMINI_API_KEY?.trim()) {
+    const reply = [
+      `Namaste! Main Rudra hoon (Rudra AI — Intelligent Music Distribution Assistant). GEMINI_API_KEY is not configured, so here is a live Neon PostgreSQL summary:`,
+      `• Users: ${snapshot.users.length} | Releases: ${snapshot.releases.length} | Verified Paid Revenue: ₹${paidRevenue.toLocaleString('en-IN')}`,
+      `• Immediate Attention: ${intelligence.immediateAttention.length ? intelligence.immediateAttention.join(' | ') : 'None'}`,
+      `• Next Recommended Step: ${intelligence.nextSteps[0]?.title} — ${intelligence.nextSteps[0]?.recommendedSolution}`
+    ].join('\n\n');
+
+    await recordAiChatTurn(sql, autoCfg, {
+      sessionId,
+      actorEmail: admin.email,
+      role: 'assistant',
+      content: reply,
+      activeTab,
+      activeSubmenu,
+      model: activeModel,
+      aiStatus: 'NOT_CONFIGURED'
+    });
+
+    return c.json({
+      reply,
+      aiStatus: 'NOT_CONFIGURED',
+      model: activeModel,
+      suggestedActions: intelligence.nextSteps.slice(0, 3).map((n) => ({
+        title: n.title,
+        actionType: n.suggestedActionType,
+        targetId: n.targetId,
+        severity: n.severity,
+        explanation: n.technicalExplanation
+      })),
+      dataSource: snapshot.dataSource
+    });
+  }
+
+  const contextSummary = {
+    dataSource: snapshot.dataSource,
+    usersCount: autoCfg.userPermissions.allowAiUserDataAccess ? snapshot.users.length : 'RESTRICTED',
+    releasesCount: snapshot.releases.length,
+    pendingReleases: snapshot.releases.filter((r) => r.status === 'Submitted' || r.status === 'Under Review').length,
+    paidOrdersCount: snapshot.paidOrders.length,
+    paidRevenueINR: paidRevenue,
+    immediateAttention: intelligence.immediateAttention,
+    nextSteps: intelligence.nextSteps.slice(0, 5)
+  };
+
+  const recentHistory = Array.isArray(history)
+    ? history.slice(-6).map((h) => `${h.role === 'user' ? 'Super Admin' : 'Rudra AI'}: ${String(h.content || '').slice(0, 400)}`).join('\n')
+    : '';
+
+  try {
+    const aiRes = await callGeminiJson(
+      c.env,
+      sql,
+      {
+        model: activeModel,
+        feature: 'executive_assistant',
+        actorEmail: admin.email,
+        systemInstruction:
+          'You are Rudra AI inside Rudraatma Command Center. Cite ONLY numbers from LIVE_CONTEXT. Never claim you executed any state change without Owner confirmation.',
+        prompt: `LIVE_CONTEXT:\n${JSON.stringify(contextSummary, null, 2)}\n${recentHistory ? `\nRECENT:\n${recentHistory}\n` : ''}\nSUPER_ADMIN_MESSAGE: ${message.trim()}`
+      },
+      c.get('fetcher')
+    );
+
+    const reply = aiRes.text || 'No response generated.';
+    await recordAiChatTurn(sql, autoCfg, {
+      sessionId,
+      actorEmail: admin.email,
+      role: 'assistant',
+      content: reply,
+      activeTab,
+      activeSubmenu,
+      model: aiRes.model,
+      aiStatus: 'CONNECTED'
+    });
+
+    return c.json({
+      reply,
+      aiStatus: 'CONNECTED',
+      model: aiRes.model,
+      usage: { totalTokens: aiRes.tokens || 0 },
+      suggestedActions: intelligence.nextSteps
+        .filter((n) => n.ownerApprovalRequired && n.suggestedActionType)
+        .slice(0, 3)
+        .map((n) => ({
+          title: n.title,
+          actionType: n.suggestedActionType,
+          targetId: n.targetId,
+          severity: n.severity,
+          explanation: n.technicalExplanation
+        })),
+      dataSource: snapshot.dataSource
+    });
+  } catch (err: any) {
+    return c.json({
+      reply: `Gemini AI request failed (${err?.message || 'API error'}). Live DB snapshot: ${snapshot.users.length} artists, ${snapshot.releases.length} releases, ₹${paidRevenue.toLocaleString('en-IN')} paid revenue.`,
+      aiStatus: 'UNAVAILABLE',
+      error: err?.message,
+      model: activeModel,
+      suggestedActions: [],
+      dataSource: snapshot.dataSource
+    });
+  }
+});
+
+superAdminRoutes.get('/api/super-admin/ai/usage', requireSuperAdmin, async (c) => {
+  const sql = c.get('sql');
+  const [stats, settings] = await Promise.all([dbGetAiUsageStats(sql), dbGetAiSettings(sql)]);
+  const failedCalls = stats.logs.filter((l) => !l.success).length;
+  return c.json({
+    logs: stats.logs,
+    summary: {
+      totalCalls: stats.totalRequests,
+      monthlyRequests: stats.monthlyRequests,
+      successfulCalls: stats.totalRequests - failedCalls,
+      failedCalls,
+      totalTokens: stats.totalTokens,
+      estimatedMonthlyCostUsd: stats.estimatedMonthlyCostUsd,
+      activeModel: settings.geminiModel || 'gemini-2.5-flash',
+      geminiConfigured: Boolean(c.env.GEMINI_API_KEY?.trim())
+    }
+  });
+});
+
+// ==================== 10. REPORTS, SEARCH, NOTIFICATIONS, HEALTH, DISTRIBUTION, SECURITY ====================
+
+superAdminRoutes.get('/api/super-admin/reports', requireSuperAdmin, async (c) => {
+  const type = String(c.req.query('type') || 'daily').toLowerCase();
+  const format = String(c.req.query('format') || 'json').toLowerCase();
+  const includeTest = c.req.query('includeTest') === 'true';
+  const sql = c.get('sql');
+
+  const [snapshot, aiStats] = await Promise.all([
+    loadLiveSnapshot(sql, { includeTest, includeAi: true }),
+    dbGetAiUsageStats(sql)
+  ]);
+
+  const generatedAt = new Date().toISOString();
+  const windowDays = type === 'daily' ? 1 : type === 'weekly' ? 7 : type === 'monthly' ? 30 : 3650;
+  const cutoffMs = Date.now() - windowDays * 86_400_000;
+  let report: any;
+
+  if (type === 'daily' || type === 'weekly' || type === 'monthly') {
+    const usersInWindow = snapshot.users.filter((u) => new Date(u.createdAt).getTime() >= cutoffMs);
+    const releasesInWindow = snapshot.releases.filter((r) => new Date(r.submittedAt || r.releaseDate || 0).getTime() >= cutoffMs);
+    const paidInWindow = snapshot.paidOrders.filter((o) => new Date(o.paidAt || o.createdAt).getTime() >= cutoffMs);
+    const revenueINR = paidInWindow.reduce((s, o) => s + Number(o.amount || 0), 0);
+    const rows = [
+      { metric: 'New Registered Artists', value: usersInWindow.length },
+      { metric: 'Total Production Users', value: snapshot.users.length },
+      { metric: 'Releases Submitted in Window', value: releasesInWindow.length },
+      { metric: 'Verified Paid Orders in Window', value: paidInWindow.length },
+      { metric: 'Verified Paid Revenue (INR)', value: revenueINR },
+      { metric: 'Pending KYC Queue', value: snapshot.users.filter((u) => u.kyc?.status === 'Pending').length }
+    ];
+    report = {
+      ok: true,
+      reportType: type,
+      title: `${type.charAt(0).toUpperCase() + type.slice(1)} Platform Summary Report`,
+      generatedAt,
+      dataSource: snapshot.dataSource,
+      windowDays,
+      summary: { newUsers: usersInWindow.length, releasesSubmitted: releasesInWindow.length, paidOrders: paidInWindow.length, paidRevenueINR: revenueINR },
+      headers: ['Metric', 'Verified Value'],
+      rows,
+      csv: rowsToCsv(['Metric', 'Verified Value'], rows.map((r) => [r.metric, r.value])),
+      missingOrUnavailable: []
+    };
+  } else if (type === 'users') {
+    const rows = snapshot.users.map((u) => ({
+      id: u.id,
+      fullName: u.fullName,
+      email: u.email,
+      country: u.country,
+      accountStatus: u.accountStatus || 'active',
+      kycStatus: u.kyc?.status || 'Not Submitted',
+      isActive: u.isActive ? 'Verified' : 'Unverified',
+      createdAt: u.createdAt
+    }));
+    report = {
+      ok: true,
+      reportType: 'users',
+      title: 'User Registration Report',
+      generatedAt,
+      dataSource: snapshot.dataSource,
+      summary: { totalUsers: rows.length, active: rows.filter((r) => r.accountStatus === 'active').length },
+      headers: ['User ID', 'Full Name', 'Email', 'Country', 'Account Status', 'KYC Status', 'Email Verified', 'Registered At'],
+      rows,
+      csv: rowsToCsv(
+        ['User ID', 'Full Name', 'Email', 'Country', 'Account Status', 'KYC Status', 'Email Verified', 'Registered At'],
+        rows.map((r) => [r.id, r.fullName, r.email, r.country, r.accountStatus, r.kycStatus, r.isActive, r.createdAt])
+      ),
+      missingOrUnavailable: []
+    };
+  } else if (type === 'releases') {
+    const rows = snapshot.releases.map((r) => ({
+      id: r.id,
+      title: r.title,
+      artist: r.artist,
+      ownerEmail: r.ownerEmail,
+      type: r.type,
+      upc: r.upc || 'Pending',
+      tracksCount: r.tracks?.length || 0,
+      status: r.status,
+      submittedAt: r.submittedAt || ''
+    }));
+    report = {
+      ok: true,
+      reportType: 'releases',
+      title: 'Release Operations Report',
+      generatedAt,
+      dataSource: snapshot.dataSource,
+      summary: { totalReleases: rows.length },
+      headers: ['Release ID', 'Title', 'Artist', 'Owner Email', 'Format', 'UPC', 'Tracks', 'Status', 'Submitted At'],
+      rows,
+      csv: rowsToCsv(
+        ['Release ID', 'Title', 'Artist', 'Owner Email', 'Format', 'UPC', 'Tracks', 'Status', 'Submitted At'],
+        rows.map((r) => [r.id, r.title, r.artist, r.ownerEmail, r.type, r.upc, r.tracksCount, r.status, r.submittedAt])
+      ),
+      missingOrUnavailable: []
+    };
+  } else if (type === 'revenue') {
+    const rows = snapshot.orders.map((o) => ({
+      orderId: o.orderId,
+      paymentId: o.paymentId || '—',
+      userEmail: o.userEmail,
+      planName: o.planName,
+      amountINR: Number(o.amount || 0),
+      status: o.status,
+      countedInRevenue: o.status === 'paid' ? 'YES' : 'NO',
+      createdAt: o.createdAt
+    }));
+    report = {
+      ok: true,
+      reportType: 'revenue',
+      title: 'Verified Revenue Report',
+      generatedAt,
+      dataSource: snapshot.dataSource,
+      summary: {
+        totalOrders: rows.length,
+        paidOrders: snapshot.paidOrders.length,
+        verifiedPaidRevenueINR: snapshot.paidOrders.reduce((s, o) => s + Number(o.amount || 0), 0)
+      },
+      headers: ['Order ID', 'Payment ID', 'Customer Email', 'Plan', 'Amount (INR)', 'Order Status', 'Counted In Revenue', 'Timestamp'],
+      rows,
+      csv: rowsToCsv(
+        ['Order ID', 'Payment ID', 'Customer Email', 'Plan', 'Amount (INR)', 'Order Status', 'Counted In Revenue', 'Timestamp'],
+        rows.map((r) => [r.orderId, r.paymentId, r.userEmail, r.planName, r.amountINR, r.status, r.countedInRevenue, r.createdAt])
+      ),
+      missingOrUnavailable: []
+    };
+  } else if (type === 'security') {
+    const rows = snapshot.auditLogs.slice(0, 200);
+    report = {
+      ok: true,
+      reportType: 'security',
+      title: 'Security & Audit Trail Report',
+      generatedAt,
+      dataSource: snapshot.dataSource,
+      summary: { totalLoggedEvents: snapshot.auditLogs.length },
+      headers: ['Event ID', 'Timestamp', 'Actor', 'Role', 'Action', 'Entity', 'Details'],
+      rows,
+      csv: rowsToCsv(
+        ['Event ID', 'Timestamp', 'Actor', 'Role', 'Action', 'Entity', 'Details'],
+        rows.map((r) => [r.id, r.timestamp, r.actorEmail, r.actorRole, r.action, r.entityType, r.details])
+      ),
+      missingOrUnavailable: []
+    };
+  } else {
+    const rows = aiStats.logs;
+    report = {
+      ok: true,
+      reportType: 'ai',
+      title: 'AI Activity & Usage Report',
+      generatedAt,
+      dataSource: snapshot.dataSource,
+      summary: {
+        totalAiReviewScans: snapshot.aiJobs.length,
+        completedReviews: snapshot.aiResults.length,
+        assistantAndApiCalls: rows.length,
+        totalTokensLogged: aiStats.totalTokens
+      },
+      headers: ['ID', 'Feature', 'Model', 'Total Tokens', 'Actor', 'Success', 'Timestamp'],
+      rows,
+      csv: rowsToCsv(
+        ['ID', 'Feature', 'Model', 'Total Tokens', 'Actor', 'Success', 'Timestamp'],
+        rows.map((r) => [r.id, r.feature, r.model, r.totalTokens, r.actorEmail || 'system', r.success, r.createdAt])
+      ),
+      missingOrUnavailable: []
+    };
+  }
+
+  if (format === 'csv') {
+    return new Response(report.csv, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="rudraatma-${type}-report.csv"`
+      }
+    });
+  }
+  return c.json(report);
+});
+
+superAdminRoutes.get('/api/super-admin/search', requireSuperAdmin, async (c) => {
+  const q = String(c.req.query('q') || '').trim().toLowerCase();
+  const includeTest = c.req.query('includeTest') === 'true';
+  if (!q || q.length < 2) {
+    return c.json({ users: [], releases: [], orders: [], tickets: [], actions: [] });
+  }
+
+  const snapshot = await loadLiveSnapshot(c.get('sql'), { includeTest });
+  const matchedUsers = snapshot.users
+    .filter((u) => u.fullName.toLowerCase().includes(q) || u.email.toLowerCase().includes(q) || u.id.toLowerCase().includes(q))
+    .slice(0, 6)
+    .map((u) => ({
+      id: u.id,
+      fullName: u.fullName,
+      email: u.email,
+      accountStatus: u.accountStatus || 'active',
+      kycStatus: u.kyc?.status || 'Not Submitted'
+    }));
+
+  const matchedReleases = snapshot.releases
+    .filter((r) => r.title.toLowerCase().includes(q) || r.artist.toLowerCase().includes(q) || (r.upc || '').toLowerCase().includes(q))
+    .slice(0, 6)
+    .map((r) => ({ id: r.id, title: r.title, artist: r.artist, status: r.status, upc: r.upc || '' }));
+
+  const matchedOrders = snapshot.orders
+    .filter((o) => o.orderId.toLowerCase().includes(q) || (o.paymentId || '').toLowerCase().includes(q) || o.userEmail.toLowerCase().includes(q))
+    .slice(0, 6)
+    .map((o) => ({ orderId: o.orderId, paymentId: o.paymentId || '', userEmail: o.userEmail, planName: o.planName, amount: o.amount, status: o.status }));
+
+  const tickets: any[] = [];
+  for (const u of snapshot.users) {
+    const dash = snapshot.dashboards.get(u.id);
+    for (const t of dash?.tickets || []) {
+      if (t.subject.toLowerCase().includes(q) || t.id.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)) {
+        tickets.push({ id: t.id, subject: t.subject, userEmail: u.email, status: t.status || 'Open', sourceType: 'ticket' });
+      }
+    }
+  }
+
+  const actions = [
+    { id: 'overview', label: 'Overview / Executive Dashboard', tab: 'overview', submenu: 'executive-overview' },
+    { id: 'users', label: 'User Management & Accounts', tab: 'users', submenu: 'all-users' },
+    { id: 'kyc', label: 'KYC Verification Queue', tab: 'users', submenu: 'kyc-pending' },
+    { id: 'releases', label: 'Music & Release Management', tab: 'releases', submenu: 'all-releases' },
+    { id: 'finance', label: 'Royalty & Finance / Payouts', tab: 'finance', submenu: 'financial-overview' },
+    { id: 'settings', label: 'Settings, Email & Backups', tab: 'settings', submenu: 'general-settings' }
+  ].filter((a) => a.label.toLowerCase().includes(q) || a.tab.includes(q));
+
+  return c.json({ users: matchedUsers, releases: matchedReleases, orders: matchedOrders, tickets: tickets.slice(0, 6), actions });
+});
+
+superAdminRoutes.get('/api/super-admin/notifications', requireSuperAdmin, async (c) => {
+  const sql = c.get('sql');
+  const [snapshot, approvals, emailQueue] = await Promise.all([
+    loadLiveSnapshot(sql, { includeTest: false }),
+    dbListApprovalRequests(sql),
+    dbGetEmailQueueStats(sql)
+  ]);
+
+  const items: any[] = [];
+  const pendingKyc = snapshot.users.filter((u) => u.kyc?.status === 'Pending');
+  if (pendingKyc.length > 0) {
+    items.push({
+      id: 'n_kyc_pending',
+      severity: 'high',
+      title: `${pendingKyc.length} KYC Verification(s) Pending`,
+      detail: `${pendingKyc[0].fullName} awaiting approval`,
+      tab: 'users',
+      submenu: 'kyc-pending',
+      timestamp: pendingKyc[0].kyc?.submittedAt || pendingKyc[0].createdAt
+    });
+  }
+  const pendingReleases = snapshot.releases.filter((r) => r.status === 'Submitted' || r.status === 'Under Review');
+  if (pendingReleases.length > 0) {
+    items.push({
+      id: 'n_rel_pending',
+      severity: 'high',
+      title: `${pendingReleases.length} Release(s) Awaiting Review`,
+      detail: `Latest: "${pendingReleases[0].title}"`,
+      tab: 'releases',
+      submenu: 'pending-releases',
+      timestamp: pendingReleases[0].submittedAt || new Date().toISOString()
+    });
+  }
+  const pendingApprovals = approvals.filter((a) => a.status === 'PENDING' || a.status === 'PENDING_OWNER_APPROVAL');
+  if (pendingApprovals.length > 0) {
+    items.push({
+      id: 'n_apr_pending',
+      severity: 'critical',
+      title: `${pendingApprovals.length} Action(s) Need Owner Approval`,
+      detail: pendingApprovals[0].title,
+      tab: 'security',
+      submenu: 'owner-approvals',
+      timestamp: pendingApprovals[0].createdAt
+    });
+  }
+  if (emailQueue.failed > 0) {
+    items.push({
+      id: 'n_email_failed',
+      severity: 'high',
+      title: `${emailQueue.failed} Failed Email Delivery Job(s)`,
+      detail: 'Check Apps Script configuration in System Health',
+      tab: 'health',
+      submenu: 'email-status',
+      timestamp: new Date().toISOString()
+    });
+  }
+
+  return c.json({ items, unreadCount: items.length });
+});
+
+superAdminRoutes.get('/api/super-admin/system-health', requireSuperAdmin, async (c) => {
+  const sql = c.get('sql');
+  const emailDiag = getSafeEmailDiagnostics(c.env);
+  const t0 = Date.now();
+  let dbHealthy = true;
+  let dbError: string | null = null;
+  try {
+    await sql.query('SELECT 1');
+  } catch (err: any) {
+    dbHealthy = false;
+    dbError = err?.message || 'Database ping failed';
+  }
+  const [emailQueue, aiSettings, aiAuditLogs] = await Promise.all([
+    dbGetEmailQueueStats(sql).catch(() => ({ queued: 0, sent: 0, failed: 0, recent: [] })),
+    dbGetAiSettings(sql),
+    dbListAiAuditLogs(sql, 40)
+  ]);
+
+  return c.json({
+    checkedAt: new Date().toISOString(),
+    runtime: {
+      nodeVersion: 'cloudflare-workers-v8',
+      platform: 'cloudflare-workers',
+      uptimeSeconds: 0,
+      environment: c.env.NODE_ENV || 'production',
+      memoryMB: { rss: 0, heapUsed: 0, heapTotal: 0 }
+    },
+    database: {
+      mode: resolveDatabaseUrl(c.env) ? 'postgresql' : 'mock-sql',
+      healthy: dbHealthy,
+      latencyMs: Date.now() - t0,
+      pool: null,
+      error: dbError
+    },
+    storage: {
+      provider: getStorageProviderName(c.env),
+      s3Configured: Boolean(c.env.S3_BUCKET && c.env.S3_ACCESS_KEY_ID && c.env.S3_SECRET_ACCESS_KEY)
+    },
+    email: {
+      ...emailDiag,
+      queue: emailQueue
+    },
+    integrations: {
+      razorpayConfigured: Boolean(c.env.RAZORPAY_KEY_ID?.trim() && c.env.RAZORPAY_KEY_SECRET?.trim()),
+      razorpayWebhookConfigured: Boolean(c.env.RAZORPAY_WEBHOOK_SECRET?.trim()),
+      geminiConfigured: Boolean(c.env.GEMINI_API_KEY?.trim()),
+      geminiModel: aiSettings.geminiModel || 'gemini-2.5-flash',
+      acoustIdConfigured: Boolean(c.env.ACOUSTID_API_KEY?.trim()),
+      ffmpeg: { installed: false, reason: 'Native binary unavailable in Cloudflare Workers isolate' },
+      chromaprint: { installed: false, reason: 'Native binary unavailable in Cloudflare Workers isolate' }
+    },
+    serverLogs: aiAuditLogs.slice(0, 30)
+  });
+});
+
+superAdminRoutes.get('/api/super-admin/distribution', requireSuperAdmin, async (c) => {
+  const includeTest = c.req.query('includeTest') === 'true';
+  const snapshot = await loadLiveSnapshot(c.get('sql'), { includeTest });
+
+  const deliveries = snapshot.releases.map((r) => ({
+    releaseId: r.id,
+    title: r.title,
+    artist: r.artist,
+    ownerEmail: r.ownerEmail,
+    upc: r.upc || 'Not Assigned',
+    tracksCount: Array.isArray(r.tracks) ? r.tracks.length : 1,
+    releaseStatus: r.status,
+    deliveryState:
+      r.status === 'Rejected' || r.status === 'Action Required'
+        ? 'Held / Action Required'
+        : ['Live', 'Published', 'Delivered', 'Distributed'].includes(r.status)
+          ? 'Internal Catalog Live (External DSP Feed Not Configured)'
+          : r.status === 'Approved'
+            ? 'Ready for Delivery Queue'
+            : 'In Review Queue',
+    submittedAt: r.submittedAt || r.releaseDate || '',
+    lastUpdatedAt: r.lastReviewedAt || r.distributedAt || r.submittedAt || ''
+  }));
+
+  return c.json({
+    aggregatorConfigured: false,
+    providers: [
+      { id: 'spotify', name: 'Spotify for Artists Feed', type: 'DSP Aggregator', status: 'Not Configured', details: 'Requires DDEX partner feed credentials.' },
+      { id: 'apple', name: 'Apple Music / iTunes Producer', type: 'DSP Aggregator', status: 'Not Configured', details: 'Requires Apple delivery partner credentials.' },
+      { id: 'youtube-oac', name: 'YouTube Data API v3', type: 'OAuth 2.0 Channel Link', status: c.env.YOUTUBE_CLIENT_ID ? 'Configured' : 'Not Configured', details: 'YouTube OAuth 2.0 channel verification.' }
+    ],
+    deliveries,
+    summary: {
+      totalReleases: deliveries.length,
+      readyForQueue: deliveries.filter((d) => d.releaseStatus === 'Approved').length,
+      catalogLive: deliveries.filter((d) => ['Live', 'Published', 'Delivered', 'Distributed'].includes(d.releaseStatus)).length,
+      heldOrRejected: deliveries.filter((d) => d.releaseStatus === 'Rejected' || d.releaseStatus === 'Action Required').length
+    }
+  });
+});
+
+superAdminRoutes.get('/api/super-admin/security-overview', requireSuperAdmin, async (c) => {
+  const sql = c.get('sql');
+  const now = Date.now();
+  const [sessions, loginAttempts, users, settings] = await Promise.all([
+    dbListActiveSessions(sql, now),
+    dbListLoginAttempts(sql),
+    dbListUsers(sql),
+    dbGetPlatformSettings(sql)
+  ]);
+
+  const userMap = new Map(users.map((u) => [u.id, u]));
+  const activeAdminSessions = sessions
+    .filter((s) => userMap.get(s.userId)?.role === 'SUPER_ADMIN')
+    .map((s) => {
+      const u = userMap.get(s.userId)!;
+      return {
+        tokenPrefix: s.token.slice(0, 12) + '...',
+        email: u.email,
+        role: u.role,
+        loginAt: new Date(s.createdAt || s.expiresAt).toISOString(),
+        lastActivityAt: new Date(s.lastSeenAt || s.expiresAt).toISOString(),
+        twoFactorVerified: Boolean(settings.adminTwoFactorEnabled)
+      };
+    });
+
+  return c.json({
+    activeAdminSessions,
+    totalActiveUserSessions: sessions.length,
+    twoFactorEnabled: Boolean(settings.adminTwoFactorEnabled && settings.adminTotpPinHash),
+    failedLogins: loginAttempts.map((a) => ({
+      key: a.email,
+      count: a.count,
+      locked: a.lockedUntil > now,
+      lockedUntil: a.lockedUntil > now ? new Date(a.lockedUntil).toISOString() : null,
+      lastAttempt: a.lastAttempt ? new Date(a.lastAttempt).toISOString() : new Date().toISOString()
+    })),
+    rbacMatrix: [
+      { role: 'SUPER_ADMIN', scope: 'Full Platform Governance', dashboardAccess: true, kycReview: true, releaseReview: true, financeAndRefunds: true, settingsAndWebsite: true },
+      { role: 'admin', scope: 'Standard Catalog Admin', dashboardAccess: false, kycReview: false, releaseReview: true, financeAndRefunds: false, settingsAndWebsite: false },
+      { role: 'artist / label_manager', scope: 'Creator Workspace Only', dashboardAccess: false, kycReview: false, releaseReview: false, financeAndRefunds: false, settingsAndWebsite: false }
+    ]
+  });
+});
+
+// ==================== 11. ARTIST ONBOARDING, PROMOTIONS, FINANCE & INFRASTRUCTURE ====================
+
+superAdminRoutes.get('/api/super-admin/artist-profiles', requireSuperAdmin, async (c) => {
+  const includeTest = c.req.query('includeTest') === 'true';
+  const statusFilter = String(c.req.query('status') || 'all').toLowerCase();
+  const q = String(c.req.query('q') || '').trim().toLowerCase();
+  const sql = c.get('sql');
+
+  const [users, submissions, promotions] = await Promise.all([
+    dbListUsers(sql),
+    dbListArtistProfileSubmissions(sql),
+    dbListPromotions(sql)
+  ]);
+
+  const subMap = new Map(submissions.map((s) => [s.userId, s]));
+  const promoMap = new Map(promotions.map((p) => [p.userId, p]));
+  const sevenDaysAgo = Date.now() - 7 * 86_400_000;
+
+  const enriched = users
+    .filter((u) => u.role !== 'SUPER_ADMIN')
+    .filter((u) => includeTest || !isTestOrDemoUser(u))
+    .map((u) => {
+      const sub = subMap.get(u.id);
+      const profileData: any = sub?.profileData || u.artistProfile || {};
+      const completion = computeArtistProfileCompletion(profileData);
+      const normStatus = normalizeProfileStatus(sub?.status || u.artistProfileStatus);
+      return {
+        userId: u.id,
+        fullName: u.fullName,
+        email: u.email,
+        country: u.country,
+        isActive: u.isActive,
+        accountStatus: u.accountStatus || 'active',
+        createdAt: u.createdAt,
+        displayName: profileData.stageName || profileData.displayName || u.fullName,
+        legalName: profileData.legalName || u.fullName,
+        primaryGenre: profileData.primaryGenre || '—',
+        city: profileData.city || '—',
+        completionPercent: completion.percent,
+        missingFields: completion.missingFields,
+        profileStatus: normStatus,
+        profileData,
+        submittedAt: sub?.submittedAt,
+        reviewedAt: sub?.reviewedAt,
+        reviewedBy: sub?.reviewedBy,
+        rejectionReason: sub?.rejectionReason,
+        promoAllocation: promoMap.get(u.id) || null
+      };
+    });
+
+  const counts = {
+    totalArtists: enriched.length,
+    newRegistrations: enriched.filter((x) => new Date(x.createdAt).getTime() >= sevenDaysAgo).length,
+    incomplete: enriched.filter((x) => x.profileStatus === 'DRAFT').length,
+    pendingReview: enriched.filter((x) => x.profileStatus === 'PENDING_REVIEW' || x.profileStatus === 'UNDER_REVIEW').length,
+    approved: enriched.filter((x) => x.profileStatus === 'APPROVED').length,
+    rejectedOrChanges: enriched.filter((x) => x.profileStatus === 'REJECTED' || x.profileStatus === 'CHANGES_REQUIRED').length
+  };
+
+  const items = enriched.filter((x) => {
+    if (statusFilter === 'new' && new Date(x.createdAt).getTime() < sevenDaysAgo) return false;
+    if (statusFilter === 'incomplete' && x.profileStatus !== 'DRAFT') return false;
+    if (statusFilter === 'pending' && x.profileStatus !== 'PENDING_REVIEW' && x.profileStatus !== 'UNDER_REVIEW') return false;
+    if (statusFilter === 'approved' && x.profileStatus !== 'APPROVED') return false;
+    if (statusFilter === 'rejected' && x.profileStatus !== 'REJECTED' && x.profileStatus !== 'CHANGES_REQUIRED') return false;
+    if (q && !x.displayName.toLowerCase().includes(q) && !x.legalName.toLowerCase().includes(q) && !x.email.toLowerCase().includes(q)) {
+      return false;
+    }
+    return true;
+  });
+
+  return c.json({ items, counts, dataUnavailable: false });
+});
+
+superAdminRoutes.post('/api/super-admin/artist-profiles/:userId/review', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const { decision, reason, notes } = await parseJsonBody<{ decision?: string; reason?: string; notes?: string }>(c);
+  if (!decision || !['approve', 'reject', 'request_changes', 'under_review'].includes(decision)) {
+    return c.json({ error: 'Invalid profile review decision.' }, 400);
+  }
+  const result = await executeArtistProfileDecision({
+    sql: c.get('sql'),
+    env: c.env,
+    fetcher: c.get('fetcher'),
+    userId: c.req.param('userId'),
+    decision,
+    reason,
+    notes,
+    actorEmail: admin.email
+  });
+  return c.json(result.ok ? result.data : { error: result.error }, result.status as any);
+});
+
+superAdminRoutes.get('/api/super-admin/promotions', requireSuperAdmin, async (c) => {
+  const sql = c.get('sql');
+  const [settings, promotions, users, submissions] = await Promise.all([
+    dbGetPlatformSettings(sql),
+    dbListPromotions(sql),
+    dbListUsers(sql),
+    dbListArtistProfileSubmissions(sql)
+  ]);
+
+  const totalSlots = settings.first10PromoLimit || 10;
+  const allocatedUserIds = new Set(promotions.map((p) => p.userId));
+  const subMap = new Map(submissions.map((s) => [s.userId, s]));
+
+  const approvedPromotions = promotions.map((p) => ({
+    ...p,
+    artistDisplayName: p.artistName,
+    activatedAt: p.grantedAt
+  }));
+
+  const eligibleApplications = users
+    .filter((u) => u.role !== 'SUPER_ADMIN' && !isTestOrDemoUser(u) && !allocatedUserIds.has(u.id))
+    .map((u) => {
+      const sub = subMap.get(u.id);
+      const norm = normalizeProfileStatus(sub?.status || u.artistProfileStatus);
+      return {
+        userId: u.id,
+        displayName: (sub?.profileData as any)?.stageName || u.fullName,
+        email: u.email,
+        profileStatus: norm
+      };
+    })
+    .filter((x) => x.profileStatus === 'PENDING_REVIEW' || x.profileStatus === 'UNDER_REVIEW');
+
+  const slotsUsed = promotions.filter((p) => p.status !== 'REVOKED').length;
+
+  return c.json({
+    totalSlots,
+    slotsUsed,
+    slotsRemaining: Math.max(0, totalSlots - slotsUsed),
+    activeCount: promotions.filter((p) => p.status === 'ACTIVE').length,
+    expiredCount: promotions.filter((p) => p.status === 'EXPIRED').length,
+    revokedCount: promotions.filter((p) => p.status === 'REVOKED').length,
+    approvedPromotions,
+    eligibleApplications
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/promotions/:userId/revoke', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const userId = c.req.param('userId');
+  const { reason } = await parseJsonBody<{ reason?: string }>(c);
+  if (!reason || !String(reason).trim()) {
+    return c.json({ error: 'Revocation reason is required.' }, 400);
+  }
+
+  const revoked = await dbRevokePromoSlot(sql, userId, admin.email, reason.trim());
+  if (!revoked) return c.json({ error: 'Promotional allocation not found for this artist.' }, 404);
+
+  const user = await dbGetUserById(sql, userId);
+  if (user) {
+    const dash = await dbGetDashboard(sql, user);
+    if (dash.subscription?.isPromotional || dash.subscription?.planId === 'promo-first-10-monthly') {
+      dash.subscription.status = 'revoked';
+      dash.subscription.revokedAt = new Date().toISOString();
+      dash.subscription.revocationReason = reason.trim();
+      await dbSaveDashboard(sql, user.id, dash);
+    }
+  }
+
+  await dbSaveAuditLog(sql, {
+    id: `aud_${Date.now()}`,
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: 'PROMO_SLOT_REVOKED',
+    entityType: 'promotional_allocation',
+    entityId: userId,
+    details: `Revoked promo slot #${revoked.slotNumber}. Reason: ${reason.trim()}`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({ success: true, allocation: revoked });
+});
+
+superAdminRoutes.get('/api/super-admin/financial-governance', requireSuperAdmin, async (c) => {
+  const sql = c.get('sql');
+  const [users, statements, payouts, ledger] = await Promise.all([
+    dbListUsers(sql),
+    dbGetVerifiedRoyaltyStatements(sql),
+    dbGetPayoutRequests(sql),
+    dbGetLedgerEntries(sql)
+  ]);
+
+  const artistBalances = await Promise.all(
+    users
+      .filter((u) => u.role !== 'SUPER_ADMIN' && !isTestOrDemoUser(u))
+      .map(async (u) => {
+        const fin = await computeRealFinancialSummary(sql, u.id);
+        const projected = ledger
+          .filter((e) => e.userId === u.id && String(e.entryType).toUpperCase() === 'ROYALTY_PROJECTED')
+          .reduce((s, e) => s + Number(e.amountINR || 0), 0);
+        return {
+          userId: u.id,
+          displayName: (u.artistProfile as any)?.stageName || u.fullName,
+          email: u.email,
+          clearedBalance: fin.clearedBalance,
+          pendingRoyalties: fin.pendingRoyaltyHold,
+          projectedRoyalties: Math.round(projected * 100) / 100,
+          completedPayouts: fin.settledPayouts
+        };
+      })
+  );
+
+  return c.json({
+    artistBalances,
+    pendingSettlements: payouts.filter((p) => p.status === 'Pending' || p.status === 'Processing'),
+    successfulPayouts: payouts.filter((p) => p.status === 'Completed'),
+    verifiedStatements: statements
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/financial-governance/statements', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const body = await parseJsonBody<{
+    userId?: string;
+    month?: string;
+    monthLabel?: string;
+    status?: 'Cleared' | 'In Clearance' | 'Processing' | 'Projected';
+    grossRoyalty?: number;
+    netRoyalty?: number;
+    streams?: number;
+    dspBreakdown?: Record<string, number>;
+  }>(c);
+  if (!body.userId || !body.month || body.netRoyalty === undefined) {
+    return c.json({ error: 'userId, month, and netRoyalty are required.' }, 400);
+  }
+  const artist = await dbGetUserById(sql, body.userId);
+  if (!artist) return c.json({ error: 'Artist user not found.' }, 404);
+
+  const statementId = `STMT-${body.month}-${randomHex(3).toUpperCase()}`;
+  const status = body.status || 'Cleared';
+  const netRoyalty = Number(body.netRoyalty || 0);
+  const grossRoyalty = Number(body.grossRoyalty || netRoyalty);
+  const streams = Number(body.streams || 0);
+
+  await dbSaveVerifiedRoyaltyStatement(sql, {
+    id: statementId,
+    userId: artist.id,
+    month: body.month,
+    monthLabel: body.monthLabel || body.month,
+    status,
+    grossRoyalty,
+    netRoyalty,
+    streams,
+    dspBreakdown: body.dspBreakdown || {},
+    statementRef: statementId,
+    verifiedBy: admin.email
+  });
+
+  if (netRoyalty > 0) {
+    await dbSaveLedgerEntry(sql, {
+      id: `led_stmt_${statementId}`,
+      userId: artist.id,
+      entryType: status === 'Projected' ? 'ROYALTY_PROJECTED' : 'ROYALTY_CREDIT',
+      amountINR: netRoyalty,
+      status: status === 'Cleared' ? 'CLEARED' : 'PENDING',
+      referenceId: statementId,
+      statementMonth: body.month,
+      description: `DSP Royalty Statement (${body.monthLabel || body.month})`,
+      source: 'dsp_statement',
+      createdBy: admin.email
+    });
+  }
+
+  return c.json({ success: true, statementId });
+});
+
+superAdminRoutes.post('/api/super-admin/financial-governance/payouts/:payoutId/process', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const payouts = await dbGetPayoutRequests(sql);
+  const payout = payouts.find((p) => p.id === c.req.param('payoutId'));
+  if (!payout) return c.json({ error: 'Payout request not found.' }, 404);
+
+  const { action, notes } = await parseJsonBody<{ action?: 'complete' | 'reject'; notes?: string }>(c);
+  if (!action || !['complete', 'reject'].includes(action)) {
+    return c.json({ error: 'Action must be complete or reject.' }, 400);
+  }
+
+  payout.status = action === 'complete' ? 'Completed' : 'Rejected';
+  payout.processedBy = admin.email;
+  payout.processedAt = new Date().toISOString();
+  if (notes?.trim()) payout.notes = notes.trim();
+  await dbSavePayoutRequest(sql, payout);
+
+  if (action === 'complete') {
+    await dbSaveLedgerEntry(sql, {
+      id: `led_pout_${payout.id}`,
+      userId: payout.userId,
+      entryType: 'PAYOUT_SETTLED',
+      amountINR: payout.amountINR,
+      status: 'CLEARED',
+      referenceId: payout.reference,
+      description: `Payout settled (${payout.method}) - ${payout.reference}`,
+      source: 'payout_settlement',
+      createdBy: admin.email
+    });
+  }
+
+  return c.json({ success: true, payout });
+});
+
+superAdminRoutes.get('/api/super-admin/infrastructure', requireSuperAdmin, async (c) => {
+  const sql = c.get('sql');
+  const t0 = Date.now();
+  const [users, dashboards, orders, promotions, emailQueue] = await Promise.all([
+    dbListUsers(sql),
+    dbListDashboards(sql),
+    dbListOrders(sql),
+    dbListPromotions(sql),
+    dbGetEmailQueueStats(sql)
+  ]);
+
+  return c.json({
+    runtime: 'cloudflare-workers',
+    database: {
+      provider: 'neon-postgresql-serverless',
+      latencyMs: Date.now() - t0,
+      healthy: true
+    },
+    counters: {
+      users: users.length,
+      dashboards: dashboards.length,
+      orders: orders.length,
+      promotionalSlots: promotions.length,
+      releases: dashboards.reduce((s, d) => s + (d.data?.releases?.length || 0), 0)
+    },
+    storageProvider: getStorageProviderName(c.env),
+    emailQueue
+  });
+});
+
+superAdminRoutes.get('/api/super-admin/infrastructure/backup', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const [users, dashboards, orders, statements, payouts, promotions, settings] = await Promise.all([
+    dbListUsers(sql),
+    dbListDashboards(sql),
+    dbListOrders(sql),
+    dbGetVerifiedRoyaltyStatements(sql),
+    dbGetPayoutRequests(sql),
+    dbListPromotions(sql),
+    dbGetPlatformSettings(sql)
+  ]);
+
+  const safeSettings: any = { ...settings };
+  delete safeSettings.adminTotpPinHash;
+
+  await dbSaveAuditLog(sql, {
+    id: `aud_${Date.now()}`,
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: 'BACKUP_SNAPSHOT_EXPORTED',
+    entityType: 'infrastructure',
+    entityId: 'neon_backup',
+    details: `Super Admin exported JSON platform snapshot (${users.length} users, ${orders.length} orders).`,
+    timestamp: new Date().toISOString()
+  });
+
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    exportedBy: admin.email,
+    users: users.map(sanitizeUserForClient),
+    dashboards,
+    orders,
+    statements,
+    payouts,
+    promotions,
+    settings: safeSettings
+  };
+
+  return new Response(JSON.stringify(payload, null, 2), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': `attachment; filename="rudraatma_backup_${new Date().toISOString().split('T')[0]}.json"`,
+      'Cache-Control': 'no-store'
+    }
+  });
+});

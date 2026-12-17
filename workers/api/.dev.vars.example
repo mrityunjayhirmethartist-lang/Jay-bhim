@@ -1,0 +1,60 @@
+# Cloudflare Workers Backend Environment Variables / Secrets (.dev.vars for local wrangler dev)
+# NEVER commit .dev.vars or real secret values. Set secrets in production with `npx wrangler secret put <NAME>`.
+
+# --- Environment Mode & Public URLs ---
+NODE_ENV=development
+APP_URL=https://rudraatma-music.workers.dev
+FRONTEND_URL=https://rudraatma-music.workers.dev
+# Public URL of this API Worker (used to build default OAuth callbacks if provider redirect URI is omitted):
+API_BASE_URL=https://rudraatma-music-api.YOUR_SUBDOMAIN.workers.dev
+BACKEND_URL=https://rudraatma-music-api.YOUR_SUBDOMAIN.workers.dev
+
+# --- Neon PostgreSQL Database (Required in Production) ---
+DATABASE_URL=
+# Optional alias if upgrading from Render/external Postgres:
+EXTERNAL_DATABASE_URL=
+
+# --- Super Admin Bootstrap ---
+SUPER_ADMIN_EMAIL=
+SUPER_ADMIN_PASSWORD=
+SUPER_ADMIN_BOOTSTRAP_SECRET=
+SUPER_ADMIN_NAME=Rudraatma Super Admin
+
+# --- Transactional Email Relay (Google Apps Script HTTPS Webhook) ---
+GOOGLE_SCRIPT_URL=
+GOOGLE_SCRIPT_SECRET=
+
+# --- Razorpay Payment Gateway ---
+RAZORPAY_KEY_ID=
+RAZORPAY_KEY_SECRET=
+RAZORPAY_WEBHOOK_SECRET=
+
+# --- YouTube OAuth 2.0 & YouTube Data API v3 ---
+YOUTUBE_CLIENT_ID=
+YOUTUBE_CLIENT_SECRET=
+YOUTUBE_REDIRECT_URI=
+# Optional YouTube Data API key:
+YOUTUBE_API_KEY=
+
+# --- Google Workspace OAuth (Optional server-side client config / redirect URI) ---
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+GMAIL_REDIRECT_URI=
+
+# --- AI & Audio Compliance APIs (Gemini + AcoustID) ---
+GEMINI_API_KEY=
+ACOUSTID_API_KEY=
+# Optional HMAC signing secret for promo email unsubscribe links (recommended):
+UNSUBSCRIBE_SECRET=
+
+# --- Optional External S3-Compatible Storage (R2 S3 API / Backblaze B2 / AWS S3) ---
+S3_BUCKET=
+S3_ENDPOINT=
+S3_REGION=auto
+S3_ACCESS_KEY_ID=
+S3_SECRET_ACCESS_KEY=
+S3_PUBLIC_URL=
+
+# --- Optional Outsourced Bcrypt Verification Endpoint (only if migrating legacy $2b$12 accounts without password reset) ---
+PASSWORD_VERIFIER_URL=
+PASSWORD_VERIFIER_TOKEN=

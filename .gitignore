@@ -6,3 +6,11 @@ coverage/
 *.log
 .env*
 !.env.example
+workers/api/node_modules/
+workers/api/.wrangler/
+workers/api/dist/
+workers/api/dist-dry-run/
+workers/api/.dev.vars
+workers/api/.dev.vars.*
+!workers/api/.dev.vars.example
+
