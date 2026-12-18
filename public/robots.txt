@@ -47,4 +47,4 @@ Disallow: /super-admin
 Disallow: /super-admin/
 Disallow: /api/
 
-Sitemap: https://rudraatma-music-w7ql.onrender.com/sitemap.xml
+Sitemap: https://rudraatmamusicdistribution.online/sitemap.xml
