@@ -843,8 +843,9 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     capturedEmails = [];
     env = {
       NODE_ENV: 'production',
-      APP_URL: 'https://rudraatma-music.workers.dev',
-      FRONTEND_URL: 'https://rudraatma-music.workers.dev',
+      APP_URL: 'https://rudraatmamusicdistribution.online',
+      FRONTEND_URL: 'https://rudraatmamusicdistribution.online',
+      API_BASE_URL: 'https://api.rudraatmamusicdistribution.online',
       DATABASE_URL: 'postgres://user:pass@ep-test.neon.tech/neondb?sslmode=require',
       GOOGLE_SCRIPT_URL: 'https://script.google.com/macros/stub/exec',
       GOOGLE_SCRIPT_SECRET: 'test-script-secret',
@@ -867,9 +868,9 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     customEnv: WorkerEnv = env
   ) {
     const headers = new Headers(init.headers || {});
-    if (!headers.has('Origin')) headers.set('Origin', 'https://rudraatma-music.workers.dev');
+    if (!headers.has('Origin')) headers.set('Origin', 'https://rudraatmamusicdistribution.online');
     if (!headers.has('x-forwarded-for')) headers.set('x-forwarded-for', '203.0.113.10');
-    return app.fetch(new Request(`https://rudraatma-music-api.workers.dev${path}`, { ...init, headers }), customEnv);
+    return app.fetch(new Request(`https://api.rudraatmamusicdistribution.online${path}`, { ...init, headers }), customEnv);
   }
 
   async function registerAndVerifyArtist(email = 'artist1@example.com', password = 'Password123') {
@@ -914,15 +915,34 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     return data.token as string;
   }
 
-  it('returns 200 on /api/health when DB works and 503 JSON in production when DATABASE_URL is missing', async () => {
+  it('returns exact JSON on /health & /api/health when DB works and 503 JSON when DB is unreachable or DATABASE_URL is missing', async () => {
+    const rootHealthRes = await req(workerA, '/health');
+    expect(rootHealthRes.status).toBe(200);
+    expect(rootHealthRes.headers.get('content-type')).toContain('application/json');
+    const rootHealthJson = (await rootHealthRes.json()) as any;
+    expect(rootHealthJson).toEqual({
+      status: 'ok',
+      service: 'rudraatma-api',
+      database: 'connected'
+    });
+
     const okRes = await req(workerA, '/api/health');
     expect(okRes.status).toBe(200);
     const okJson = (await okRes.json()) as any;
     expect(okJson.status).toBe('ok');
+    expect(okJson.service).toBe('rudraatma-api');
     expect(okJson.runtime).toBe('cloudflare-workers');
-    expect(okJson.database).toBe('postgresql');
+    expect(okJson.database).toBe('connected');
 
     const unconfiguredWorker = createApp({ fetchImpl: stubFetch });
+    const failRootRes = await req(unconfiguredWorker, '/health', {}, { NODE_ENV: 'production' });
+    expect(failRootRes.status).toBe(503);
+    expect((await failRootRes.json()) as any).toEqual({
+      status: 'error',
+      service: 'rudraatma-api',
+      database: 'disconnected'
+    });
+
     const failRes = await req(unconfiguredWorker, '/api/health', {}, { NODE_ENV: 'production' });
     expect(failRes.status).toBe(503);
     const failJson = (await failRes.json()) as any;
@@ -970,7 +990,7 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     });
     expect(sessAfter.status).toBe(401);
 
-    // Login flow with 2FA OTP
+    // Login flow with 2FA OTP (supports frontend contract: requiresOtp + code/type fields)
     const loginRes = await req(workerA, '/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.21' },
@@ -978,22 +998,23 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     });
     expect(loginRes.status).toBe(200);
     const loginBody = (await loginRes.json()) as any;
+    expect(loginBody.requiresOtp).toBe(true);
     expect(loginBody.requiresLoginOtp).toBe(true);
     const loginOtp = capturedEmails[capturedEmails.length - 1]?.otp;
 
-    // Invalid OTP attempt fails
+    // Invalid OTP attempt fails (using frontend `code` field)
     const badOtp = await req(workerB, '/api/auth/verify-login-otp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.22' },
-      body: JSON.stringify({ email: 'stateless@example.com', otp: '000000' })
+      body: JSON.stringify({ email: 'stateless@example.com', code: '000000' })
     });
     expect(badOtp.status).toBe(400);
 
-    // Valid OTP succeeds
+    // Valid OTP succeeds (using frontend `code` field)
     const goodOtp = await req(workerB, '/api/auth/verify-login-otp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.23' },
-      body: JSON.stringify({ email: 'stateless@example.com', otp: loginOtp })
+      body: JSON.stringify({ email: 'stateless@example.com', code: loginOtp })
     });
     expect(goodOtp.status).toBe(200);
     expect(((await goodOtp.json()) as any).token).toBeTruthy();
@@ -1029,6 +1050,83 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
       body: JSON.stringify({ email: 'stateless@example.com', password: 'ArtistPass123' })
     });
     expect(lockedRes.status).toBe(429);
+  });
+
+  it('supports exact frontend auth payload contracts (code/type fields, needsVerification, reset-password, and SUPER_ADMIN login parity)', async () => {
+    // 1. Signup + unverified login returns needsVerification: true (403)
+    const reg = await req(workerA, '/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.50' },
+      body: JSON.stringify({
+        fullName: 'Priya Verma',
+        email: 'priya@example.com',
+        country: 'India',
+        password: 'PriyaPass123'
+      })
+    });
+    expect(reg.status).toBe(200);
+    const signupOtp = capturedEmails[capturedEmails.length - 1]?.otp;
+
+    const unverifiedLogin = await req(workerA, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.51' },
+      body: JSON.stringify({ email: 'priya@example.com', password: 'PriyaPass123' })
+    });
+    expect(unverifiedLogin.status).toBe(403);
+    const unverifiedBody = (await unverifiedLogin.json()) as any;
+    expect(unverifiedBody.needsVerification).toBe(true);
+    expect(unverifiedBody.requiresVerification).toBe(true);
+
+    const latestSignupOtp = capturedEmails[capturedEmails.length - 1]?.otp || signupOtp;
+    const verifyCodeRes = await req(workerB, '/api/auth/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.52' },
+      body: JSON.stringify({ email: 'priya@example.com', code: latestSignupOtp })
+    });
+    expect(verifyCodeRes.status).toBe(200);
+    expect(((await verifyCodeRes.json()) as any).token).toBeTruthy();
+
+    // 2. Resend OTP accepts `type` alias (`{ email, type: 'login' }`)
+    const resendLoginRes = await req(workerA, '/api/auth/resend-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.53' },
+      body: JSON.stringify({ email: 'priya@example.com', type: 'login' })
+    });
+    expect(resendLoginRes.status).toBe(200);
+    const resentLoginCode = capturedEmails[capturedEmails.length - 1]?.otp;
+    const verifyResentLogin = await req(workerB, '/api/auth/verify-login-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.54' },
+      body: JSON.stringify({ email: 'priya@example.com', code: resentLoginCode })
+    });
+    expect(verifyResentLogin.status).toBe(200);
+
+    // 3. Forgot password + reset-password using `code` field
+    const forgotRes = await req(workerA, '/api/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.55' },
+      body: JSON.stringify({ email: 'priya@example.com' })
+    });
+    expect(forgotRes.status).toBe(200);
+    const resetCode = capturedEmails[capturedEmails.length - 1]?.otp;
+    const resetRes = await req(workerB, '/api/auth/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.56' },
+      body: JSON.stringify({ email: 'priya@example.com', code: resetCode, newPassword: 'NewPriyaPass456' })
+    });
+    expect(resetRes.status).toBe(200);
+
+    // 4. SUPER_ADMIN login via /api/auth/login returns direct session when PIN is disabled
+    const saAuthLogin = await req(workerA, '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.57' },
+      body: JSON.stringify({ email: env.SUPER_ADMIN_EMAIL, password: env.SUPER_ADMIN_PASSWORD })
+    });
+    expect(saAuthLogin.status).toBe(200);
+    const saBody = (await saAuthLogin.json()) as any;
+    expect(saBody.requiresOtp).toBe(false);
+    expect(saBody.redirectTo).toBe('/super-admin');
+    expect(saBody.token).toMatch(/^sa_/);
   });
 
   it('enforces upload eligibility, Razorpay HMAC verification, webhook idempotency, and full release CRUD + AI compliance', async () => {
@@ -1336,18 +1434,30 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     expect(((await unsubRes.json()) as any).promoOptOut).toBe(true);
   });
 
-  it('handles CORS origin allow/deny, 400 malformed JSON, and 404 unknown endpoints cleanly', async () => {
+  it('handles production CORS origin allow/deny, 400 malformed JSON, and 404 JSON unknown endpoints cleanly', async () => {
     const blockedCors = await req(workerA, '/api/plans', {
       headers: { Origin: 'https://malicious-site.example.com' }
     });
     expect(blockedCors.status).toBe(403);
 
-    const preflight = await req(workerA, '/api/auth/login', {
-      method: 'OPTIONS',
+    const legacyBlockedCors = await req(workerA, '/api/plans', {
       headers: { Origin: 'https://rudraatmamusic.netlify.app' }
     });
-    expect(preflight.status).toBe(204);
-    expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe('https://rudraatmamusic.netlify.app');
+    expect(legacyBlockedCors.status).toBe(403);
+
+    const preflightRoot = await req(workerA, '/api/auth/login', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://rudraatmamusicdistribution.online' }
+    });
+    expect(preflightRoot.status).toBe(204);
+    expect(preflightRoot.headers.get('Access-Control-Allow-Origin')).toBe('https://rudraatmamusicdistribution.online');
+
+    const preflightWww = await req(workerA, '/api/auth/login', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://www.rudraatmamusicdistribution.online' }
+    });
+    expect(preflightWww.status).toBe(204);
+    expect(preflightWww.headers.get('Access-Control-Allow-Origin')).toBe('https://www.rudraatmamusicdistribution.online');
 
     const badJson = await req(workerA, '/api/contact', {
       method: 'POST',
@@ -1356,7 +1466,12 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     });
     expect(badJson.status).toBe(400);
 
-    const notFound = await req(workerA, '/api/non-existent-route');
-    expect(notFound.status).toBe(404);
+    const notFoundApi = await req(workerA, '/api/non-existent-route');
+    expect(notFoundApi.status).toBe(404);
+    expect(notFoundApi.headers.get('content-type')).toContain('application/json');
+
+    const notFoundRoot = await req(workerA, '/non-existent-route');
+    expect(notFoundRoot.status).toBe(404);
+    expect(notFoundRoot.headers.get('content-type')).toContain('application/json');
   });
 });

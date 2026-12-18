@@ -9,7 +9,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "deploy:frontend": "vite build && npx wrangler deploy",
+    "deploy:api": "npm --prefix workers/api run deploy",
+    "test:api": "npm --prefix workers/api test"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1166.0",

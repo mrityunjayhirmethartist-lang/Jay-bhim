@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "rudraatma-music-api",
+  "name": "rudraatma-api",
   "main": "src/index.ts",
   "compatibility_date": "2026-03-01",
   "observability": {
@@ -8,11 +8,12 @@
   },
   "vars": {
     "NODE_ENV": "production",
-    "APP_URL": "https://rudraatma-music.workers.dev",
-    "FRONTEND_URL": "https://rudraatma-music.workers.dev"
+    "APP_URL": "https://rudraatmamusicdistribution.online",
+    "FRONTEND_URL": "https://rudraatmamusicdistribution.online",
+    "API_BASE_URL": "https://api.rudraatmamusicdistribution.online",
+    "BACKEND_URL": "https://api.rudraatmamusicdistribution.online"
   }
-  // Optional free Cloudflare R2 bucket binding (only uncomment if you enable R2 in Cloudflare Dashboard;
-  // without R2, large uploads use Google Drive OAuth or external S3_* vars, and small uploads fall back to Neon uploaded_files):
+  // Optional Cloudflare R2 bucket binding (uncomment only if R2 bucket is provisioned):
   // "r2_buckets": [
   //   {
   //     "binding": "MEDIA_BUCKET",

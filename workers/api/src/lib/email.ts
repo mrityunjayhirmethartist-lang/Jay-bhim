@@ -151,8 +151,8 @@ function escapeHtml(value: string): string {
 }
 
 function resolveOfficialWebsiteUrl(env: WorkerEnv): string {
-  const url = (env.FRONTEND_URL || env.APP_URL || 'https://rudraatma-music.workers.dev').trim().replace(/\/+$/, '');
-  return url || 'https://rudraatma-music.workers.dev';
+  const url = (env.FRONTEND_URL || env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
+  return url || 'https://rudraatmamusicdistribution.online';
 }
 
 export function buildOtpEmailTemplate(params: {
@@ -164,7 +164,7 @@ export function buildOtpEmailTemplate(params: {
   const rawOtp = String(params.otp || '').trim();
   const cleanOtp = escapeHtml(rawOtp);
   const expiryMinutes = params.expiryMinutes ?? OTP_EXPIRY_MINUTES;
-  const websiteUrl = params.websiteUrl || 'https://rudraatma-music.workers.dev';
+  const websiteUrl = params.websiteUrl || 'https://rudraatmamusicdistribution.online';
 
   const htmlBody = `<!doctype html>
 <html lang="en">
@@ -490,7 +490,7 @@ export function buildPromotionalEmailTemplate(params: {
   unsubscribeUrl?: string;
   websiteUrl?: string;
 }): { subject: string; htmlBody: string; textBody: string } {
-  const websiteUrl = params.websiteUrl || 'https://rudraatma-music.workers.dev';
+  const websiteUrl = params.websiteUrl || 'https://rudraatmamusicdistribution.online';
   const safeSubject = escapeHtml(params.subject.trim() || 'Rudraatma Music Distribution Update');
   const safeHeadline = escapeHtml(params.headline.trim() || params.subject.trim());
   const safeCategory = escapeHtml((params.categoryLabel || 'ANNOUNCEMENT & OFFERS').trim().toUpperCase());

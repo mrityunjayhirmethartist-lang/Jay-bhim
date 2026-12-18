@@ -13,53 +13,66 @@ import { parseJsonBody } from '../lib/requestBody';
 
 export const healthRoutes = new Hono<AppHonoEnv>();
 
-healthRoutes.get('/api/health', async (c) => {
+async function runDatabaseHealthCheck(c: any): Promise<{ ok: boolean; latencyMs: number }> {
   const dbUrl = resolveDatabaseUrl(c.env);
   if (!dbUrl && c.env.NODE_ENV === 'production') {
-    return c.json(
-      {
-        status: 'error',
-        service: 'rudraatma-music-api',
-        runtime: 'cloudflare-workers',
-        environment: 'production',
-        database: 'disconnected',
-        error: 'Neon PostgreSQL DATABASE_URL is not configured.',
-        storage: getStorageProviderName(c.env),
-        timestamp: new Date().toISOString()
-      },
-      503
-    );
+    return { ok: false, latencyMs: 0 };
   }
-
   const start = Date.now();
   try {
     const sql = c.get('sql');
     await sql.query('SELECT 1');
-    return c.json({
-      status: 'ok',
-      service: 'rudraatma-music-api',
-      runtime: 'cloudflare-workers',
-      environment: c.env.NODE_ENV || 'production',
-      database: 'postgresql',
-      dbLatencyMs: Date.now() - start,
-      storage: getStorageProviderName(c.env),
-      timestamp: new Date().toISOString()
-    });
+    return { ok: true, latencyMs: Date.now() - start };
   } catch {
+    return { ok: false, latencyMs: Date.now() - start };
+  }
+}
+
+healthRoutes.get('/health', async (c) => {
+  const check = await runDatabaseHealthCheck(c);
+  if (!check.ok) {
     return c.json(
       {
         status: 'error',
-        service: 'rudraatma-music-api',
+        service: 'rudraatma-api',
+        database: 'disconnected'
+      },
+      503
+    );
+  }
+  return c.json({
+    status: 'ok',
+    service: 'rudraatma-api',
+    database: 'connected'
+  });
+});
+
+healthRoutes.get('/api/health', async (c) => {
+  const check = await runDatabaseHealthCheck(c);
+  if (!check.ok) {
+    return c.json(
+      {
+        status: 'error',
+        service: 'rudraatma-api',
         runtime: 'cloudflare-workers',
         environment: c.env.NODE_ENV || 'production',
-        database: 'error',
-        error: 'Database health check failed.',
+        database: 'disconnected',
         storage: getStorageProviderName(c.env),
         timestamp: new Date().toISOString()
       },
       503
     );
   }
+  return c.json({
+    status: 'ok',
+    service: 'rudraatma-api',
+    runtime: 'cloudflare-workers',
+    environment: c.env.NODE_ENV || 'production',
+    database: 'connected',
+    dbLatencyMs: check.latencyMs,
+    storage: getStorageProviderName(c.env),
+    timestamp: new Date().toISOString()
+  });
 });
 
 healthRoutes.get('/api/plans', async (c) => {

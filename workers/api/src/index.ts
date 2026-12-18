@@ -29,6 +29,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
   app.use('*', corsAndSecurityHeaders);
 
   app.use('*', async (c, next) => {
+    const startedAt = Date.now();
     c.set('fetcher', options.fetchImpl || fetch);
 
     const method = c.req.method.toUpperCase();
@@ -48,9 +49,14 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
     }
 
     await next();
+
+    // Log method, path, status, and latency only — never log headers, tokens, query params, or DB URLs
+    if (c.env?.NODE_ENV !== 'test') {
+      console.log(`[rudraatma-api] ${method} ${c.req.path} -> ${c.res.status} (${Date.now() - startedAt}ms)`);
+    }
   });
 
-  app.use('/api/*', async (c, next) => {
+  const attachSqlMiddleware = async (c: any, next: () => Promise<void>) => {
     if (options.sqlDriverFactory) {
       c.set('sql', options.sqlDriverFactory(c.env));
       await next();
@@ -63,7 +69,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
       return;
     }
 
-    if (c.req.path === '/api/health' || c.req.path === '/api/razorpay/config') {
+    if (c.req.path === '/health' || c.req.path === '/api/health' || c.req.path === '/api/razorpay/config') {
       c.set('sql', UNCONFIGURED_SQL_DRIVER);
       await next();
       return;
@@ -71,18 +77,21 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
 
     return c.json(
       {
-        error: 'Neon PostgreSQL DATABASE_URL is not configured.',
+        error: 'Database service unavailable.',
         dataUnavailable: true
       },
       503
     );
-  });
+  };
+
+  app.use('/health', attachSqlMiddleware);
+  app.use('/api/*', attachSqlMiddleware);
 
   app.get('/', (c) =>
     c.json({
-      service: 'rudraatma-music-api',
-      runtime: 'cloudflare-workers',
-      status: 'ok'
+      status: 'ok',
+      service: 'rudraatma-api',
+      runtime: 'cloudflare-workers'
     })
   );
 
@@ -96,11 +105,11 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
   app.route('/', aiRoutes);
   app.route('/', superAdminRoutes);
 
-  app.notFound((c) => c.json({ error: 'API endpoint not found.' }, 404));
+  app.notFound((c) => c.json({ error: 'API endpoint not found.', path: c.req.path }, 404));
 
   app.onError((err, c) => {
     const safeMsg = err instanceof Error ? err.message : 'Internal server error.';
-    console.error('[rudraatma-music-api] Unhandled error:', safeMsg);
+    console.error(`[rudraatma-api] Unhandled error on ${c.req.method} ${c.req.path}:`, safeMsg);
     const isProd = c.env?.NODE_ENV === 'production';
     return c.json(
       {

@@ -4,7 +4,7 @@ import { SEO_LANDING_PAGES } from '../../data/seoLandingPagesData';
 import { BLOGS_DATA } from '../../data/blogsData';
 import { FAQS_DATA } from '../../data/faqsData';
 
-const CANONICAL_BASE_URL = 'https://rudraatma-music-w7ql.onrender.com';
+const CANONICAL_BASE_URL = 'https://rudraatmamusicdistribution.online';
 
 interface RouteSeoConfig {
   title: string;

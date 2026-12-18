@@ -64,7 +64,7 @@ export const AiAutomationDashboard: React.FC<Props> = ({
     categoryLabel: 'ANNOUNCEMENT & OFFERS',
     bodyText: '',
     ctaLabel: 'Open Artist Dashboard',
-    ctaUrl: 'https://rudraatma-music.onrender.com/dashboard',
+    ctaUrl: 'https://rudraatmamusicdistribution.online/dashboard',
     segment: 'all_eligible',
     specificEmailsRaw: '',
     scheduledFor: ''
@@ -186,7 +186,7 @@ export const AiAutomationDashboard: React.FC<Props> = ({
       categoryLabel: 'ANNOUNCEMENT & OFFERS',
       bodyText: '',
       ctaLabel: 'Open Artist Dashboard',
-      ctaUrl: 'https://rudraatma-music.onrender.com/dashboard',
+      ctaUrl: 'https://rudraatmamusicdistribution.online/dashboard',
       segment: 'all_eligible',
       specificEmailsRaw: '',
       scheduledFor: ''

@@ -1021,7 +1021,7 @@ aiRoutes.get('/api/super-admin/ai-automation/campaigns', requireSuperAdmin, asyn
 
 aiRoutes.post('/api/super-admin/ai-automation/campaigns/preview', requireSuperAdmin, async (c) => {
   const body = await parseJsonBody<Record<string, any>>(c);
-  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatma-music.workers.dev').trim().replace(/\/+$/, '');
+  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
   const rendered = buildPromotionalEmailTemplate({
     subject: String(body.subject || 'Rudraatma Music Distribution Announcement'),
     headline: String(body.headline || body.subject || 'Exciting Platform Update'),
@@ -1061,7 +1061,7 @@ aiRoutes.post('/api/super-admin/ai-automation/campaigns/ai-draft', requireSuperA
 
   const body = await parseJsonBody<{ topic?: string; audienceSegment?: string }>(c);
   const cleanTopic = String(body.topic || 'New Music Distribution Features & Royalty Tools').trim();
-  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatma-music.workers.dev').trim().replace(/\/+$/, '');
+  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
 
   let draft = {
     subject: `${cleanTopic} — Rudraatma Music Distribution`,
@@ -1227,7 +1227,7 @@ aiRoutes.post('/api/super-admin/ai-automation/campaigns/:id/send', requireSuperA
   }
 
   const audience = await getEligiblePromoRecipientsFromSql(sql, camp.segment, camp.specificEmails, true);
-  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatma-music.workers.dev').trim().replace(/\/+$/, '');
+  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
   const results: any[] = [];
   let deliveredCount = 0;
   let failedCount = 0;

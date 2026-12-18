@@ -64,7 +64,7 @@ export const SuperAdminLoginPage: React.FC = () => {
       setError(
         err?.message && err.message !== 'Failed to fetch'
           ? err.message
-          : 'Unable to reach authentication server (CORS or backend offline). Please verify https://rudraatma-music.onrender.com/api/health.'
+          : `Unable to reach authentication server (CORS or backend offline). Please verify ${apiUrl('/health')}.`
       );
     } finally {
       setLoading(false);

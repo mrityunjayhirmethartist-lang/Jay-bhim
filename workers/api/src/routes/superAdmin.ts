@@ -837,7 +837,7 @@ superAdminRoutes.post('/api/super-admin/otp-email-preview', requireSuperAdmin, a
     purpose?: 'signup' | 'login' | 'reset';
     recipientEmail?: string;
   }>(c);
-  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatma-music.workers.dev').trim().replace(/\/+$/, '');
+  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
   const rendered = buildOtpEmailTemplate({
     otp: String(otp),
     purpose: purpose === 'login' || purpose === 'reset' ? purpose : 'signup',

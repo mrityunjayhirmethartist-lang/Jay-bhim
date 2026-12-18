@@ -12,6 +12,7 @@ import {
   dbGetOtp,
   dbGetPlatformSettings,
   dbGetUserByEmail,
+  dbSaveAuditLog,
   dbSaveDashboard,
   dbSaveLoginAttempt,
   dbSaveOtp,
@@ -131,8 +132,9 @@ authRoutes.post('/api/auth/register', authIpRateLimiter, async (c) => {
 // 2. Verify Signup OTP
 async function handleVerifySignupOtp(c: any) {
   const sql = c.get('sql');
-  const body = await parseJsonBody<{ email?: string; otp?: string }>(c);
-  const { email, otp } = body;
+  const body = await parseJsonBody<{ email?: string; otp?: string; code?: string }>(c);
+  const { email } = body;
+  const otp = String(body.code ?? body.otp ?? '').trim();
   if (!email || !otp) {
     return c.json({ error: 'Email and OTP code are required.' }, 400);
   }
@@ -283,11 +285,53 @@ authRoutes.post('/api/auth/login', authIpRateLimiter, async (c) => {
     return c.json(
       {
         error: 'Email verification is required before signing in. A fresh verification OTP has been sent to your email.',
+        needsVerification: true,
         requiresVerification: true,
         email: cleanEmail
       },
       403
     );
+  }
+
+  if (user.role === 'SUPER_ADMIN') {
+    const settings = await dbGetPlatformSettings(sql);
+    if (settings.adminTwoFactorEnabled && settings.adminTotpPinHash) {
+      return c.json(
+        {
+          error: 'Super Admin 2FA PIN is enabled. Please sign in through the Super Admin Security Portal.',
+          redirectTo: '/super-admin/login'
+        },
+        403
+      );
+    }
+    const token = 'sa_' + randomHex(32);
+    const session: Session = {
+      token,
+      userId: user.id,
+      createdAt: now,
+      lastSeenAt: now,
+      expiresAt: now + SESSION_IDLE_TIMEOUT_MS
+    };
+    await dbSaveSession(sql, session);
+    await dbSaveAuditLog(sql, {
+      id: 'aud_' + now,
+      actorEmail: cleanEmail,
+      actorRole: 'SUPER_ADMIN',
+      action: 'SUPER_ADMIN_LOGIN',
+      entityType: 'session',
+      entityId: user.id,
+      details: 'Super Admin authenticated via /api/auth/login.',
+      timestamp: new Date(now).toISOString()
+    });
+    return c.json({
+      success: true,
+      requiresOtp: false,
+      requiresLoginOtp: false,
+      redirectTo: '/super-admin',
+      token,
+      expiresAt: session.expiresAt,
+      user: sanitizeUserForClient(user)
+    });
   }
 
   const existingLoginOtp = await dbGetOtp(sql, cleanEmail, 'login');
@@ -318,6 +362,7 @@ authRoutes.post('/api/auth/login', authIpRateLimiter, async (c) => {
 
   return c.json({
     success: true,
+    requiresOtp: true,
     requiresLoginOtp: true,
     email: cleanEmail,
     message: `A 6-digit login verification code has been sent to ${cleanEmail}.`,
@@ -329,8 +374,9 @@ authRoutes.post('/api/auth/login', authIpRateLimiter, async (c) => {
 // 5. Login Step 2 (Verify 2FA OTP -> Issue Session Token)
 authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
   const sql = c.get('sql');
-  const body = await parseJsonBody<{ email?: string; otp?: string }>(c);
-  const { email, otp } = body;
+  const body = await parseJsonBody<{ email?: string; otp?: string; code?: string }>(c);
+  const { email } = body;
+  const otp = String(body.code ?? body.otp ?? '').trim();
   if (!email || !otp) {
     return c.json({ error: 'Email and 6-digit login verification code are required.' }, 400);
   }
@@ -338,6 +384,17 @@ authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
   const user = await dbGetUserByEmail(sql, cleanEmail);
   if (!user) {
     return c.json({ error: 'Account not found.' }, 404);
+  }
+  if (!user.isActive) {
+    return c.json(
+      {
+        error: 'Email verification is required before signing in.',
+        needsVerification: true,
+        requiresVerification: true,
+        email: cleanEmail
+      },
+      403
+    );
   }
   if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
     return c.json({ error: user.statusReason || `Your account is ${user.accountStatus}.` }, 403);
@@ -377,9 +434,10 @@ authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
 // 6. Resend OTP
 authRoutes.post('/api/auth/resend-otp', authIpRateLimiter, async (c) => {
   const sql = c.get('sql');
-  const body = await parseJsonBody<{ email?: string; purpose?: OtpPurpose }>(c);
+  const body = await parseJsonBody<{ email?: string; purpose?: OtpPurpose; type?: OtpPurpose }>(c);
   const cleanEmail = (body.email || '').trim().toLowerCase();
-  const purpose: OtpPurpose = body.purpose === 'login' || body.purpose === 'reset' ? body.purpose : 'signup';
+  const rawPurpose = body.purpose || body.type;
+  const purpose: OtpPurpose = rawPurpose === 'login' || rawPurpose === 'reset' ? rawPurpose : 'signup';
   if (!cleanEmail) {
     return c.json({ error: 'Email is required to resend verification code.' }, 400);
   }
@@ -477,9 +535,10 @@ authRoutes.post('/api/auth/forgot-password', authIpRateLimiter, async (c) => {
 // 8. Reset Password (Verify OTP & Upgrade Hash to PBKDF2-SHA256)
 authRoutes.post('/api/auth/reset-password', authIpRateLimiter, async (c) => {
   const sql = c.get('sql');
-  const body = await parseJsonBody<{ email?: string; otp?: string; newPassword?: string }>(c);
+  const body = await parseJsonBody<{ email?: string; otp?: string; code?: string; newPassword?: string }>(c);
   const cleanEmail = (body.email || '').trim().toLowerCase();
-  const { otp, newPassword } = body;
+  const otp = String(body.code ?? body.otp ?? '').trim();
+  const { newPassword } = body;
 
   if (!cleanEmail || !otp || !newPassword) {
     return c.json({ error: 'Email, OTP code, and new password are required.' }, 400);

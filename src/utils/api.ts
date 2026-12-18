@@ -1,8 +1,9 @@
-// Centralized API Base URL helper for hybrid Netlify (frontend) + Render (backend) architecture.
+// Centralized API Base URL helper for separated Cloudflare Workers architecture:
+// - Frontend Worker (rudraatma-music): https://rudraatmamusicdistribution.online
+// - Backend API Worker (rudraatma-api): https://api.rudraatmamusicdistribution.online
 // In local development, VITE_API_BASE_URL is empty so relative /api/* paths route to the local Express + Vite server.
-// In Netlify production, set VITE_API_BASE_URL=https://YOUR-RENDER-BACKEND.onrender.com
 
-const DEFAULT_PROD_API_URL = 'https://rudraatma-music.onrender.com';
+const DEFAULT_PROD_API_URL = 'https://api.rudraatmamusicdistribution.online';
 
 function resolveApiBaseUrl(): string {
   const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
@@ -44,7 +45,7 @@ export async function parseJsonSafe(res: Response): Promise<any> {
   } catch {
     const target = API_BASE_URL || window.location.origin;
     throw new Error(
-      `Server at ${target} returned HTTP ${res.status} (non-JSON response). If Render is waking up, wait a few seconds and retry.`
+      `API at ${target} returned HTTP ${res.status} (non-JSON response). Please verify the backend API deployment and try again.`
     );
   }
 }
@@ -57,8 +58,8 @@ export function formatNetworkError(err: any, fallback: string): string {
     msg.includes('NetworkError') ||
     msg.includes('fetch')
   ) {
-    const target = API_BASE_URL || 'the backend server';
-    return `Unable to reach ${target}. Please check your internet connection or wait 20–30s if the Render backend is waking from sleep, then try again.`;
+    const target = API_BASE_URL || 'the backend API';
+    return `Unable to reach ${target}. Please check your internet connection and try again.`;
   }
   return msg || fallback;
 }

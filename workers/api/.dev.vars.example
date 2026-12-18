@@ -3,11 +3,11 @@
 
 # --- Environment Mode & Public URLs ---
 NODE_ENV=development
-APP_URL=https://rudraatma-music.workers.dev
-FRONTEND_URL=https://rudraatma-music.workers.dev
+APP_URL=https://rudraatmamusicdistribution.online
+FRONTEND_URL=https://rudraatmamusicdistribution.online
 # Public URL of this API Worker (used to build default OAuth callbacks if provider redirect URI is omitted):
-API_BASE_URL=https://rudraatma-music-api.YOUR_SUBDOMAIN.workers.dev
-BACKEND_URL=https://rudraatma-music-api.YOUR_SUBDOMAIN.workers.dev
+API_BASE_URL=https://api.rudraatmamusicdistribution.online
+BACKEND_URL=https://api.rudraatmamusicdistribution.online
 
 # --- Neon PostgreSQL Database (Required in Production) ---
 DATABASE_URL=

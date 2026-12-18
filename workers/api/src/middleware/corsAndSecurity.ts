@@ -8,31 +8,25 @@ export function isOriginAllowed(origin: string | undefined, env: WorkerEnv): boo
   const configuredOrigins = [
     env.FRONTEND_URL,
     env.APP_URL,
-    'https://rudraatmamusic.netlify.app',
-    'https://rudraatma-music.netlify.app',
-    'https://rudraatmamusic.com',
-    'https://www.rudraatmamusic.com',
-    'https://rudraatma-music.workers.dev',
-    'http://localhost:3000',
-    'http://localhost:5173',
-    'http://127.0.0.1:3000',
-    'http://127.0.0.1:5173'
+    'https://rudraatmamusicdistribution.online',
+    'https://www.rudraatmamusicdistribution.online'
   ]
     .filter((o): o is string => Boolean(o && o.trim()))
     .map((o) => o.trim().replace(/\/+$/, ''));
 
-  if (
-    configuredOrigins.includes(cleanOrigin) ||
-    /^https:\/\/rudraatma[^.]*\.(netlify\.app|onrender\.com|pages\.dev)$/i.test(cleanOrigin) ||
-    /^https:\/\/rudraatma[^.]*(\.[^.]+)?\.workers\.dev$/i.test(cleanOrigin) ||
-    /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(cleanOrigin) ||
-    cleanOrigin === 'https://aistudio.google.com'
-  ) {
+  if (configuredOrigins.includes(cleanOrigin)) {
     return true;
   }
 
-  if (env.NODE_ENV !== 'production' && (cleanOrigin.startsWith('http://localhost:') || cleanOrigin.startsWith('http://127.0.0.1:'))) {
-    return true;
+  if (env.NODE_ENV !== 'production') {
+    if (
+      cleanOrigin.startsWith('http://localhost:') ||
+      cleanOrigin.startsWith('http://127.0.0.1:') ||
+      /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(cleanOrigin) ||
+      cleanOrigin === 'https://aistudio.google.com'
+    ) {
+      return true;
+    }
   }
 
   return false;
@@ -43,9 +37,6 @@ export const corsAndSecurityHeaders: MiddlewareHandler<AppHonoEnv> = async (c, n
   const allowed = isOriginAllowed(origin, c.env);
 
   if (origin && !allowed) {
-    if (c.req.method === 'OPTIONS') {
-      return c.json({ error: `CORS policy blocked origin: ${origin}` }, 403);
-    }
     return c.json({ error: `CORS policy blocked origin: ${origin}` }, 403);
   }
 
@@ -55,6 +46,8 @@ export const corsAndSecurityHeaders: MiddlewareHandler<AppHonoEnv> = async (c, n
       'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, Accept, Origin',
       'Access-Control-Expose-Headers': 'Content-Disposition, X-RateLimit-Limit, X-RateLimit-Remaining',
       'Access-Control-Max-Age': '86400',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
       Vary: 'Origin'
     };
     if (origin && allowed) {
@@ -66,6 +59,9 @@ export const corsAndSecurityHeaders: MiddlewareHandler<AppHonoEnv> = async (c, n
 
   await next();
 
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+
   if (origin && allowed) {
     c.header('Access-Control-Allow-Origin', origin);
     c.header('Access-Control-Allow-Credentials', 'true');
@@ -73,10 +69,14 @@ export const corsAndSecurityHeaders: MiddlewareHandler<AppHonoEnv> = async (c, n
     c.header('Vary', 'Origin');
   }
 
-  // Never cache private auth/dashboard/admin API responses
+  // Never cache private auth/dashboard/admin/health API responses
   const path = c.req.path;
   if (
+    path === '/health' ||
+    path.startsWith('/api/health') ||
     path.startsWith('/api/auth') ||
+    path.startsWith('/api/profile') ||
+    path.startsWith('/api/artist-profile') ||
     path.startsWith('/api/dashboard') ||
     path.startsWith('/api/admin') ||
     path.startsWith('/api/super-admin') ||
