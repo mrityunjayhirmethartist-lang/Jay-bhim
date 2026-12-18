@@ -13,11 +13,4 @@
     "API_BASE_URL": "https://api.rudraatmamusicdistribution.online",
     "BACKEND_URL": "https://api.rudraatmamusicdistribution.online"
   }
-  // Optional Cloudflare R2 bucket binding (uncomment only if R2 bucket is provisioned):
-  // "r2_buckets": [
-  //   {
-  //     "binding": "MEDIA_BUCKET",
-  //     "bucket_name": "rudraatma-media"
-  //   }
-  // ]
 }
