@@ -412,3 +412,17 @@ paymentRoutes.post('/api/checkout/complete', (_c) => {
     410
   );
 });
+
+paymentRoutes.post('/api/checkout/create-order', (_c) => {
+  return _c.json(
+    { error: 'Deprecated endpoint. Use /api/razorpay/create-order.' },
+    410
+  );
+});
+
+paymentRoutes.post('/api/checkout/verify-payment', (_c) => {
+  return _c.json(
+    { error: 'Deprecated endpoint. Use /api/razorpay/verify-payment.' },
+    410
+  );
+});

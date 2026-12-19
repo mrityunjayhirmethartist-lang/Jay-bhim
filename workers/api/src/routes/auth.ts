@@ -281,12 +281,42 @@ authRoutes.post('/api/auth/login', authIpRateLimiter, async (c) => {
   }
 
   if (!user.isActive) {
-    const { code, record } = await createOtpRecord({ email: cleanEmail, purpose: 'signup' });
+    const existingSignupOtp = await dbGetOtp(sql, cleanEmail, 'signup');
+    const signupCooldown = checkOtpCooldown(existingSignupOtp, now);
+    if (!signupCooldown.allowed) {
+      return c.json(
+        {
+          error: `Email verification is required before signing in. A verification OTP was already sent—please check your inbox or wait ${signupCooldown.remainingSeconds} seconds to request another.`,
+          needsVerification: true,
+          requiresVerification: true,
+          otpAlreadySent: true,
+          cooldownRemainingSeconds: signupCooldown.remainingSeconds,
+          email: cleanEmail
+        },
+        403
+      );
+    }
+
+    const signupQuota = await checkOtpRequestQuota(sql, cleanEmail, 'signup', now);
+    if (!signupQuota.allowed) {
+      return c.json(
+        {
+          error: `Too many verification OTP requests. Please wait ${signupQuota.retryAfterSeconds}s and try again.`,
+          needsVerification: true,
+          requiresVerification: true,
+          email: cleanEmail
+        },
+        429
+      );
+    }
+
+    const { code, record } = await createOtpRecord({ email: cleanEmail, purpose: 'signup', now });
     const mailRes = await sendAppsScriptOtpEmail(c.env, { email: cleanEmail, otp: code, purpose: 'signup' }, c.get('fetcher'));
     if (!mailRes.delivered) {
       return c.json({ error: mailRes.error || 'Account pending verification, and OTP delivery failed.' }, 502);
     }
     await dbSaveOtp(sql, record);
+    await recordOtpRequest(sql, cleanEmail, 'signup', now);
     return c.json(
       {
         error: 'Email verification is required before signing in. A fresh verification OTP has been sent to your email.',

@@ -985,6 +985,36 @@ integrationRoutes.get('/api/gmail/labels', async (c) => {
   return c.json(await res.json());
 });
 
+integrationRoutes.post('/api/gmail/labels', async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: 'Unauthorized.' }, 401);
+  const conn = await dbGetGmailConnection(c.get('sql'), user.id);
+  if (!conn) return c.json({ error: 'Gmail is not connected.' }, 400);
+
+  const { name } = await parseJsonBody<{ name?: string }>(c);
+  if (!name || !String(name).trim()) {
+    return c.json({ error: 'Label name is required.' }, 400);
+  }
+
+  const res = await c.get('fetcher')('https://gmail.googleapis.com/gmail/v1/users/me/labels', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${conn.accessToken}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      name: String(name).trim(),
+      labelListVisibility: 'labelShow',
+      messageListVisibility: 'show'
+    })
+  });
+  if (!res.ok) {
+    const details = await res.text().catch(() => '');
+    return c.json({ error: 'Failed to create Gmail label', details }, res.status as any);
+  }
+  return c.json(await res.json());
+});
+
 integrationRoutes.get('/api/gmail/messages', async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);

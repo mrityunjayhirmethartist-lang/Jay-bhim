@@ -53,6 +53,14 @@ function doPost(e) {
       return jsonResponse_({ success: false, error: 'Unauthorized relay request.' });
     }
 
+    if (data.type === 'healthcheck' || data.action === 'ping') {
+      return jsonResponse_({
+        success: true,
+        status: 'ok',
+        service: 'google-apps-script-email-relay'
+      });
+    }
+
     var recipient = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
     if (!isValidRecipientEmail_(recipient)) {
       return jsonResponse_({ success: false, error: 'Invalid recipient email address.' });

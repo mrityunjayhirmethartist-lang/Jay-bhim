@@ -248,8 +248,8 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
-    if (!newPassword || newPassword.length < 8) {
-      setForgotError('New password must be at least 8 characters long.');
+    if (!newPassword || newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      setForgotError('New password must be at least 8 characters long and include both letters and numbers.');
       return;
     }
 
@@ -334,7 +334,7 @@ export const LoginPage: React.FC = () => {
                   <div className="flex flex-col sm:flex-row items-center justify-center gap-2 text-[11px] text-cyan-400 bg-cyan-950/30 border border-cyan-800/40 py-1.5 px-3 rounded-xl mx-auto w-fit mt-3">
                     <span className="flex items-center gap-1.5">
                       <span className="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
-                      <span>Sender: noreply@rudraatmamusic.com</span>
+                      <span>Sender: rudraatmamusic@gmail.com</span>
                     </span>
                     <span className="hidden sm:inline text-slate-500">|</span>
                     <span className="text-slate-300">
@@ -621,7 +621,7 @@ export const LoginPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">New Password (Min 8 characters)</label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">New Password (8+ chars, letters &amp; numbers)</label>
                   <input
                     type="password"
                     value={newPassword}

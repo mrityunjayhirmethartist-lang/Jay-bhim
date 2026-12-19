@@ -163,6 +163,71 @@ adminRoutes.get('/api/admin/plans', requireAdmin, async (c) => {
   return c.json({ plans: Object.values(buildPlanCatalog(overrides || undefined)) });
 });
 
+adminRoutes.post('/api/admin/plans', requireAdmin, async (c) => {
+  const adminUser = (await getAuthenticatedUser(c))!;
+  const body = await parseJsonBody<{
+    id?: string;
+    name?: string;
+    type?: string;
+    priceINR?: number | string;
+    billingText?: string;
+    allowance?: string;
+    description?: string;
+    isSubscription?: boolean;
+    validityDays?: number | string;
+    enabled?: boolean;
+    features?: string[] | string;
+  }>(c);
+
+  const { id, name, type, priceINR, billingText, allowance, description, isSubscription, validityDays, enabled, features } = body;
+  if (!name || priceINR === undefined || !type) {
+    return c.json({ error: 'Plan name, type, and price are required.' }, 400);
+  }
+
+  const planId = String(id || name.toLowerCase().replace(/[^a-z0-9]/g, '-')).trim();
+  const price = Number(priceINR);
+  if (Number.isNaN(price) || price < 0) {
+    return c.json({ error: 'Valid price in INR is required.' }, 400);
+  }
+
+  const normalizedType = type === 'annual' ? 'annual' : type === 'monthly' ? 'monthly' : 'one-time';
+  const sql = c.get('sql');
+  const overrides = (await dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides')) || {};
+  const catalog = buildPlanCatalog(overrides);
+  const isExisting = Boolean(catalog[planId]);
+
+  const plan = {
+    id: planId,
+    name: String(name).trim(),
+    type: normalizedType,
+    priceINR: price,
+    amountPaise: Math.round(price * 100),
+    billingText: billingText ? String(billingText).trim() : normalizedType === 'monthly' ? '/month' : normalizedType === 'annual' ? '/year' : 'one-time payment',
+    allowance: allowance ? String(allowance).trim() : normalizedType === 'one-time' ? '1 release submission' : 'Standard allowance',
+    description: description ? String(description).trim() : '',
+    isSubscription: isSubscription !== undefined ? Boolean(isSubscription) : normalizedType !== 'one-time',
+    validityDays: Number(validityDays) || (normalizedType === 'monthly' ? 30 : 365),
+    enabled: enabled !== undefined ? Boolean(enabled) : true,
+    features: Array.isArray(features) ? features : features ? String(features).split('\n').filter(Boolean) : []
+  };
+
+  overrides[planId] = plan;
+  await dbSavePlatformSetting(sql, 'plan_catalog_overrides', overrides);
+
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now(),
+    actorEmail: adminUser.email,
+    actorRole: adminUser.role,
+    action: isExisting ? 'ADMIN_PLAN_UPDATED' : 'ADMIN_PLAN_CREATED',
+    entityType: 'Plan',
+    entityId: planId,
+    details: `${isExisting ? 'Updated' : 'Created'} plan "${plan.name}" at ₹${plan.priceINR} (${plan.type}, ${plan.validityDays} days validity). Status: ${plan.enabled ? 'Enabled' : 'Disabled'}.`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({ success: true, plan });
+});
+
 adminRoutes.post('/api/admin/plans/:id/toggle', requireAdmin, async (c) => {
   const adminUser = (await getAuthenticatedUser(c))!;
   const planId = c.req.param('id');
