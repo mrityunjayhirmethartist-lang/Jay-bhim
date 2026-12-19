@@ -518,22 +518,30 @@ export const LoginPage: React.FC = () => {
                 </form>
 
                 {/* Registration Link */}
-                <div className="mt-6 text-center text-xs text-slate-400 pt-5 border-t border-slate-800">
-                  New to Rudraatma Music?{' '}
-                  <button
-                    onClick={() => {
-                      const p = new URLSearchParams();
-                      if (planIdParam) p.set('planId', planIdParam);
-                      if (redirectTarget) p.set('redirect', redirectTarget);
-                      if (noticeParam) p.set('notice', noticeParam);
-                      const q = p.toString();
-                      navigate(q ? `/signup?${q}` : '/signup');
-                    }}
-                    className="text-blue-400 hover:underline font-semibold"
-                  >
-                    Sign Up First
-                  </button>
-                </div>
+                {(() => {
+                  const p = new URLSearchParams();
+                  if (planIdParam) p.set('planId', planIdParam);
+                  const explicitRedirect = queryParam('redirect');
+                  if (explicitRedirect || planIdParam) p.set('redirect', redirectTarget);
+                  if (noticeParam) p.set('notice', noticeParam);
+                  const q = p.toString();
+                  const signUpHref = q ? `/signup?${q}` : '/signup';
+                  return (
+                    <div className="mt-6 text-center text-sm text-slate-300 pt-5 border-t border-slate-800">
+                      Don&apos;t have an account?{' '}
+                      <a
+                        href={signUpHref}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigate(signUpHref);
+                        }}
+                        className="inline-flex items-center text-blue-400 hover:text-blue-300 hover:underline font-semibold py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/50 rounded"
+                      >
+                        Sign Up
+                      </a>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>

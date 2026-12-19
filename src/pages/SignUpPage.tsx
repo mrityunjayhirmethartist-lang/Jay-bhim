@@ -627,23 +627,31 @@ export const SignUpPage: React.FC = () => {
                 </form>
 
                 {/* Login Link */}
-                <div className="text-center text-xs text-slate-400 pt-4 border-t border-slate-800">
-                  Already registered?{' '}
-                  <button
-                    onClick={() => {
-                      const p = new URLSearchParams();
-                      const effectivePlan = planFromQuery || selectedPlanId;
-                      if (effectivePlan) p.set('planId', effectivePlan);
-                      if (redirectTarget) p.set('redirect', redirectTarget);
-                      if (noticeParam) p.set('notice', noticeParam);
-                      const q = p.toString();
-                      navigate(q ? `/login?${q}` : '/login');
-                    }}
-                    className="text-blue-400 hover:underline font-semibold"
-                  >
-                    Log In with 2FA
-                  </button>
-                </div>
+                {(() => {
+                  const p = new URLSearchParams();
+                  const effectivePlan = planFromQuery || selectedPlanId;
+                  if (effectivePlan) p.set('planId', effectivePlan);
+                  const explicitRedirect = queryParam('redirect');
+                  if (explicitRedirect || effectivePlan) p.set('redirect', redirectTarget);
+                  if (noticeParam) p.set('notice', noticeParam);
+                  const q = p.toString();
+                  const loginHref = q ? `/login?${q}` : '/login';
+                  return (
+                    <div className="text-center text-sm text-slate-300 pt-4 border-t border-slate-800">
+                      Already have an account?{' '}
+                      <a
+                        href={loginHref}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigate(loginHref);
+                        }}
+                        className="inline-flex items-center text-blue-400 hover:text-blue-300 hover:underline font-semibold py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/50 rounded"
+                      >
+                        Sign In
+                      </a>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </div>

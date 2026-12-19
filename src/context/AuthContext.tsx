@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User, NotificationItem } from '../types';
-import { apiUrl } from '../utils/api';
+import { apiUrl, API_BASE_URL } from '../utils/api';
 
 interface AuthContextType {
   user: User | null;
@@ -94,16 +94,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Verify ONLY current active browsing session (never auto-restore from persistent storage)
   useEffect(() => {
     purgeLegacyPersistentAuth();
+    let activeController: AbortController | null = null;
 
     const verifySession = async () => {
       const activeToken = readActiveSessionToken();
+
+      // Local/preview Express backend uses Bearer tokens only (no auth cookies).
+      // Skip unnecessary unauthenticated /api/auth/session probes when no token is present.
+      if (!activeToken && !API_BASE_URL) {
+        setToken(null);
+        setUser(null);
+        setLoading(false);
+        return;
+      }
+
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
 
       try {
         const res = await fetch(apiUrl('/api/auth/session'), {
           credentials: 'include',
           headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : undefined,
-          cache: 'no-store'
+          cache: 'no-store',
+          signal: controller.signal
         });
+        if (controller.signal.aborted) return;
+
         if (res.ok) {
           const data = await res.json();
           if (data.authenticated && data.user) {
@@ -119,17 +136,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setToken(null);
           setUser(null);
         }
-      } catch (err) {
-        console.error('Session verify failed:', err);
+      } catch (err: any) {
+        if (controller.signal.aborted || err?.name === 'AbortError') return;
         writeActiveSessionToken(null);
         setToken(null);
         setUser(null);
+        if (activeToken) {
+          console.warn('Session verify unavailable:', err?.message || err);
+        }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     };
 
-    verifySession();
+    void verifySession();
 
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
@@ -145,7 +167,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
     window.addEventListener('pageshow', handlePageShow);
-    return () => window.removeEventListener('pageshow', handlePageShow);
+    return () => {
+      activeController?.abort();
+      window.removeEventListener('pageshow', handlePageShow);
+    };
   }, []);
 
   const refreshNotifications = async () => {
