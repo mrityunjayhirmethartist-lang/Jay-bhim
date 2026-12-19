@@ -301,13 +301,14 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
           '@graph': [buildBreadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'Terms & Conditions', path: '/terms' }])],
         },
       };
+    case '/privacy-policy':
     case '/privacy':
       return {
-        title: 'Privacy Policy | RUDRAATMA Music Distribution',
-        description: 'Read how RUDRAATMA Music Distribution protects artist metadata, account details, and payout information.',
+        title: 'Rudraatmaa Privacy Policy',
+        description: 'Rudraatmaa Privacy Policy effective September 2026.',
         structuredData: {
           '@context': 'https://schema.org',
-          '@graph': [buildBreadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'Privacy Policy', path: '/privacy' }])],
+          '@graph': [buildBreadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'Privacy Policy', path: '/privacy-policy' }])],
         },
       };
     case '/refund-policy':

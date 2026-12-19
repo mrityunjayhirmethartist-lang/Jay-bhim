@@ -250,23 +250,35 @@ export const LegalPage: React.FC = () => {
           <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-8 border-b border-slate-900 text-xs">
             {[
               { path: '/terms', label: 'Terms and Conditions' },
-              { path: '/privacy', label: 'Privacy Policy' },
+              { path: '/privacy-policy', label: 'Privacy Policy', newTab: true },
               { path: '/refund-policy', label: 'Refund Policy' },
               { path: '/cancellation-policy', label: 'Subscription Cancellation' },
               { path: '/distribution-agreement', label: 'Distribution Agreement' }
-            ].map((p) => (
-              <button
-                key={p.path}
-                onClick={() => navigate(p.path)}
-                className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors font-medium ${
-                  path === p.path
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-400 hover:text-white bg-slate-900'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
+            ].map((p) =>
+              p.newTab ? (
+                <a
+                  key={p.path}
+                  href={p.path}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors font-medium text-slate-400 hover:text-white bg-slate-900"
+                >
+                  {p.label}
+                </a>
+              ) : (
+                <button
+                  key={p.path}
+                  onClick={() => navigate(p.path)}
+                  className={`px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors font-medium ${
+                    path === p.path
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-400 hover:text-white bg-slate-900'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              )
+            )}
           </div>
 
           <div className="p-6 sm:p-10 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-6">

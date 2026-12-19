@@ -10,6 +10,7 @@ import { BlogsPage } from './pages/BlogsPage';
 import { AboutPage } from './pages/AboutPage';
 import { ContactPage } from './pages/ContactPage';
 import { LegalPage } from './pages/LegalPage';
+import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
 import { LoginPage } from './pages/LoginPage';
 import { SignUpPage } from './pages/SignUpPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
@@ -144,10 +145,14 @@ const RouteRenderer: React.FC = () => {
   if (path === '/verify-otp') return <VerifyOtpPage />;
   if (path === '/forgot-password') return <ForgotPasswordPage />;
 
+  // Standalone Privacy Policy Route (zero site chrome)
+  if (path === '/privacy-policy' || path === '/privacy') {
+    return <PrivacyPolicyPage />;
+  }
+
   // Legal & Policy Routes
   if (
     path === '/terms' ||
-    path === '/privacy' ||
     path === '/refund-policy' ||
     path === '/cancellation-policy' ||
     path === '/distribution-agreement'

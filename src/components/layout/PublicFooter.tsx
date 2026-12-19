@@ -126,7 +126,12 @@ export const PublicFooter: React.FC = () => {
                 </a>
               </li>
               <li>
-                <a href="/privacy" onClick={(e) => { e.preventDefault(); navigate('/privacy'); }} className="hover:text-white transition-colors text-left inline-block">
+                <a
+                  href="/privacy-policy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hover:text-white transition-colors text-left inline-block"
+                >
                   Privacy Policy
                 </a>
               </li>

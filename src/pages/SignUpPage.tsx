@@ -605,13 +605,14 @@ export const SignUpPage: React.FC = () => {
                           Terms & Conditions
                         </button>{' '}
                         and{' '}
-                        <button
-                          type="button"
-                          onClick={() => navigate('/privacy')}
+                        <a
+                          href="/privacy-policy"
+                          target="_blank"
+                          rel="noopener noreferrer"
                           className="text-blue-400 hover:underline"
                         >
                           Privacy Policy
-                        </button>.
+                        </a>.
                       </span>
                     </label>
                   </div>
