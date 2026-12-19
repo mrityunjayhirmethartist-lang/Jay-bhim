@@ -1570,6 +1570,8 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     });
     expect(preflightRoot.status).toBe(204);
     expect(preflightRoot.headers.get('Access-Control-Allow-Origin')).toBe('https://rudraatmamusicdistribution.online');
+    expect(preflightRoot.headers.get('Access-Control-Allow-Credentials')).toBe('true');
+    expect(preflightRoot.headers.get('Vary')).toBe('Origin');
 
     const preflightWww = await req(workerA, '/api/auth/login', {
       method: 'OPTIONS',
@@ -1577,6 +1579,8 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     });
     expect(preflightWww.status).toBe(204);
     expect(preflightWww.headers.get('Access-Control-Allow-Origin')).toBe('https://www.rudraatmamusicdistribution.online');
+    expect(preflightWww.headers.get('Access-Control-Allow-Credentials')).toBe('true');
+    expect(preflightWww.headers.get('Vary')).toBe('Origin');
 
     const badJson = await req(workerA, '/api/contact', {
       method: 'POST',
