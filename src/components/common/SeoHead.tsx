@@ -169,7 +169,7 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
                 name: 'RUDRAATMA Music Distribution',
                 logo: {
                   '@type': 'ImageObject',
-                  url: `${CANONICAL_BASE_URL}/assets/aistudio/logo-profile-square_aa7b5441.png`,
+                  url: `${CANONICAL_BASE_URL}/assets/aistudio/1797715536149_029539ef.png`,
                 },
               },
               mainEntityOfPage: `${CANONICAL_BASE_URL}/blogs/${article.slug}`,

@@ -36,15 +36,15 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   return (
     <div className={`inline-flex items-center gap-3 ${className}`}>
       {/* Icon squircle emblem */}
-      <div className={`relative ${iconSizes[size]} shrink-0 rounded-xl overflow-hidden bg-[#170948] border border-amber-400/40 shadow-md group-hover:border-amber-300 transition-all flex items-center justify-center`}>
+      <div className={`relative ${iconSizes[size]} shrink-0 rounded-xl overflow-hidden bg-white border border-amber-400/40 shadow-md group-hover:border-amber-300 transition-all flex items-center justify-center p-0.5`}>
         {!imgError ? (
           <img
-            src="/assets/aistudio/logo-profile-square_aa7b5441.png"
+            src="/assets/aistudio/1797715536149_029539ef.png"
             alt="RUDRAATMA Music Distribution Logo"
             width={64}
             height={64}
             decoding="async"
-            className="w-full h-full object-cover"
+            className="w-full h-full object-contain"
             onError={() => setImgError(true)}
           />
         ) : (
