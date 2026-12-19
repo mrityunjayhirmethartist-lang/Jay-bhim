@@ -6,16 +6,19 @@ NODE_ENV=development
 APP_URL=https://rudraatmamusicdistribution.online
 FRONTEND_URL=https://rudraatmamusicdistribution.online
 # Public URL of this API Worker (used to build default OAuth callbacks if provider redirect URI is omitted):
-API_BASE_URL=https://api.rudraatmamusicdistribution.online
-BACKEND_URL=https://api.rudraatmamusicdistribution.online
+API_BASE_URL=https://api-v2.rudraatmamusicdistribution.online
+BACKEND_URL=https://api-v2.rudraatmamusicdistribution.online
 
 # --- Neon PostgreSQL Database (Required in Production) ---
 DATABASE_URL=
 # Optional alias if upgrading from Render/external Postgres:
 EXTERNAL_DATABASE_URL=
 
-# --- Super Admin Bootstrap ---
+# --- Super Admin Configuration (Set as encrypted Wrangler Secrets) ---
 SUPER_ADMIN_EMAIL=
+# Preferred: PBKDF2-SHA256 hash (`pbkdf2_sha256$100000$<saltHex>$<hashHex>`)
+SUPER_ADMIN_PASSWORD_HASH=
+# Optional legacy fallback (only used if SUPER_ADMIN_PASSWORD_HASH is unset)
 SUPER_ADMIN_PASSWORD=
 SUPER_ADMIN_BOOTSTRAP_SECRET=
 SUPER_ADMIN_NAME=Rudraatma Super Admin

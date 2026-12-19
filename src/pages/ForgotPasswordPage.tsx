@@ -43,6 +43,7 @@ export const ForgotPasswordPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/forgot-password'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim() })
       });
@@ -86,6 +87,7 @@ export const ForgotPasswordPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/reset-password'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: email.trim(),
@@ -115,6 +117,7 @@ export const ForgotPasswordPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/forgot-password'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim() })
       });

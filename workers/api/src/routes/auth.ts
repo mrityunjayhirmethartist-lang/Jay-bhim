@@ -35,6 +35,10 @@ import {
 import { parseJsonBody } from '../lib/requestBody';
 import { authIpRateLimiter } from '../middleware/corsAndSecurity';
 import {
+  buildClearSessionCookieHeader,
+  buildSessionCookieHeader,
+  extractSessionToken,
+  isConfiguredSuperAdmin,
   resolveAuthenticatedSession,
   SESSION_IDLE_TIMEOUT_MS
 } from '../middleware/auth';
@@ -169,6 +173,7 @@ async function handleVerifySignupOtp(c: any) {
     expiresAt: now + SESSION_IDLE_TIMEOUT_MS
   };
   await dbSaveSession(sql, session);
+  c.header('Set-Cookie', buildSessionCookieHeader(c, token, Math.round(SESSION_IDLE_TIMEOUT_MS / 1000)));
 
   return c.json({
     success: true,
@@ -294,44 +299,13 @@ authRoutes.post('/api/auth/login', authIpRateLimiter, async (c) => {
   }
 
   if (user.role === 'SUPER_ADMIN') {
-    const settings = await dbGetPlatformSettings(sql);
-    if (settings.adminTwoFactorEnabled && settings.adminTotpPinHash) {
-      return c.json(
-        {
-          error: 'Super Admin 2FA PIN is enabled. Please sign in through the Super Admin Security Portal.',
-          redirectTo: '/super-admin/login'
-        },
-        403
-      );
-    }
-    const token = 'sa_' + randomHex(32);
-    const session: Session = {
-      token,
-      userId: user.id,
-      createdAt: now,
-      lastSeenAt: now,
-      expiresAt: now + SESSION_IDLE_TIMEOUT_MS
-    };
-    await dbSaveSession(sql, session);
-    await dbSaveAuditLog(sql, {
-      id: 'aud_' + now,
-      actorEmail: cleanEmail,
-      actorRole: 'SUPER_ADMIN',
-      action: 'SUPER_ADMIN_LOGIN',
-      entityType: 'session',
-      entityId: user.id,
-      details: 'Super Admin authenticated via /api/auth/login.',
-      timestamp: new Date(now).toISOString()
-    });
-    return c.json({
-      success: true,
-      requiresOtp: false,
-      requiresLoginOtp: false,
-      redirectTo: '/super-admin',
-      token,
-      expiresAt: session.expiresAt,
-      user: sanitizeUserForClient(user)
-    });
+    return c.json(
+      {
+        error: 'Executive Super Admin accounts must sign in through the Super Admin Security Portal with 6-digit Email OTP verification.',
+        redirectTo: '/super-admin/login'
+      },
+      403
+    );
   }
 
   const existingLoginOtp = await dbGetOtp(sql, cleanEmail, 'login');
@@ -413,7 +387,7 @@ authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
   }
 
   const now = Date.now();
-  const token = randomHex(32);
+  const token = (user.role === 'SUPER_ADMIN' && isConfiguredSuperAdmin(user, c.env) ? 'sa_' : '') + randomHex(32);
   const session: Session = {
     token,
     userId: user.id,
@@ -422,6 +396,7 @@ authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
     expiresAt: now + SESSION_IDLE_TIMEOUT_MS
   };
   await dbSaveSession(sql, session);
+  c.header('Set-Cookie', buildSessionCookieHeader(c, token, Math.round(SESSION_IDLE_TIMEOUT_MS / 1000)));
 
   return c.json({
     success: true,
@@ -566,6 +541,7 @@ authRoutes.post('/api/auth/reset-password', authIpRateLimiter, async (c) => {
   user.passwordHash = await hashPassword(newPassword);
   await dbUpsertUser(sql, user);
   await dbDeleteUserSessions(sql, user.id);
+  c.header('Set-Cookie', buildClearSessionCookieHeader(c));
 
   return c.json({
     success: true,
@@ -610,12 +586,10 @@ authRoutes.get('/api/auth/session', async (c) => {
 
 // 11. Logout
 authRoutes.post('/api/auth/logout', async (c) => {
-  const authHeader = c.req.header('Authorization');
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    if (token) {
-      await dbDeleteSession(c.get('sql'), token);
-    }
+  const token = extractSessionToken(c);
+  if (token) {
+    await dbDeleteSession(c.get('sql'), token);
   }
+  c.header('Set-Cookie', buildClearSessionCookieHeader(c));
   return c.json({ success: true });
 });

@@ -201,9 +201,10 @@ export const SuperAdminDashboardPage: React.FC = () => {
     async (endpoint: string, init?: RequestInit) => {
       const res = await fetch(apiUrl(endpoint), {
         ...init,
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
+          ...(token && token !== 'cookie-session' ? { Authorization: `Bearer ${token}` } : {}),
           ...(init?.headers || {})
         }
       });
@@ -524,7 +525,8 @@ export const SuperAdminDashboardPage: React.FC = () => {
       if (!d.fileId) continue;
       try {
         const res = await fetch(apiUrl(`/api/super-admin/kyc/document/${d.fileId}`), {
-          headers: { Authorization: `Bearer ${token}` }
+          credentials: 'include',
+          headers: token && token !== 'cookie-session' ? { Authorization: `Bearer ${token}` } : undefined
         });
         if (res.ok) {
           const blob = await res.blob();

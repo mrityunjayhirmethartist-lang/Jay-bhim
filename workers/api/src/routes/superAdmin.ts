@@ -16,6 +16,7 @@ import {
   computeRealFinancialSummary,
   dbClaimFirst10PromoSlot,
   dbDeleteLoginAttempt,
+  dbDeleteSession,
   dbDeleteUserSessions,
   dbGetAiSettings,
   dbGetAiUsageStats,
@@ -25,6 +26,7 @@ import {
   dbGetEmailQueueStats,
   dbGetLoginAttempt,
   dbGetOrderById,
+  dbGetOtp,
   dbGetPayoutRequests,
   dbGetPlatformSetting,
   dbGetPlatformSettings,
@@ -53,6 +55,7 @@ import {
   dbSaveLoginAttempt,
   dbSaveNotification,
   dbSaveOrder,
+  dbSaveOtp,
   dbSavePayoutRequest,
   dbSavePlatformSetting,
   dbSaveReviewHistory,
@@ -78,8 +81,18 @@ import {
   buildOtpEmailTemplate,
   getSafeEmailDiagnostics,
   resolveAppsScriptEmailConfig,
+  sendAppsScriptOtpEmail,
   sendArtistNotificationEmail
 } from '../lib/email';
+import {
+  checkOtpCooldown,
+  checkOtpRequestQuota,
+  createOtpRecord,
+  OTP_COOLDOWN_SECONDS,
+  OTP_EXPIRY_SECONDS,
+  recordOtpRequest,
+  verifyOtpSubmission
+} from '../lib/otp';
 import { callGeminiJson } from '../lib/aiEngine';
 import {
   appendAutomationLog,
@@ -97,6 +110,9 @@ import {
   getClientIp
 } from '../middleware/corsAndSecurity';
 import {
+  buildClearSessionCookieHeader,
+  buildSessionCookieHeader,
+  extractSessionToken,
   getAuthenticatedUser,
   requireSuperAdmin,
   resolveAuthenticatedSession,
@@ -593,7 +609,7 @@ async function buildPlatformIntelligence(
   };
 }
 
-// ==================== 1. BOOTSTRAP & AUTHENTICATION ====================
+// ==================== 1. BOOTSTRAP & SUPER ADMIN 2FA AUTHENTICATION ====================
 
 superAdminRoutes.post('/api/super-admin/bootstrap', authIpRateLimiter, async (c) => {
   const configuredSecret = (c.env.SUPER_ADMIN_BOOTSTRAP_SECRET || '').trim();
@@ -611,9 +627,13 @@ superAdminRoutes.post('/api/super-admin/bootstrap', authIpRateLimiter, async (c)
     return c.json({ error: 'Invalid bootstrap authorization secret.' }, 403);
   }
 
-  const cleanEmail = (email || getMainSuperAdminEmail(c.env)).trim().toLowerCase();
+  const configuredEmail = getMainSuperAdminEmail(c.env);
+  const cleanEmail = (email || configuredEmail).trim().toLowerCase();
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return c.json({ error: 'Valid Super Admin email is required.' }, 400);
+  }
+  if (configuredEmail && cleanEmail !== configuredEmail) {
+    return c.json({ error: 'Email does not match the configured SUPER_ADMIN_EMAIL.' }, 403);
   }
   if (!password || password.length < 10) {
     return c.json({ error: 'Super Admin password must be at least 10 characters.' }, 400);
@@ -658,6 +678,11 @@ superAdminRoutes.post('/api/super-admin/bootstrap', authIpRateLimiter, async (c)
 });
 
 superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => {
+  const configuredEmail = getMainSuperAdminEmail(c.env);
+  if (!configuredEmail) {
+    return c.json({ error: 'Super Admin authentication is not configured on this server.' }, 503);
+  }
+
   const { email, password, twoFactorPin } = await parseJsonBody<{
     email?: string;
     password?: string;
@@ -673,12 +698,33 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
   const cleanEmail = email.trim().toLowerCase();
   const attempt = await dbGetLoginAttempt(sql, cleanEmail);
   if (attempt && attempt.lockedUntil > Date.now()) {
-    const mins = Math.ceil((attempt.lockedUntil - Date.now()) / 60_000);
+    const mins = Math.max(1, Math.ceil((attempt.lockedUntil - Date.now()) / 60_000));
     return c.json({ error: `Account locked due to repeated failed attempts. Retry in ${mins} minute(s).` }, 423);
   }
 
+  // Strictly restrict Super Admin login ONLY to configured SUPER_ADMIN_EMAIL
+  if (cleanEmail !== configuredEmail) {
+    const count = (attempt?.count || 0) + 1;
+    await dbSaveLoginAttempt(sql, cleanEmail, {
+      count,
+      lockedUntil: count >= LOGIN_LOCK_MAX ? Date.now() + LOGIN_LOCK_DURATION_MS : 0,
+      lastAttempt: Date.now()
+    });
+    await dbSaveAuditLog(sql, {
+      id: 'aud_' + Date.now(),
+      actorEmail: cleanEmail,
+      actorRole: 'ANONYMOUS',
+      action: 'SUPER_ADMIN_LOGIN_FAILED',
+      entityType: 'security',
+      entityId: cleanEmail,
+      details: `Unauthorized Super Admin email attempt (${cleanEmail}) from IP ${getClientIp(c.req.raw)}.`,
+      timestamp: new Date().toISOString()
+    });
+    return c.json({ error: 'Invalid Super Admin credentials.' }, 401);
+  }
+
   const [user, settings] = await Promise.all([dbGetUserByEmail(sql, cleanEmail), dbGetPlatformSettings(sql)]);
-  if (!user || user.role !== 'SUPER_ADMIN') {
+  if (!user || user.role !== 'SUPER_ADMIN' || !user.isActive || user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
     const count = (attempt?.count || 0) + 1;
     await dbSaveLoginAttempt(sql, cleanEmail, {
       count,
@@ -721,7 +767,7 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
 
   if (settings.adminTwoFactorEnabled && settings.adminTotpPinHash) {
     if (!twoFactorPin) {
-      return c.json({ error: 'Two-Factor Security PIN required.', requires2FA: true }, 403);
+      return c.json({ error: 'Two-Factor Security PIN required.', requiresTwoFactor: true, requires2FA: true }, 403);
     }
     const pinRes = await verifySecretOrPin(String(twoFactorPin).trim(), settings.adminTotpPinHash);
     if (!pinRes.valid) {
@@ -746,6 +792,99 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
   await dbDeleteLoginAttempt(sql, cleanEmail);
 
   const now = Date.now();
+  const existingOtp = await dbGetOtp(sql, cleanEmail, 'login');
+  const cooldown = checkOtpCooldown(existingOtp, now);
+  if (!cooldown.allowed) {
+    return c.json(
+      { error: `A login verification code was just sent. Please wait ${cooldown.remainingSeconds} seconds before requesting another.` },
+      429
+    );
+  }
+
+  const quota = await checkOtpRequestQuota(sql, cleanEmail, 'login', now);
+  if (!quota.allowed) {
+    return c.json(
+      { error: `Too many Super Admin OTP requests. Please wait ${quota.retryAfterSeconds}s and try again.` },
+      429
+    );
+  }
+
+  const { code, record } = await createOtpRecord({ email: cleanEmail, purpose: 'login', now });
+  const mailResult = await sendAppsScriptOtpEmail(c.env, { email: cleanEmail, otp: code, purpose: 'login' }, c.get('fetcher'));
+  if (!mailResult.delivered) {
+    return c.json({ error: mailResult.error || 'Failed to deliver 6-digit Super Admin OTP email.', emailError: true }, 502);
+  }
+
+  await dbSaveOtp(sql, record);
+  await recordOtpRequest(sql, cleanEmail, 'login', now);
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + now,
+    actorEmail: cleanEmail,
+    actorRole: 'SUPER_ADMIN',
+    action: 'SUPER_ADMIN_OTP_SENT',
+    entityType: 'security',
+    entityId: user.id,
+    details: `Super Admin 6-digit Email OTP dispatched to ${cleanEmail} from IP ${getClientIp(c.req.raw)}.`,
+    timestamp: new Date(now).toISOString()
+  });
+
+  return c.json({
+    success: true,
+    requiresOtp: true,
+    requiresLoginOtp: true,
+    email: cleanEmail,
+    message: `A 6-digit security verification code has been sent to ${cleanEmail}.`,
+    expiresInSeconds: OTP_EXPIRY_SECONDS,
+    cooldownSeconds: OTP_COOLDOWN_SECONDS
+  });
+});
+
+async function handleSuperAdminVerifyOtp(c: any) {
+  const configuredEmail = getMainSuperAdminEmail(c.env);
+  if (!configuredEmail) {
+    return c.json({ error: 'Super Admin authentication is not configured on this server.' }, 503);
+  }
+
+  const body = await parseJsonBody<{ email?: string; otp?: string; code?: string }>(c);
+  const cleanEmail = (body.email || '').trim().toLowerCase();
+  const otp = String(body.code ?? body.otp ?? '').trim();
+  if (!cleanEmail || !otp) {
+    return c.json({ error: 'Email and 6-digit security OTP are required.' }, 400);
+  }
+
+  if (cleanEmail !== configuredEmail) {
+    return c.json({ error: 'Invalid Super Admin credentials.' }, 401);
+  }
+
+  const sql = c.get('sql');
+  const user = await dbGetUserByEmail(sql, cleanEmail);
+  if (!user || user.role !== 'SUPER_ADMIN' || !user.isActive || user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
+    return c.json({ error: 'Super Admin account unavailable.' }, 403);
+  }
+
+  const verifyRes = await verifyOtpSubmission({
+    sql,
+    email: cleanEmail,
+    purpose: 'login',
+    enteredCode: otp,
+    missingMessage: 'No active Super Admin verification code found. Please sign in again.',
+    invalidPrefix: 'Invalid Super Admin OTP'
+  });
+  if (!verifyRes.ok) {
+    await dbSaveAuditLog(sql, {
+      id: 'aud_' + Date.now(),
+      actorEmail: cleanEmail,
+      actorRole: 'SUPER_ADMIN',
+      action: 'SUPER_ADMIN_OTP_FAILED',
+      entityType: 'security',
+      entityId: user.id,
+      details: `Super Admin OTP verification failed from IP ${getClientIp(c.req.raw)}.`,
+      timestamp: new Date().toISOString()
+    });
+    return c.json({ error: verifyRes.error }, verifyRes.status);
+  }
+
+  const now = Date.now();
   const token = 'sa_' + randomHex(32);
   const session: Session = {
     token,
@@ -756,19 +895,22 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
   };
   await dbSaveSession(sql, session);
   await dbSaveAuditLog(sql, {
-    id: 'aud_' + Date.now(),
+    id: 'aud_' + now,
     actorEmail: cleanEmail,
     actorRole: 'SUPER_ADMIN',
     action: 'SUPER_ADMIN_LOGIN',
     entityType: 'session',
     entityId: user.id,
-    details: `Super Admin authenticated from IP ${getClientIp(c.req.raw)}.`,
-    timestamp: new Date().toISOString()
+    details: `Super Admin authenticated via 2FA Email OTP from IP ${getClientIp(c.req.raw)}.`,
+    timestamp: new Date(now).toISOString()
   });
+
+  c.header('Set-Cookie', buildSessionCookieHeader(c, token, Math.round(SESSION_IDLE_TIMEOUT_MS / 1000)));
 
   return c.json({
     success: true,
     token,
+    expiresAt: session.expiresAt,
     user: sanitizeUserForClient(user),
     session: {
       expiresAt: session.expiresAt,
@@ -776,6 +918,208 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
       idleTimeoutMinutes: Math.round(SESSION_IDLE_TIMEOUT_MS / 60_000)
     }
   });
+}
+
+superAdminRoutes.post('/api/super-admin/verify-otp', authIpRateLimiter, handleSuperAdminVerifyOtp);
+superAdminRoutes.post('/api/super-admin/verify-login-otp', authIpRateLimiter, handleSuperAdminVerifyOtp);
+
+superAdminRoutes.post('/api/super-admin/resend-otp', authIpRateLimiter, async (c) => {
+  const configuredEmail = getMainSuperAdminEmail(c.env);
+  if (!configuredEmail) {
+    return c.json({ error: 'Super Admin authentication is not configured on this server.' }, 503);
+  }
+
+  const body = await parseJsonBody<{ email?: string; purpose?: 'login' | 'reset'; type?: 'login' | 'reset' }>(c);
+  const cleanEmail = (body.email || '').trim().toLowerCase();
+  const purpose = body.purpose === 'reset' || body.type === 'reset' ? 'reset' : 'login';
+
+  if (!cleanEmail || cleanEmail !== configuredEmail) {
+    return c.json({ error: 'Invalid Super Admin email.' }, 401);
+  }
+
+  const sql = c.get('sql');
+  const user = await dbGetUserByEmail(sql, cleanEmail);
+  if (!user || user.role !== 'SUPER_ADMIN') {
+    return c.json({ error: 'Super Admin account not found.' }, 404);
+  }
+
+  const now = Date.now();
+  const existing = await dbGetOtp(sql, cleanEmail, purpose);
+  const cooldown = checkOtpCooldown(existing, now);
+  if (!cooldown.allowed) {
+    return c.json(
+      { error: `Please wait ${cooldown.remainingSeconds} seconds before requesting another verification code.` },
+      429
+    );
+  }
+
+  const quota = await checkOtpRequestQuota(sql, cleanEmail, purpose, now);
+  if (!quota.allowed) {
+    return c.json(
+      { error: `Too many OTP requests. Please wait ${quota.retryAfterSeconds}s and try again.` },
+      429
+    );
+  }
+
+  const { code, record } = await createOtpRecord({ email: cleanEmail, purpose, now });
+  const mailResult = await sendAppsScriptOtpEmail(c.env, { email: cleanEmail, otp: code, purpose }, c.get('fetcher'));
+  if (!mailResult.delivered) {
+    return c.json({ error: mailResult.error || 'Failed to resend Super Admin OTP email.' }, 502);
+  }
+
+  await dbSaveOtp(sql, record);
+  await recordOtpRequest(sql, cleanEmail, purpose, now);
+
+  return c.json({
+    success: true,
+    message: `A new 6-digit verification code has been sent to ${cleanEmail}.`,
+    expiresInSeconds: OTP_EXPIRY_SECONDS,
+    cooldownSeconds: OTP_COOLDOWN_SECONDS
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/forgot-password', authIpRateLimiter, async (c) => {
+  const configuredEmail = getMainSuperAdminEmail(c.env);
+  if (!configuredEmail) {
+    return c.json({ error: 'Super Admin authentication is not configured on this server.' }, 503);
+  }
+
+  const body = await parseJsonBody<{ email?: string }>(c);
+  const cleanEmail = (body.email || '').trim().toLowerCase();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return c.json({ error: 'Please enter a valid Super Admin email address.' }, 400);
+  }
+
+  const sql = c.get('sql');
+  if (cleanEmail !== configuredEmail) {
+    return c.json({
+      success: true,
+      message: 'If this email belongs to an authorized Super Admin account, a 6-digit reset verification code has been dispatched.'
+    });
+  }
+
+  await bootstrapSuperAdminIfNeeded(sql, c.env);
+  const user = await dbGetUserByEmail(sql, cleanEmail);
+  if (!user || user.role !== 'SUPER_ADMIN') {
+    return c.json({
+      success: true,
+      message: 'If this email belongs to an authorized Super Admin account, a 6-digit reset verification code has been dispatched.'
+    });
+  }
+
+  const now = Date.now();
+  const existing = await dbGetOtp(sql, cleanEmail, 'reset');
+  const cooldown = checkOtpCooldown(existing, now);
+  if (!cooldown.allowed) {
+    return c.json(
+      { error: `Please wait ${cooldown.remainingSeconds} seconds before requesting another reset code.` },
+      429
+    );
+  }
+
+  const quota = await checkOtpRequestQuota(sql, cleanEmail, 'reset', now);
+  if (!quota.allowed) {
+    return c.json(
+      { error: `Too many password reset requests. Please wait ${quota.retryAfterSeconds}s.` },
+      429
+    );
+  }
+
+  const { code, record } = await createOtpRecord({ email: cleanEmail, purpose: 'reset', now });
+  const mailResult = await sendAppsScriptOtpEmail(c.env, { email: cleanEmail, otp: code, purpose: 'reset' }, c.get('fetcher'));
+  if (!mailResult.delivered) {
+    return c.json({ error: mailResult.error || 'Failed to send Super Admin password reset OTP.' }, 502);
+  }
+
+  await dbSaveOtp(sql, record);
+  await recordOtpRequest(sql, cleanEmail, 'reset', now);
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + now,
+    actorEmail: cleanEmail,
+    actorRole: 'SUPER_ADMIN',
+    action: 'SUPER_ADMIN_PASSWORD_RESET_REQUESTED',
+    entityType: 'security',
+    entityId: user.id,
+    details: `Super Admin password reset OTP requested from IP ${getClientIp(c.req.raw)}.`,
+    timestamp: new Date(now).toISOString()
+  });
+
+  return c.json({
+    success: true,
+    message: `A 6-digit password reset code has been sent to ${cleanEmail}.`,
+    expiresInSeconds: OTP_EXPIRY_SECONDS,
+    cooldownSeconds: OTP_COOLDOWN_SECONDS
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/reset-password', authIpRateLimiter, async (c) => {
+  const configuredEmail = getMainSuperAdminEmail(c.env);
+  if (!configuredEmail) {
+    return c.json({ error: 'Super Admin authentication is not configured on this server.' }, 503);
+  }
+
+  const body = await parseJsonBody<{ email?: string; otp?: string; code?: string; newPassword?: string }>(c);
+  const cleanEmail = (body.email || '').trim().toLowerCase();
+  const otp = String(body.code ?? body.otp ?? '').trim();
+  const { newPassword } = body;
+
+  if (!cleanEmail || !otp || !newPassword) {
+    return c.json({ error: 'Email, 6-digit OTP code, and new password are required.' }, 400);
+  }
+  if (cleanEmail !== configuredEmail) {
+    return c.json({ error: 'Invalid Super Admin credentials.' }, 401);
+  }
+  if (newPassword.length < 10 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+    return c.json({ error: 'Super Admin password must be at least 10 characters and include letters and numbers.' }, 400);
+  }
+
+  const sql = c.get('sql');
+  const user = await dbGetUserByEmail(sql, cleanEmail);
+  if (!user || user.role !== 'SUPER_ADMIN') {
+    return c.json({ error: 'Super Admin account not found.' }, 404);
+  }
+
+  const verifyRes = await verifyOtpSubmission({
+    sql,
+    email: cleanEmail,
+    purpose: 'reset',
+    enteredCode: otp,
+    invalidPrefix: 'Invalid reset OTP'
+  });
+  if (!verifyRes.ok) {
+    return c.json({ error: verifyRes.error }, verifyRes.status);
+  }
+
+  user.passwordHash = await hashPassword(newPassword);
+  await dbUpsertUser(sql, user);
+  await dbDeleteLoginAttempt(sql, cleanEmail);
+  await dbDeleteUserSessions(sql, user.id);
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now(),
+    actorEmail: cleanEmail,
+    actorRole: 'SUPER_ADMIN',
+    action: 'SUPER_ADMIN_PASSWORD_RESET',
+    entityType: 'security',
+    entityId: user.id,
+    details: `Super Admin password reset completed and all prior sessions revoked from IP ${getClientIp(c.req.raw)}.`,
+    timestamp: new Date().toISOString()
+  });
+
+  c.header('Set-Cookie', buildClearSessionCookieHeader(c));
+
+  return c.json({
+    success: true,
+    message: 'Super Admin password updated successfully. All prior sessions were revoked.'
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/logout', async (c) => {
+  const token = extractSessionToken(c);
+  if (token) {
+    await dbDeleteSession(c.get('sql'), token);
+  }
+  c.header('Set-Cookie', buildClearSessionCookieHeader(c));
+  return c.json({ success: true });
 });
 
 // ==================== 2. EMAIL DIAGNOSTICS & PREVIEW ====================

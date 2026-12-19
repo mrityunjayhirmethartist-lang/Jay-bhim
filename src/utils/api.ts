@@ -1,9 +1,9 @@
 // Centralized API Base URL helper for separated Cloudflare Workers architecture:
 // - Frontend Worker (rudraatma-music): https://rudraatmamusicdistribution.online
-// - Backend API Worker (rudraatma-api): https://api.rudraatmamusicdistribution.online
+// - Backend API Worker (rudraatma-api-v2): https://api-v2.rudraatmamusicdistribution.online
 // In local development, VITE_API_BASE_URL is empty so relative /api/* paths route to the local Express + Vite server.
 
-const DEFAULT_PROD_API_URL = 'https://api.rudraatmamusicdistribution.online';
+const DEFAULT_PROD_API_URL = 'https://api-v2.rudraatmamusicdistribution.online';
 
 function resolveApiBaseUrl(): string {
   const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');

@@ -97,23 +97,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const verifySession = async () => {
       const activeToken = readActiveSessionToken();
-      if (!activeToken) {
-        setToken(null);
-        setUser(null);
-        setLoading(false);
-        return;
-      }
 
       try {
         const res = await fetch(apiUrl('/api/auth/session'), {
-          headers: { Authorization: `Bearer ${activeToken}` },
+          credentials: 'include',
+          headers: activeToken ? { Authorization: `Bearer ${activeToken}` } : undefined,
           cache: 'no-store'
         });
         if (res.ok) {
           const data = await res.json();
           if (data.authenticated && data.user) {
             setUser(data.user);
-            setToken(activeToken);
+            setToken(activeToken || 'cookie-session');
           } else {
             writeActiveSessionToken(null);
             setToken(null);
@@ -157,7 +152,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!token) return;
     try {
       const res = await fetch(apiUrl('/api/notifications'), {
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: token && token !== 'cookie-session' ? { Authorization: `Bearer ${token}` } : undefined,
         cache: 'no-store'
       });
       if (res.ok) {
@@ -191,6 +187,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     const activeToken = token || readActiveSessionToken();
+    const isSuperAdmin = user?.role === 'SUPER_ADMIN';
     purgeLegacyPersistentAuth();
     writeActiveSessionToken(null);
     setToken(null);
@@ -198,15 +195,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setNotifications([]);
     setActivePopup(null);
 
-    if (activeToken) {
-      try {
-        await fetch(apiUrl('/api/auth/logout'), {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${activeToken}` }
-        });
-      } catch (err) {
-        console.error('Logout error', err);
-      }
+    try {
+      await fetch(apiUrl(isSuperAdmin ? '/api/super-admin/logout' : '/api/auth/logout'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: activeToken && activeToken !== 'cookie-session' ? { Authorization: `Bearer ${activeToken}` } : undefined
+      });
+    } catch (err) {
+      console.error('Logout error', err);
     }
   };
 
@@ -216,7 +212,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await fetch(apiUrl(`/api/notifications/${notifId}/dismiss`), {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'include',
+        headers: token !== 'cookie-session' ? { Authorization: `Bearer ${token}` } : undefined
       });
       refreshNotifications();
     } catch (err) {
@@ -229,7 +226,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await fetch(apiUrl(`/api/notifications/${notifId}/read`), {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'include',
+        headers: token !== 'cookie-session' ? { Authorization: `Bearer ${token}` } : undefined
       });
       refreshNotifications();
     } catch (err) {

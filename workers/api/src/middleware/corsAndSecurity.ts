@@ -47,7 +47,9 @@ export const corsAndSecurityHeaders: MiddlewareHandler<AppHonoEnv> = async (c, n
       'Access-Control-Expose-Headers': 'Content-Disposition, X-RateLimit-Limit, X-RateLimit-Remaining',
       'Access-Control-Max-Age': '86400',
       'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'strict-origin-when-cross-origin',
+      'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
       Vary: 'Origin'
     };
     if (origin && allowed) {
@@ -60,7 +62,10 @@ export const corsAndSecurityHeaders: MiddlewareHandler<AppHonoEnv> = async (c, n
   await next();
 
   c.header('X-Content-Type-Options', 'nosniff');
+  c.header('X-Frame-Options', 'DENY');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+  c.header('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 
   if (origin && allowed) {
     c.header('Access-Control-Allow-Origin', origin);
@@ -73,7 +78,9 @@ export const corsAndSecurityHeaders: MiddlewareHandler<AppHonoEnv> = async (c, n
   const path = c.req.path;
   if (
     path === '/health' ||
+    path === '/ready' ||
     path.startsWith('/api/health') ||
+    path.startsWith('/api/ready') ||
     path.startsWith('/api/auth') ||
     path.startsWith('/api/profile') ||
     path.startsWith('/api/artist-profile') ||

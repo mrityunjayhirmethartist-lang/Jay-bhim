@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { AppHonoEnv } from '../types';
 import {
+  dbCheckSchemaReady,
   dbGetPlatformSetting,
   dbGetPlatformSettings,
   dbListPromotions,
@@ -8,10 +9,13 @@ import {
   resolveDatabaseUrl
 } from '../db/neon';
 import { buildPlanCatalog } from '../lib/catalog';
+import { resolveAppsScriptEmailConfig } from '../lib/email';
 import { getStorageProviderName } from '../lib/storage';
 import { parseJsonBody } from '../lib/requestBody';
 
 export const healthRoutes = new Hono<AppHonoEnv>();
+
+const SERVICE_NAME = 'rudraatma-api-v2';
 
 async function runDatabaseHealthCheck(c: any): Promise<{ ok: boolean; latencyMs: number }> {
   const dbUrl = resolveDatabaseUrl(c.env);
@@ -34,7 +38,7 @@ healthRoutes.get('/health', async (c) => {
     return c.json(
       {
         status: 'error',
-        service: 'rudraatma-api',
+        service: SERVICE_NAME,
         database: 'disconnected'
       },
       503
@@ -42,7 +46,7 @@ healthRoutes.get('/health', async (c) => {
   }
   return c.json({
     status: 'ok',
-    service: 'rudraatma-api',
+    service: SERVICE_NAME,
     database: 'connected'
   });
 });
@@ -53,7 +57,7 @@ healthRoutes.get('/api/health', async (c) => {
     return c.json(
       {
         status: 'error',
-        service: 'rudraatma-api',
+        service: SERVICE_NAME,
         runtime: 'cloudflare-workers',
         environment: c.env.NODE_ENV || 'production',
         database: 'disconnected',
@@ -65,7 +69,7 @@ healthRoutes.get('/api/health', async (c) => {
   }
   return c.json({
     status: 'ok',
-    service: 'rudraatma-api',
+    service: SERVICE_NAME,
     runtime: 'cloudflare-workers',
     environment: c.env.NODE_ENV || 'production',
     database: 'connected',
@@ -74,6 +78,73 @@ healthRoutes.get('/api/health', async (c) => {
     timestamp: new Date().toISOString()
   });
 });
+
+async function handleReadinessCheck(c: any) {
+  const dbCheck = await runDatabaseHealthCheck(c);
+  const superAdminConfigured = Boolean(
+    (c.env.SUPER_ADMIN_EMAIL || '').trim() &&
+      ((c.env.SUPER_ADMIN_PASSWORD_HASH || '').trim() || (c.env.SUPER_ADMIN_PASSWORD || '').trim())
+  );
+  const emailOtpConfigured = resolveAppsScriptEmailConfig(c.env).configured;
+
+  if (!dbCheck.ok) {
+    return c.json(
+      {
+        status: 'not_ready',
+        service: SERVICE_NAME,
+        runtime: 'cloudflare-workers',
+        database: 'disconnected',
+        schema: { ok: false, missingTables: ['users', 'otp_codes', 'sessions', 'auth_rate_limits'] },
+        checks: {
+          superAdminConfigured,
+          emailOtpConfigured
+        },
+        timestamp: new Date().toISOString()
+      },
+      503
+    );
+  }
+
+  try {
+    const schema = await dbCheckSchemaReady(c.get('sql'));
+    const ready = schema.ok;
+    return c.json(
+      {
+        status: ready ? 'ready' : 'not_ready',
+        service: SERVICE_NAME,
+        runtime: 'cloudflare-workers',
+        database: 'connected',
+        dbLatencyMs: dbCheck.latencyMs,
+        schema,
+        checks: {
+          superAdminConfigured,
+          emailOtpConfigured
+        },
+        timestamp: new Date().toISOString()
+      },
+      ready ? 200 : 503
+    );
+  } catch {
+    return c.json(
+      {
+        status: 'not_ready',
+        service: SERVICE_NAME,
+        runtime: 'cloudflare-workers',
+        database: 'error',
+        schema: { ok: false, missingTables: ['users', 'otp_codes', 'sessions', 'auth_rate_limits'] },
+        checks: {
+          superAdminConfigured,
+          emailOtpConfigured
+        },
+        timestamp: new Date().toISOString()
+      },
+      503
+    );
+  }
+}
+
+healthRoutes.get('/ready', handleReadinessCheck);
+healthRoutes.get('/api/ready', handleReadinessCheck);
 
 healthRoutes.get('/api/plans', async (c) => {
   const sql = c.get('sql');

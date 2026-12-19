@@ -1,4 +1,4 @@
-import { neon } from '@neondatabase/serverless';
+import { neon, Pool } from '@neondatabase/serverless';
 import {
   AiReviewJob,
   AiReviewResult,
@@ -43,7 +43,74 @@ export function createNeonSqlDriver(env: WorkerEnv): SqlDriver {
         rows: (res.rows || []) as T[],
         rowCount: res.rowCount ?? (res.rows ? res.rows.length : 0)
       };
+    },
+    async transaction<T>(fn: (tx: SqlDriver) => Promise<T>): Promise<T> {
+      // Request-scoped Pool avoids cross-request socket reuse in Cloudflare Workers
+      const pool = new Pool({
+        connectionString: dbUrl,
+        max: 1,
+        idleTimeoutMillis: 5000,
+        connectionTimeoutMillis: 10000
+      });
+      const poolClient = await pool.connect();
+      const txDriver: SqlDriver = {
+        async query<R = Record<string, any>>(sqlText: string, params: unknown[] = []) {
+          const res = await poolClient.query(sqlText, params as any[]);
+          return {
+            rows: (res.rows || []) as R[],
+            rowCount: res.rowCount ?? (res.rows ? res.rows.length : 0)
+          };
+        }
+      };
+      try {
+        await poolClient.query('BEGIN');
+        const result = await fn(txDriver);
+        await poolClient.query('COMMIT');
+        return result;
+      } catch (err) {
+        await poolClient.query('ROLLBACK').catch(() => {});
+        throw err;
+      } finally {
+        poolClient.release();
+        await pool.end().catch(() => {});
+      }
     }
+  };
+}
+
+export async function runInTransaction<T>(sql: SqlDriver, fn: (tx: SqlDriver) => Promise<T>): Promise<T> {
+  if (typeof sql.transaction === 'function') {
+    return sql.transaction(fn);
+  }
+  return fn(sql);
+}
+
+export async function dbCheckSchemaReady(sql: SqlDriver): Promise<{
+  ok: boolean;
+  missingTables: string[];
+  tables: Record<string, boolean>;
+}> {
+  const res = await sql.query<Record<string, string | null>>(
+    `SELECT
+       to_regclass('public.users') AS users_tbl,
+       to_regclass('public.otp_codes') AS otp_codes_tbl,
+       to_regclass('public.sessions') AS sessions_tbl,
+       to_regclass('public.auth_rate_limits') AS auth_rate_limits_tbl`
+  );
+  const row = res.rows[0] || {};
+  const tables: Record<string, boolean> = {
+    users: Boolean(row.users_tbl),
+    otp_codes: Boolean(row.otp_codes_tbl),
+    sessions: Boolean(row.sessions_tbl),
+    auth_rate_limits: Boolean(row.auth_rate_limits_tbl)
+  };
+  const missingTables = Object.entries(tables)
+    .filter(([, exists]) => !exists)
+    .map(([name]) => name);
+  return {
+    ok: missingTables.length === 0,
+    missingTables,
+    tables
   };
 }
 
@@ -145,29 +212,58 @@ export async function dbDeleteUserByEmail(sql: SqlDriver, email: string): Promis
   await sql.query(`DELETE FROM users WHERE LOWER(email) = LOWER($1)`, [email.trim()]);
 }
 
+function isSupportedPasswordHashFormat(value: string): boolean {
+  return (
+    value.startsWith('pbkdf2_sha256$') ||
+    value.startsWith('$2a$') ||
+    value.startsWith('$2b$') ||
+    value.startsWith('$2y$') ||
+    /^[a-f0-9]{64}$/i.test(value)
+  );
+}
+
 export async function bootstrapSuperAdminIfNeeded(sql: SqlDriver, env: WorkerEnv): Promise<StoredUser | null> {
   const saEmail = (env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+  const saPassHash = (env.SUPER_ADMIN_PASSWORD_HASH || '').trim();
   const saPass = (env.SUPER_ADMIN_PASSWORD || '').trim();
   const saName = (env.SUPER_ADMIN_NAME || 'Rudraatma Super Admin').trim();
-  if (!saEmail || !saPass) return null;
+  if (!saEmail) return null;
+
+  const validEnvHash = saPassHash && isSupportedPasswordHashFormat(saPassHash) ? saPassHash : '';
+  if (!validEnvHash && !saPass) return null;
 
   const existing = await dbGetUserByEmail(sql, saEmail);
   if (existing) {
+    let dirty = false;
     if (existing.role !== 'SUPER_ADMIN') {
       existing.role = 'SUPER_ADMIN';
+      dirty = true;
+    }
+    if (!existing.isActive) {
       existing.isActive = true;
+      dirty = true;
+    }
+    if (existing.accountStatus !== 'active') {
       existing.accountStatus = 'active';
+      dirty = true;
+    }
+    if (!existing.passwordHash) {
+      existing.passwordHash = validEnvHash || (await hashPassword(saPass));
+      dirty = true;
+    }
+    if (dirty) {
       await dbUpsertUser(sql, existing);
     }
     return existing;
   }
 
+  const passwordHash = validEnvHash || (await hashPassword(saPass));
   const user: StoredUser = {
     id: `usr_sa_${Date.now()}`,
     fullName: saName,
     email: saEmail,
     country: 'India',
-    passwordHash: await hashPassword(saPass),
+    passwordHash,
     role: 'SUPER_ADMIN',
     isActive: true,
     accountStatus: 'active',

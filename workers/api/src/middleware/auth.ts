@@ -1,5 +1,5 @@
 import { Context, MiddlewareHandler } from 'hono';
-import { AppHonoEnv, Session, StoredUser } from '../types';
+import { AppHonoEnv, Session, StoredUser, WorkerEnv } from '../types';
 import {
   dbDeleteSession,
   dbGetSession,
@@ -7,8 +7,87 @@ import {
   dbSaveSession
 } from '../db/neon';
 
+export const SESSION_COOKIE_NAME = 'rad_session';
 export const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 export const SESSION_ABSOLUTE_MAX_MS = 4 * 60 * 60 * 1000;
+
+export function parseCookieHeader(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  const parts = cookieHeader.split(';');
+  for (const part of parts) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) {
+      const rawVal = part.slice(idx + 1).trim();
+      if (!rawVal) return null;
+      try {
+        return decodeURIComponent(rawVal);
+      } catch {
+        return rawVal;
+      }
+    }
+  }
+  return null;
+}
+
+export function extractSessionToken(c: Context<AppHonoEnv>): string | null {
+  const authHeader = c.req.header('Authorization');
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+  const cookieToken = parseCookieHeader(c.req.header('Cookie'), SESSION_COOKIE_NAME);
+  return cookieToken || null;
+}
+
+function isHttpsRequest(c: Context<AppHonoEnv>): boolean {
+  const xfProto = (c.req.header('x-forwarded-proto') || '').toLowerCase();
+  if (xfProto === 'https') return true;
+  try {
+    return new URL(c.req.url).protocol === 'https:';
+  } catch {
+    return c.env?.NODE_ENV === 'production';
+  }
+}
+
+export function buildSessionCookieHeader(
+  c: Context<AppHonoEnv>,
+  token: string,
+  maxAgeSeconds = Math.round(SESSION_IDLE_TIMEOUT_MS / 1000)
+): string {
+  const secure = isHttpsRequest(c);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'Path=/',
+    `Max-Age=${maxAgeSeconds}`,
+    secure ? 'SameSite=None' : 'SameSite=Lax'
+  ];
+  if (secure) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
+export function buildClearSessionCookieHeader(c: Context<AppHonoEnv>): string {
+  const secure = isHttpsRequest(c);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=`,
+    'HttpOnly',
+    'Path=/',
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+    secure ? 'SameSite=None' : 'SameSite=Lax'
+  ];
+  if (secure) attrs.push('Secure');
+  return attrs.join('; ');
+}
+
+export function isConfiguredSuperAdmin(user: StoredUser, env: WorkerEnv): boolean {
+  if (user.role !== 'SUPER_ADMIN') return false;
+  const configuredEmail = (env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+  if (!configuredEmail) return false;
+  return user.email.trim().toLowerCase() === configuredEmail;
+}
 
 export async function resolveAuthenticatedSession(
   c: Context<AppHonoEnv>
@@ -19,9 +98,7 @@ export async function resolveAuthenticatedSession(
     return { user: cached, session: cachedSess };
   }
 
-  const authHeader = c.req.header('Authorization');
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
+  const token = extractSessionToken(c);
   if (!token) return null;
 
   const sql = c.get('sql');
@@ -70,18 +147,18 @@ export const requireAdmin: MiddlewareHandler<AppHonoEnv> = async (c, next) => {
   if (!user) {
     return c.json({ error: 'Authentication required.' }, 401);
   }
-  if (user.role !== 'admin' && user.role !== 'SUPER_ADMIN') {
+  if (user.role !== 'admin' && !isConfiguredSuperAdmin(user, c.env)) {
     return c.json({ error: 'Forbidden: Administrator role required.' }, 403);
   }
   await next();
 };
 
 export const requireSuperAdmin: MiddlewareHandler<AppHonoEnv> = async (c, next) => {
-  const user = await getAuthenticatedUser(c);
-  if (!user) {
+  const resolved = await resolveAuthenticatedSession(c);
+  if (!resolved) {
     return c.json({ error: 'Authentication required.' }, 401);
   }
-  if (user.role !== 'SUPER_ADMIN') {
+  if (!isConfiguredSuperAdmin(resolved.user, c.env)) {
     return c.json({ error: 'Forbidden: Super Admin privileges required.' }, 403);
   }
   await next();

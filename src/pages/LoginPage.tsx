@@ -95,6 +95,7 @@ export const LoginPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), password })
       });
@@ -154,6 +155,7 @@ export const LoginPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/verify-login-otp'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), code })
       });
@@ -182,6 +184,7 @@ export const LoginPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/resend-otp'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), type: 'login' })
       });
@@ -217,6 +220,7 @@ export const LoginPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/forgot-password'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: forgotEmail.trim() })
       });
@@ -260,6 +264,7 @@ export const LoginPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/reset-password'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: forgotEmail.trim(),

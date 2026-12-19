@@ -122,6 +122,7 @@ export const SignUpPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/register'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           fullName: fullName.trim(),
@@ -175,6 +176,7 @@ export const SignUpPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/verify-otp'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), code, type: 'signup' })
       });
@@ -221,6 +223,7 @@ export const SignUpPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/change-registration-email'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ oldEmail: email.trim(), newEmail: cleanNewEmail })
       });
@@ -256,6 +259,7 @@ export const SignUpPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/resend-otp'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), type: 'signup' })
       });

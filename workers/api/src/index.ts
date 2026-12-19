@@ -52,7 +52,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
 
     // Log method, path, status, and latency only — never log headers, tokens, query params, or DB URLs
     if (c.env?.NODE_ENV !== 'test') {
-      console.log(`[rudraatma-api] ${method} ${c.req.path} -> ${c.res.status} (${Date.now() - startedAt}ms)`);
+      console.log(`[rudraatma-api-v2] ${method} ${c.req.path} -> ${c.res.status} (${Date.now() - startedAt}ms)`);
     }
   });
 
@@ -69,7 +69,13 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
       return;
     }
 
-    if (c.req.path === '/health' || c.req.path === '/api/health' || c.req.path === '/api/razorpay/config') {
+    if (
+      c.req.path === '/health' ||
+      c.req.path === '/api/health' ||
+      c.req.path === '/ready' ||
+      c.req.path === '/api/ready' ||
+      c.req.path === '/api/razorpay/config'
+    ) {
       c.set('sql', UNCONFIGURED_SQL_DRIVER);
       await next();
       return;
@@ -85,12 +91,13 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
   };
 
   app.use('/health', attachSqlMiddleware);
+  app.use('/ready', attachSqlMiddleware);
   app.use('/api/*', attachSqlMiddleware);
 
   app.get('/', (c) =>
     c.json({
       status: 'ok',
-      service: 'rudraatma-api',
+      service: 'rudraatma-api-v2',
       runtime: 'cloudflare-workers'
     })
   );
@@ -109,7 +116,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
 
   app.onError((err, c) => {
     const safeMsg = err instanceof Error ? err.message : 'Internal server error.';
-    console.error(`[rudraatma-api] Unhandled error on ${c.req.method} ${c.req.path}:`, safeMsg);
+    console.error(`[rudraatma-api-v2] Unhandled error on ${c.req.method} ${c.req.path}:`, safeMsg);
     const isProd = c.env?.NODE_ENV === 'production';
     return c.json(
       {

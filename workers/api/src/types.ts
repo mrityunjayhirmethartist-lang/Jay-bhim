@@ -108,6 +108,9 @@ export interface Session {
   expiresAt: number;
   createdAt?: number;
   lastSeenAt?: number;
+  userRole?: StoredUser['role'];
+  ipHash?: string;
+  userAgentHash?: string;
 }
 
 export interface ReleaseArtistSocialLinks {
@@ -559,6 +562,8 @@ export interface SqlQueryResult<T = Record<string, any>> {
 
 export interface SqlDriver {
   query<T = Record<string, any>>(sql: string, params?: unknown[]): Promise<SqlQueryResult<T>>;
+  transaction?<T>(fn: (tx: SqlDriver) => Promise<T>): Promise<T>;
+  close?(): Promise<void>;
 }
 
 export interface AppContextVariables {

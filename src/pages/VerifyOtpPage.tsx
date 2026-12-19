@@ -102,6 +102,7 @@ export const VerifyOtpPage: React.FC = () => {
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), code, type: typeParam })
       });
@@ -137,6 +138,7 @@ export const VerifyOtpPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/resend-otp'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), type: typeParam })
       });
@@ -176,6 +178,7 @@ export const VerifyOtpPage: React.FC = () => {
     try {
       const res = await fetch(apiUrl('/api/auth/change-registration-email'), {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ oldEmail: email.trim(), newEmail: cleanNewEmail })
       });

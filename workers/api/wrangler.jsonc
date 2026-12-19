@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "rudraatma-api",
+  "name": "rudraatma-api-v2",
   "main": "src/index.ts",
   "compatibility_date": "2026-03-01",
   "observability": {
@@ -10,7 +10,7 @@
     "NODE_ENV": "production",
     "APP_URL": "https://rudraatmamusicdistribution.online",
     "FRONTEND_URL": "https://rudraatmamusicdistribution.online",
-    "API_BASE_URL": "https://api.rudraatmamusicdistribution.online",
-    "BACKEND_URL": "https://api.rudraatmamusicdistribution.online"
+    "API_BASE_URL": "https://api-v2.rudraatmamusicdistribution.online",
+    "BACKEND_URL": "https://api-v2.rudraatmamusicdistribution.online"
   }
 }
