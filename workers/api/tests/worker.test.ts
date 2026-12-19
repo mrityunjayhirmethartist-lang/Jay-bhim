@@ -1887,6 +1887,65 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     expect(redactionJson.connected).toBe(false);
     expect(redactionJson.error).not.toContain('script.google.com');
     expect(redactionJson.error).not.toContain(env.GOOGLE_SCRIPT_SECRET!);
+
+    // Apps Script returning non-auth JSON error on POST ping + online JSON on GET health check
+    const getOnlyWorker = createApp({
+      sqlDriverFactory: () => mockSql,
+      fetchImpl: async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('script.google.com')) {
+          if ((init?.method || 'GET').toUpperCase() === 'GET') {
+            return new Response(
+              JSON.stringify({ success: true, service: 'RUDRAATMA Music Distribution OTP Service', status: 'online' }),
+              { status: 200, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          return new Response(JSON.stringify({ success: false, error: 'Invalid recipient email address.' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        return stubFetch(input, init);
+      }
+    });
+    const getOnlyRes = await req(getOnlyWorker, '/api/super-admin/test-smtp', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}` }
+    });
+    expect(getOnlyRes.status).toBe(200);
+    const getOnlyJson = (await getOnlyRes.json()) as any;
+    expect(getOnlyJson.connected).toBe(true);
+    expect(getOnlyJson.healthCheckMethod).toBe('GET');
+    expect(getOnlyJson.authVerified).toBe(false);
+
+    // Unauthorized secret errors MUST NEVER fall back to GET
+    const unauthWorker = createApp({
+      sqlDriverFactory: () => mockSql,
+      fetchImpl: async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('script.google.com')) {
+          if ((init?.method || 'GET').toUpperCase() === 'GET') {
+            return new Response(JSON.stringify({ success: true, status: 'online' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' }
+            });
+          }
+          return new Response(JSON.stringify({ success: false, error: 'Unauthorized relay request.' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+        return stubFetch(input, init);
+      }
+    });
+    const unauthRes = await req(unauthWorker, '/api/super-admin/test-smtp', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}` }
+    });
+    expect(unauthRes.status).toBe(502);
+    const unauthJson = (await unauthRes.json()) as any;
+    expect(unauthJson.connected).toBe(false);
+    expect(unauthJson.error).toContain('Unauthorized');
   });
 });
 

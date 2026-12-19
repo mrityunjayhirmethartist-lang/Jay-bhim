@@ -1155,21 +1155,64 @@ superAdminRoutes.post('/api/super-admin/test-smtp', requireSuperAdmin, async (c)
       parsed = null;
     }
     const connected = Boolean(res.ok && parsed && typeof parsed === 'object' && parsed.success === true);
-    const errorMsg = connected
-      ? undefined
-      : parsed && typeof parsed.error === 'string'
-        ? redactSensitiveText(parsed.error, cfg.url, cfg.secret)
-        : !res.ok
-          ? `Apps Script healthcheck returned HTTP ${res.status}.`
-          : 'Apps Script relay returned a non-JSON or unrecognized response. Ensure Web App access is set to Anyone and redeploy Code.gs.';
+    if (connected) {
+      return c.json(
+        {
+          connected: true,
+          status: res.status,
+          healthCheckMethod: 'POST',
+          authVerified: true,
+          ...diag
+        },
+        200
+      );
+    }
+
+    const postErrorRaw = parsed && typeof parsed.error === 'string' ? parsed.error : '';
+    const isAuthError = /unauthorized|invalid secret|secret.*not configured/i.test(postErrorRaw);
+    if (!isAuthError && parsed && typeof parsed === 'object') {
+      const getRes = await fetcher(cfg.url, {
+        method: 'GET',
+        redirect: 'follow',
+        headers: { Accept: 'application/json' }
+      });
+      const getText = await getRes.text().catch(() => '');
+      let getParsed: any = null;
+      try {
+        getParsed = getText ? JSON.parse(getText) : null;
+      } catch {
+        getParsed = null;
+      }
+      if (getRes.ok && getParsed && typeof getParsed === 'object' && getParsed.success === true) {
+        return c.json(
+          {
+            connected: true,
+            status: getRes.status,
+            healthCheckMethod: 'GET',
+            authVerified: false,
+            serviceStatus: typeof getParsed.status === 'string' ? getParsed.status : 'online',
+            note: 'Apps Script Web App is online via GET health check. Send a real OTP to verify GOOGLE_SCRIPT_SECRET end-to-end.',
+            ...diag
+          },
+          200
+        );
+      }
+    }
+
+    const errorMsg = postErrorRaw
+      ? redactSensitiveText(postErrorRaw, cfg.url, cfg.secret)
+      : !res.ok
+        ? `Apps Script healthcheck returned HTTP ${res.status}.`
+        : 'Apps Script relay returned a non-JSON or unrecognized response. Ensure Web App access is set to Anyone and redeploy Code.gs.';
     return c.json(
       {
-        connected,
+        connected: false,
         status: res.status,
+        authVerified: false,
         ...diag,
         error: errorMsg
       },
-      connected ? 200 : 502
+      502
     );
   } catch (err: any) {
     return c.json(
