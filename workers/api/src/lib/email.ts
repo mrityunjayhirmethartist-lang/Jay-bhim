@@ -58,7 +58,7 @@ function stripOuterQuotes(value?: string): string {
     .trim();
 }
 
-function redactSensitiveText(text: string, url: string, secret: string): string {
+export function redactSensitiveText(text: string, url: string, secret: string): string {
   let sanitized = text || '';
   if (secret) sanitized = sanitized.split(secret).join('[REDACTED]');
   if (url) {

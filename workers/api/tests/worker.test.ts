@@ -61,7 +61,18 @@ function createMockPgDriver(): SqlDriver {
             users_tbl: 'users',
             otp_codes_tbl: 'otp_codes',
             sessions_tbl: 'sessions',
-            auth_rate_limits_tbl: 'auth_rate_limits'
+            auth_rate_limits_tbl: 'auth_rate_limits',
+            user_dashboards_tbl: 'user_dashboards',
+            platform_settings_tbl: 'platform_settings',
+            audit_logs_tbl: 'audit_logs',
+            notifications_tbl: 'notifications',
+            razorpay_orders_tbl: 'razorpay_orders',
+            razorpay_webhook_events_tbl: 'razorpay_webhook_events',
+            financial_ledger_entries_tbl: 'financial_ledger_entries',
+            verified_royalty_statements_tbl: 'verified_royalty_statements',
+            payout_requests_tbl: 'payout_requests',
+            uploaded_files_tbl: 'uploaded_files',
+            email_queue_tbl: 'email_queue'
           } as T
         ]);
       }
@@ -998,7 +1009,25 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
         async query<T = Record<string, any>>(sql: string) {
           if (sql.trim() === 'SELECT 1') return { rows: [{ '?column?': 1 } as T], rowCount: 1 };
           return {
-            rows: [{ users_tbl: 'users', otp_codes_tbl: null, sessions_tbl: 'sessions', auth_rate_limits_tbl: 'auth_rate_limits' } as T],
+            rows: [
+              {
+                users_tbl: 'users',
+                otp_codes_tbl: null,
+                sessions_tbl: 'sessions',
+                auth_rate_limits_tbl: 'auth_rate_limits',
+                user_dashboards_tbl: 'user_dashboards',
+                platform_settings_tbl: 'platform_settings',
+                audit_logs_tbl: 'audit_logs',
+                notifications_tbl: 'notifications',
+                razorpay_orders_tbl: 'razorpay_orders',
+                razorpay_webhook_events_tbl: 'razorpay_webhook_events',
+                financial_ledger_entries_tbl: 'financial_ledger_entries',
+                verified_royalty_statements_tbl: 'verified_royalty_statements',
+                payout_requests_tbl: 'payout_requests',
+                uploaded_files_tbl: 'uploaded_files',
+                email_queue_tbl: 'email_queue'
+              } as T
+            ],
             rowCount: 1
           };
         }
@@ -1009,6 +1038,17 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     const unreadyJson = (await unreadyRes.json()) as any;
     expect(unreadyJson.status).toBe('not_ready');
     expect(unreadyJson.schema.missingTables).toContain('otp_codes');
+    expect(unreadyJson.missingConfiguration).toContain('table:otp_codes');
+
+    // Missing Super Admin or Email OTP secrets must cause /ready to return 503 not_ready without exposing values
+    const missingEnvRes = await req(workerA, '/ready', {}, { SUPER_ADMIN_EMAIL: '', GOOGLE_SCRIPT_SECRET: '' });
+    expect(missingEnvRes.status).toBe(503);
+    const missingEnvJson = (await missingEnvRes.json()) as any;
+    expect(missingEnvJson.status).toBe('not_ready');
+    expect(missingEnvJson.checks.superAdminConfigured).toBe(false);
+    expect(missingEnvJson.checks.emailOtpConfigured).toBe(false);
+    expect(missingEnvJson.missingConfiguration).toContain('SUPER_ADMIN_EMAIL');
+    expect(missingEnvJson.missingConfiguration).toContain('GOOGLE_SCRIPT_SECRET');
 
     const unconfiguredWorker = createApp({ fetchImpl: stubFetch });
     const failRootRes = await req(unconfiguredWorker, '/health', {}, { NODE_ENV: 'production' });
@@ -1792,4 +1832,57 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     );
     expect(throttled.status).toBe(429);
   });
+
+  it('rejects non-JSON HTTP 200 Apps Script responses on /api/super-admin/test-smtp and redacts sensitive error text', async () => {
+    const htmlStubFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('script.google.com')) {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        if (body.type === 'healthcheck') {
+          return new Response('<html>Google Sign-in required</html>', {
+            status: 200,
+            headers: { 'Content-Type': 'text/html' }
+          });
+        }
+        return stubFetch(input, init);
+      }
+      return stubFetch(input, init);
+    };
+
+    const htmlTestWorker = createApp({
+      sqlDriverFactory: () => mockSql,
+      fetchImpl: htmlStubFetch
+    });
+
+    const saToken = await loginSuperAdmin();
+    const smtpRes = await req(htmlTestWorker, '/api/super-admin/test-smtp', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}` }
+    });
+    expect(smtpRes.status).toBe(502);
+    const smtpJson = (await smtpRes.json()) as any;
+    expect(smtpJson.connected).toBe(false);
+    expect(smtpJson.error).toContain('non-JSON');
+
+    const failFetchWorker = createApp({
+      sqlDriverFactory: () => mockSql,
+      fetchImpl: async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.includes('script.google.com')) {
+          throw new Error(`Network failed calling ${url} with token ${env.GOOGLE_SCRIPT_SECRET}`);
+        }
+        return stubFetch(input, init);
+      }
+    });
+    const redactionRes = await req(failFetchWorker, '/api/super-admin/test-smtp', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}` }
+    });
+    expect(redactionRes.status).toBe(502);
+    const redactionJson = (await redactionRes.json()) as any;
+    expect(redactionJson.connected).toBe(false);
+    expect(redactionJson.error).not.toContain('script.google.com');
+    expect(redactionJson.error).not.toContain(env.GOOGLE_SCRIPT_SECRET!);
+  });
 });
+

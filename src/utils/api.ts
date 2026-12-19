@@ -1,24 +1,24 @@
 // Centralized API Base URL helper for separated Cloudflare Workers architecture:
 // - Frontend Worker (rudraatma-music): https://rudraatmamusicdistribution.online
 // - Backend API Worker (rudraatma-api-v2): https://api-v2.rudraatmamusicdistribution.online
-// In local development, VITE_API_BASE_URL is empty so relative /api/* paths route to the local Express + Vite server.
+// Production builds use PRODUCTION_API_URL directly without relying on Cloudflare environment variables.
+// Local dev and AI Studio preview keep relative /api/* paths.
 
-const DEFAULT_PROD_API_URL = 'https://api-v2.rudraatmamusicdistribution.online';
+export const PRODUCTION_API_URL = 'https://api-v2.rudraatmamusicdistribution.online';
 
 function resolveApiBaseUrl(): string {
-  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
-  if (configured) return configured;
-
-  if (import.meta.env.PROD && typeof window !== 'undefined') {
-    const host = window.location.hostname.toLowerCase();
-    const isLocalOrPreview =
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host.endsWith('.run.app') ||
-      host.endsWith('.onrender.com');
-    if (!isLocalOrPreview) {
-      return DEFAULT_PROD_API_URL;
+  if (import.meta.env.PROD) {
+    if (typeof window !== 'undefined') {
+      const host = window.location.hostname.toLowerCase();
+      const isLocalOrPreview =
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host.endsWith('.run.app');
+      if (isLocalOrPreview) {
+        return '';
+      }
     }
+    return PRODUCTION_API_URL;
   }
   return '';
 }
@@ -26,7 +26,7 @@ function resolveApiBaseUrl(): string {
 export const API_BASE_URL = resolveApiBaseUrl();
 
 /**
- * Resolves a backend API or media path against VITE_API_BASE_URL.
+ * Resolves a backend API or media path against API_BASE_URL.
  */
 export function apiUrl(path: string): string {
   if (!path) return API_BASE_URL || '/';

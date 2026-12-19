@@ -95,14 +95,36 @@ export async function dbCheckSchemaReady(sql: SqlDriver): Promise<{
        to_regclass('public.users') AS users_tbl,
        to_regclass('public.otp_codes') AS otp_codes_tbl,
        to_regclass('public.sessions') AS sessions_tbl,
-       to_regclass('public.auth_rate_limits') AS auth_rate_limits_tbl`
+       to_regclass('public.auth_rate_limits') AS auth_rate_limits_tbl,
+       to_regclass('public.user_dashboards') AS user_dashboards_tbl,
+       to_regclass('public.platform_settings') AS platform_settings_tbl,
+       to_regclass('public.audit_logs') AS audit_logs_tbl,
+       to_regclass('public.notifications') AS notifications_tbl,
+       to_regclass('public.razorpay_orders') AS razorpay_orders_tbl,
+       to_regclass('public.razorpay_webhook_events') AS razorpay_webhook_events_tbl,
+       to_regclass('public.financial_ledger_entries') AS financial_ledger_entries_tbl,
+       to_regclass('public.verified_royalty_statements') AS verified_royalty_statements_tbl,
+       to_regclass('public.payout_requests') AS payout_requests_tbl,
+       to_regclass('public.uploaded_files') AS uploaded_files_tbl,
+       to_regclass('public.email_queue') AS email_queue_tbl`
   );
   const row = res.rows[0] || {};
   const tables: Record<string, boolean> = {
     users: Boolean(row.users_tbl),
     otp_codes: Boolean(row.otp_codes_tbl),
     sessions: Boolean(row.sessions_tbl),
-    auth_rate_limits: Boolean(row.auth_rate_limits_tbl)
+    auth_rate_limits: Boolean(row.auth_rate_limits_tbl),
+    user_dashboards: Boolean(row.user_dashboards_tbl),
+    platform_settings: Boolean(row.platform_settings_tbl),
+    audit_logs: Boolean(row.audit_logs_tbl),
+    notifications: Boolean(row.notifications_tbl),
+    razorpay_orders: Boolean(row.razorpay_orders_tbl),
+    razorpay_webhook_events: Boolean(row.razorpay_webhook_events_tbl),
+    financial_ledger_entries: Boolean(row.financial_ledger_entries_tbl),
+    verified_royalty_statements: Boolean(row.verified_royalty_statements_tbl),
+    payout_requests: Boolean(row.payout_requests_tbl),
+    uploaded_files: Boolean(row.uploaded_files_tbl),
+    email_queue: Boolean(row.email_queue_tbl)
   };
   const missingTables = Object.entries(tables)
     .filter(([, exists]) => !exists)

@@ -9,7 +9,7 @@ import {
   resolveDatabaseUrl
 } from '../db/neon';
 import { buildPlanCatalog } from '../lib/catalog';
-import { resolveAppsScriptEmailConfig } from '../lib/email';
+import { getSafeEmailDiagnostics } from '../lib/email';
 import { getStorageProviderName } from '../lib/storage';
 import { parseJsonBody } from '../lib/requestBody';
 
@@ -79,13 +79,59 @@ healthRoutes.get('/api/health', async (c) => {
   });
 });
 
+const CORE_REQUIRED_TABLES = [
+  'users',
+  'otp_codes',
+  'sessions',
+  'auth_rate_limits',
+  'user_dashboards',
+  'platform_settings',
+  'audit_logs',
+  'notifications',
+  'razorpay_orders',
+  'razorpay_webhook_events',
+  'financial_ledger_entries',
+  'verified_royalty_statements',
+  'payout_requests',
+  'uploaded_files',
+  'email_queue'
+];
+
+function evaluateSuperAdminConfig(env: any): { configured: boolean; missingVars: string[] } {
+  const missingVars: string[] = [];
+  if (!(env.SUPER_ADMIN_EMAIL || '').trim()) {
+    missingVars.push('SUPER_ADMIN_EMAIL');
+  }
+  const hasPasswordHash = Boolean((env.SUPER_ADMIN_PASSWORD_HASH || '').trim());
+  const hasLegacyPassword = Boolean((env.SUPER_ADMIN_PASSWORD || '').trim());
+  if (!hasPasswordHash && !hasLegacyPassword) {
+    missingVars.push('SUPER_ADMIN_PASSWORD_HASH');
+  }
+  return {
+    configured: missingVars.length === 0,
+    missingVars
+  };
+}
+
 async function handleReadinessCheck(c: any) {
+  const dbUrl = resolveDatabaseUrl(c.env);
   const dbCheck = await runDatabaseHealthCheck(c);
-  const superAdminConfigured = Boolean(
-    (c.env.SUPER_ADMIN_EMAIL || '').trim() &&
-      ((c.env.SUPER_ADMIN_PASSWORD_HASH || '').trim() || (c.env.SUPER_ADMIN_PASSWORD || '').trim())
-  );
-  const emailOtpConfigured = resolveAppsScriptEmailConfig(c.env).configured;
+  const superAdmin = evaluateSuperAdminConfig(c.env);
+  const emailDiag = getSafeEmailDiagnostics(c.env);
+
+  const missingConfiguration: string[] = [];
+  if (!dbUrl && c.env.NODE_ENV === 'production') {
+    missingConfiguration.push('DATABASE_URL');
+  }
+  missingConfiguration.push(...superAdmin.missingVars, ...emailDiag.missingVars);
+
+  const baseChecks = {
+    worker: true,
+    databaseConnected: dbCheck.ok,
+    superAdminConfigured: superAdmin.configured,
+    emailOtpConfigured: emailDiag.configured,
+    razorpayConfigured: Boolean((c.env.RAZORPAY_KEY_ID || '').trim() && (c.env.RAZORPAY_KEY_SECRET || '').trim())
+  };
 
   if (!dbCheck.ok) {
     return c.json(
@@ -93,12 +139,11 @@ async function handleReadinessCheck(c: any) {
         status: 'not_ready',
         service: SERVICE_NAME,
         runtime: 'cloudflare-workers',
+        worker: 'ok',
         database: 'disconnected',
-        schema: { ok: false, missingTables: ['users', 'otp_codes', 'sessions', 'auth_rate_limits'] },
-        checks: {
-          superAdminConfigured,
-          emailOtpConfigured
-        },
+        schema: { ok: false, missingTables: CORE_REQUIRED_TABLES },
+        checks: baseChecks,
+        missingConfiguration: [...new Set(missingConfiguration)],
         timestamp: new Date().toISOString()
       },
       503
@@ -107,19 +152,24 @@ async function handleReadinessCheck(c: any) {
 
   try {
     const schema = await dbCheckSchemaReady(c.get('sql'));
-    const ready = schema.ok;
+    if (!schema.ok) {
+      missingConfiguration.push(...schema.missingTables.map((t) => `table:${t}`));
+    }
+    const ready = dbCheck.ok && schema.ok && superAdmin.configured && emailDiag.configured;
     return c.json(
       {
         status: ready ? 'ready' : 'not_ready',
         service: SERVICE_NAME,
         runtime: 'cloudflare-workers',
+        worker: 'ok',
         database: 'connected',
         dbLatencyMs: dbCheck.latencyMs,
         schema,
         checks: {
-          superAdminConfigured,
-          emailOtpConfigured
+          ...baseChecks,
+          schemaReady: schema.ok
         },
+        missingConfiguration: [...new Set(missingConfiguration)],
         timestamp: new Date().toISOString()
       },
       ready ? 200 : 503
@@ -130,12 +180,14 @@ async function handleReadinessCheck(c: any) {
         status: 'not_ready',
         service: SERVICE_NAME,
         runtime: 'cloudflare-workers',
+        worker: 'ok',
         database: 'error',
-        schema: { ok: false, missingTables: ['users', 'otp_codes', 'sessions', 'auth_rate_limits'] },
+        schema: { ok: false, missingTables: CORE_REQUIRED_TABLES },
         checks: {
-          superAdminConfigured,
-          emailOtpConfigured
+          ...baseChecks,
+          schemaReady: false
         },
+        missingConfiguration: [...new Set(missingConfiguration)],
         timestamp: new Date().toISOString()
       },
       503

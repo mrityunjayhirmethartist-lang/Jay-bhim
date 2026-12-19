@@ -80,6 +80,7 @@ import {
 import {
   buildOtpEmailTemplate,
   getSafeEmailDiagnostics,
+  redactSensitiveText,
   resolveAppsScriptEmailConfig,
   sendAppsScriptOtpEmail,
   sendArtistNotificationEmail
@@ -1153,13 +1154,20 @@ superAdminRoutes.post('/api/super-admin/test-smtp', requireSuperAdmin, async (c)
     } catch {
       parsed = null;
     }
-    const connected = res.ok && (parsed === null || parsed.success !== false);
+    const connected = Boolean(res.ok && parsed && typeof parsed === 'object' && parsed.success === true);
+    const errorMsg = connected
+      ? undefined
+      : parsed && typeof parsed.error === 'string'
+        ? redactSensitiveText(parsed.error, cfg.url, cfg.secret)
+        : !res.ok
+          ? `Apps Script healthcheck returned HTTP ${res.status}.`
+          : 'Apps Script relay returned a non-JSON or unrecognized response. Ensure Web App access is set to Anyone and redeploy Code.gs.';
     return c.json(
       {
         connected,
         status: res.status,
         ...diag,
-        error: connected ? undefined : `Apps Script healthcheck returned HTTP ${res.status}`
+        error: errorMsg
       },
       connected ? 200 : 502
     );
@@ -1168,7 +1176,7 @@ superAdminRoutes.post('/api/super-admin/test-smtp', requireSuperAdmin, async (c)
       {
         connected: false,
         ...diag,
-        error: err?.message || 'Apps Script relay unreachable'
+        error: redactSensitiveText(String(err?.message || 'Apps Script relay unreachable'), cfg.url, cfg.secret)
       },
       502
     );
