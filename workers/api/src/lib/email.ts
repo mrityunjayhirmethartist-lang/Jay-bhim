@@ -1,13 +1,14 @@
 import { SqlDriver, WorkerEnv } from '../types';
 import { dbQueueEmailJob } from '../db/neon';
 
-export const OFFICIAL_DOMAIN = 'rudraatmamusic.com';
-export const OFFICIAL_SENDER_NAME = 'Rudraatma Music';
-export const OFFICIAL_COMPANY_EMAIL = 'rudraatmamusic@gmail.com';
-export const OFFICIAL_SUPPORT_EMAIL = 'support@rudraatmamusic.com';
-export const OFFICIAL_SENDER_EMAIL = 'noreply@rudraatmamusic.com';
-export const OTP_EMAIL_SUBJECT = 'Your Rudraatma Music Verification Code';
+export const OFFICIAL_DOMAIN = 'rudraatmamusicdistribution.online';
+export const OFFICIAL_SENDER_NAME = 'RUDRAATMAA Music Distribution';
+export const OFFICIAL_COMPANY_EMAIL = 'rudraatmaa@gmail.com';
+export const OFFICIAL_SUPPORT_EMAIL = 'support@rudraatmamusicdistribution.online';
+export const OFFICIAL_SENDER_EMAIL = 'no-reply@rudraatmamusicdistribution.online';
+export const OTP_EMAIL_SUBJECT = 'Your RUDRAATMAA Music Verification Code';
 export const OTP_EXPIRY_MINUTES = 10;
+export const OFFICIAL_LOGO_URL = 'https://rudraatmamusicdistribution.online/assets/aistudio/1797715536149_029539ef.png';
 
 const DEFAULT_APPS_SCRIPT_TIMEOUT_MS = 15_000;
 
@@ -175,15 +176,26 @@ export function buildOtpEmailTemplate(params: {
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background-color:#0d0d12;border:1px solid #8a6d1f;border-radius:16px;overflow:hidden;">
         <tr><td style="height:4px;background-color:#d4af37;font-size:0;line-height:0;">&nbsp;</td></tr>
         <tr><td style="padding:28px 32px 22px 32px;border-bottom:1px solid #262115;text-align:center;background-color:#0a0a0e;">
-          <div style="display:inline-block;padding:6px 16px;border:1px solid #8a6d1f;border-radius:999px;background-color:#15120a;color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">
-            RUDRAATMA MUSIC DISTRIBUTION
-          </div>
+          <table role="presentation" align="center" cellspacing="0" cellpadding="0" border="0">
+            <tr>
+              <td align="center" style="padding-bottom:10px;">
+                <img src="https://rudraatmamusicdistribution.online/assets/aistudio/1797715536149_029539ef.png" alt="RUDRAATMAA Music Distribution Logo" width="48" height="48" style="display:block;width:48px;height:48px;border-radius:10px;border:1px solid #d4af37;" />
+              </td>
+            </tr>
+            <tr>
+              <td align="center">
+                <div style="display:inline-block;padding:6px 16px;border:1px solid #8a6d1f;border-radius:999px;background-color:#15120a;color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">
+                  RUDRAATMAA MUSIC DISTRIBUTION
+                </div>
+              </td>
+            </tr>
+          </table>
         </td></tr>
         <tr><td style="padding:30px 32px 28px 32px;">
           <p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;color:#f8fafc;font-weight:600;">Hello,</p>
-          <p style="margin:0 0 16px 0;font-size:18px;line-height:1.45;font-weight:700;color:#facc15;">Welcome to Rudraatma Music Distribution!</p>
+          <p style="margin:0 0 16px 0;font-size:18px;line-height:1.45;font-weight:700;color:#facc15;">Welcome to RUDRAATMAA Music Distribution!</p>
           <p style="margin:0 0 22px 0;font-size:15px;line-height:1.65;color:#e2e8f0;">
-            Your One-Time Password (OTP) for verifying your email address and securely accessing your Rudraatma account is:
+            Your One-Time Password (OTP) for verifying your email address and securely accessing your RUDRAATMAA account is:
           </p>
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 26px 0;">
             <tr><td align="center" style="background-color:#131008;border:2px solid #d4af37;border-radius:12px;padding:24px 16px;">
@@ -196,16 +208,16 @@ export function buildOtpEmailTemplate(params: {
               <ul style="margin:0;padding-left:18px;font-size:13.5px;line-height:1.7;color:#cbd5e1;">
                 <li>This OTP is valid for ${expiryMinutes} minutes only.</li>
                 <li>Do not share this verification code with anyone.</li>
-                <li>Rudraatma representatives will never ask you to disclose your OTP.</li>
+                <li>Rudraatmaa representatives will never ask you to disclose your OTP.</li>
                 <li>If you did not request this verification code, please ignore this email.</li>
               </ul>
             </td></tr>
           </table>
           <div style="padding-top:18px;border-top:1px solid #262115;font-size:13.5px;line-height:1.7;color:#e2e8f0;">
             <p style="margin:0;">Best Regards,</p>
-            <p style="margin:0;font-weight:700;color:#facc15;">Rudraatma Music Distribution</p>
+            <p style="margin:0;font-weight:700;color:#facc15;">RUDRAATMAA Music Distribution</p>
             <p style="margin:4px 0 0 0;color:#cbd5e1;">Official Website: <a href="${escapeHtml(websiteUrl)}" style="color:#facc15;text-decoration:none;">${escapeHtml(websiteUrl)}</a></p>
-            <p style="margin:2px 0 0 0;color:#cbd5e1;">Email: <a href="mailto:${OFFICIAL_COMPANY_EMAIL}" style="color:#facc15;text-decoration:none;">${OFFICIAL_COMPANY_EMAIL}</a></p>
+            <p style="margin:2px 0 0 0;color:#cbd5e1;">Support Email: <a href="mailto:${OFFICIAL_COMPANY_EMAIL}" style="color:#facc15;text-decoration:none;">${OFFICIAL_COMPANY_EMAIL}</a></p>
           </div>
         </td></tr>
       </table>
@@ -217,18 +229,18 @@ export function buildOtpEmailTemplate(params: {
   const textBody = [
     'Hello,',
     '',
-    'Welcome to Rudraatma Music Distribution!',
+    'Welcome to RUDRAATMAA Music Distribution!',
     '',
-    'Your One-Time Password (OTP) for verifying your email address and securely accessing your Rudraatma account is:',
+    'Your One-Time Password (OTP) for verifying your email address and securely accessing your RUDRAATMAA account is:',
     '',
     rawOtp,
     '',
     `This OTP is valid for ${expiryMinutes} minutes only. Do not share it with anyone.`,
     '',
     'Best Regards,',
-    'Rudraatma Music Distribution',
+    'RUDRAATMAA Music Distribution',
     `Official Website: ${websiteUrl}`,
-    `Email: ${OFFICIAL_COMPANY_EMAIL}`
+    `Support Email: ${OFFICIAL_COMPANY_EMAIL}`
   ].join('\n');
 
   return { subject: OTP_EMAIL_SUBJECT, htmlBody, textBody };
@@ -244,27 +256,87 @@ export async function sendAppsScriptOtpEmail(
   },
   fetcher: typeof fetch = fetch
 ): Promise<AppsScriptEmailResult> {
-  const config = resolveAppsScriptEmailConfig(env);
-  const senderDisplay = `"${OFFICIAL_SENDER_NAME}" <${config.senderEmail}>`;
-  if (!config.configured) {
-    return {
-      success: false,
-      delivered: false,
-      missingConfig: true,
-      error: `Email delivery is not configured on the server (missing: ${config.missingVars.join(', ')}).`,
-      sender: senderDisplay,
-      senderAddress: config.senderEmail
-    };
-  }
-
+  const brevoApiKey = stripOuterQuotes(env.BREVO_API_KEY);
   const normalizedEmail = params.email.trim().toLowerCase();
   const cleanOtp = String(params.otp).trim();
   const websiteUrl = resolveOfficialWebsiteUrl(env);
   const emailTemplate = buildOtpEmailTemplate({ otp: cleanOtp, purpose: params.purpose, websiteUrl });
+  const senderDisplay = `"${OFFICIAL_SENDER_NAME}" <${OFFICIAL_SENDER_EMAIL}>`;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), params.timeoutMsOverride ?? config.timeoutMs);
+  const timeoutMs = params.timeoutMsOverride ?? 15_000;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const startedAt = Date.now();
+
+  // 1. Try Brevo Transactional Email API if BREVO_API_KEY is configured
+  if (brevoApiKey) {
+    try {
+      const brevoRes = await fetcher('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'api-key': brevoApiKey
+        },
+        body: JSON.stringify({
+          sender: { name: OFFICIAL_SENDER_NAME, email: OFFICIAL_SENDER_EMAIL },
+          to: [{ email: normalizedEmail }],
+          replyTo: { email: OFFICIAL_COMPANY_EMAIL, name: OFFICIAL_SENDER_NAME },
+          subject: emailTemplate.subject,
+          htmlContent: emailTemplate.htmlBody,
+          textContent: emailTemplate.textBody
+        }),
+        signal: controller.signal
+      });
+
+      const latencyMs = Date.now() - startedAt;
+      if (brevoRes.ok) {
+        return {
+          success: true,
+          delivered: true,
+          sender: senderDisplay,
+          senderAddress: OFFICIAL_SENDER_EMAIL,
+          latencyMs
+        };
+      }
+      const rawErr = await brevoRes.text();
+      return {
+        success: false,
+        delivered: false,
+        error: `Brevo API error (HTTP ${brevoRes.status}): ${rawErr.slice(0, 200)}`,
+        sender: senderDisplay,
+        senderAddress: OFFICIAL_SENDER_EMAIL,
+        latencyMs
+      };
+    } catch (err: any) {
+      const latencyMs = Date.now() - startedAt;
+      const isTimeout = err?.name === 'AbortError';
+      return {
+        success: false,
+        delivered: false,
+        error: isTimeout ? 'Brevo email delivery timed out.' : `Brevo error: ${err?.message || 'Network error'}`,
+        sender: senderDisplay,
+        senderAddress: OFFICIAL_SENDER_EMAIL,
+        latencyMs
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // 2. Fallback to Google Apps Script relay if configured
+  const config = resolveAppsScriptEmailConfig(env);
+  if (!config.configured) {
+    clearTimeout(timer);
+    return {
+      success: false,
+      delivered: false,
+      missingConfig: true,
+      error: `Email delivery is not configured on the server (missing BREVO_API_KEY or GOOGLE_SCRIPT_URL).`,
+      sender: senderDisplay,
+      senderAddress: OFFICIAL_SENDER_EMAIL
+    };
+  }
 
   try {
     const response = await fetcher(config.url, {
@@ -277,7 +349,7 @@ export async function sendAppsScriptOtpEmail(
         otp: cleanOtp,
         type: 'otp',
         purpose: params.purpose,
-        brandName: 'Rudraatma Music Distribution',
+        brandName: OFFICIAL_SENDER_NAME,
         expiresInMinutes: OTP_EXPIRY_MINUTES,
         websiteUrl,
         supportEmail: OFFICIAL_COMPANY_EMAIL,

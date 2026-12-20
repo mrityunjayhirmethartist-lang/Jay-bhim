@@ -714,7 +714,7 @@ superAdminRoutes.get('/setup/super-admin.js', (c) => {
 
 superAdminRoutes.get('/setup/super-admin', (c) => {
   const rawFrontend = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
-  const safeLoginHref = /^https:\/\//i.test(rawFrontend) ? `${rawFrontend}/super-admin/login` : 'https://rudraatmamusicdistribution.online/super-admin/login';
+  const safeLoginHref = /^https:\/\//i.test(rawFrontend) ? `${rawFrontend}/login` : 'https://rudraatmamusicdistribution.online/login';
 
   const html = `<!doctype html>
 <html lang="en">
@@ -763,7 +763,7 @@ superAdminRoutes.get('/setup/super-admin', (c) => {
       <button id="submit-btn" type="submit">Save Super Admin Credentials</button>
     </form>
     <div id="message-box" class="msg" hidden></div>
-    <a class="link" href="${safeLoginHref}">Go to Super Admin Login</a>
+    <a class="link" href="${safeLoginHref}">Go to Login</a>
   </main>
   <script src="/setup/super-admin.js"></script>
 </body>
@@ -840,6 +840,7 @@ superAdminRoutes.post('/api/super-admin/bootstrap', authIpRateLimiter, async (c)
   }
 
   await dbDeleteLoginAttempt(sql, bootstrapFailKey);
+  await dbDeleteLoginAttempt(sql, cleanEmail);
   const existing = await dbGetUserByEmail(sql, cleanEmail);
   const mode: 'created' | 'updated' = existing ? 'updated' : 'created';
   const user: StoredUser = existing

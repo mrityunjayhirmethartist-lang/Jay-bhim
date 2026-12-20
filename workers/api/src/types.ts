@@ -23,6 +23,7 @@ export interface WorkerEnv {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GMAIL_REDIRECT_URI?: string;
+  BREVO_API_KEY?: string;
   GEMINI_API_KEY?: string;
   ACOUSTID_API_KEY?: string;
   UNSUBSCRIBE_SECRET?: string;

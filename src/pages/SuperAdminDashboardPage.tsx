@@ -210,7 +210,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
       });
       if (res.status === 401) {
         logout();
-        navigate('/super-admin/login');
+        navigate('/login');
         throw new Error('Session expired. Please sign in again.');
       }
       if (res.status === 403) {
@@ -751,7 +751,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
           onOpenMobileDrawer={() => setMobileMenuOpen(true)}
           onSignOut={() => {
             logout();
-            navigate('/super-admin/login');
+            navigate('/login');
           }}
         />
 
@@ -2371,7 +2371,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
         onOpenSessionPanel={() => setSessionModalOpen(true)}
         onSignOut={() => {
           logout();
-          navigate('/super-admin/login');
+          navigate('/login');
         }}
       />
 
@@ -2401,7 +2401,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
         onClose={() => setSessionModalOpen(false)}
         onSignOut={() => {
           logout();
-          navigate('/super-admin/login');
+          navigate('/login');
         }}
       />
 

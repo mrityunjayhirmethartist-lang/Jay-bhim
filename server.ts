@@ -1755,29 +1755,59 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
     });
   }
 
-  // Standard registered user direct login (no login OTP)
-  const sessionToken = 'sess_' + crypto.randomBytes(24).toString('hex');
-  const sessionRecord = {
-    token: sessionToken,
-    userId: user.id,
-    createdAt: Date.now(),
-    expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000
-  };
-  sessions.set(sessionToken, sessionRecord);
+  // Standard registered Artist / non-SUPER_ADMIN login: MANDATORY 6-digit email OTP verification.
+  // Never issue a session token until /api/auth/verify-login-otp succeeds.
+  const existingLoginOtp = loginOtps.get(normalizedEmail);
+  const loginCooldown = checkOtpCooldown(existingLoginOtp);
+  if (!loginCooldown.allowed) {
+    return res.status(429).json({
+      error: `A login verification code was already sent to ${normalizedEmail}. Please check your inbox or wait ${loginCooldown.remainingSeconds} seconds before requesting a new code.`,
+      requiresOtp: true,
+      otpAlreadySent: true,
+      cooldownRemainingSeconds: loginCooldown.remainingSeconds,
+      email: normalizedEmail
+    });
+  }
+
+  const loginQuota = checkOtpRequestQuota(normalizedEmail, 'login');
+  if (!loginQuota.allowed) {
+    return res.status(429).json({
+      error: `Too many login OTP requests. Please wait ${Math.ceil(loginQuota.retryAfterSeconds / 60)} minute(s) before trying again.`,
+      requiresOtp: true,
+      email: normalizedEmail
+    });
+  }
+
+  loginOtps.delete(normalizedEmail);
+  await dbDeleteOtp(normalizedEmail, 'login');
+
+  const { code: loginCode, record: loginOtpRecord } = createOtpRecord({
+    email: normalizedEmail,
+    purpose: 'login'
+  });
+
+  recordOtpRequest(normalizedEmail, 'login');
+  loginOtps.set(normalizedEmail, loginOtpRecord);
+  await dbSaveOtp(loginOtpRecord);
+
+  const emailResult = await sendEmailOtp(normalizedEmail, loginCode, 'login');
+  if (!emailResult.delivered) {
+    loginOtps.delete(normalizedEmail);
+    await dbDeleteOtp(normalizedEmail, 'login');
+    return res.status(emailResult.missingConfig ? 503 : 502).json({
+      success: false,
+      emailError: true,
+      error: emailResult.error || 'Failed to send login verification OTP email. Please try again.'
+    });
+  }
 
   return res.json({
     success: true,
-    requiresOtp: false,
-    redirectTo: '/dashboard',
-    token: sessionToken,
-    user: {
-      id: user.id,
-      fullName: user.fullName,
-      email: user.email,
-      country: user.country,
-      role: user.role,
-      selectedPlanId: user.selectedPlanId
-    }
+    requiresOtp: true,
+    email: normalizedEmail,
+    message: `A 6-digit login verification code has been sent to ${normalizedEmail}. Please enter it to access your dashboard.`,
+    expiresInSeconds: OTP_EXPIRY_SECONDS,
+    cooldownSeconds: OTP_COOLDOWN_SECONDS
   });
 });
 
@@ -1804,15 +1834,24 @@ async function verifyLoginOtpInternal(_req: express.Request, res: express.Respon
   if (!user || !user.isActive) {
     return res.status(403).json({ error: 'Account record is invalid or unverified.' });
   }
+  if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
+    return res.status(403).json({ error: user.statusReason || `Your account is ${user.accountStatus}.` });
+  }
+  const configuredSuperAdmin = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+  if (user.role === 'SUPER_ADMIN' && configuredSuperAdmin && user.email.trim().toLowerCase() !== configuredSuperAdmin) {
+    return res.status(403).json({ error: 'This account is not authorized for Super Admin access.' });
+  }
 
   // Issue ephemeral authenticated session token (not persisted permanently)
-  const sessionRecord = createEphemeralSession(user.id, 'sess_');
+  const isSuperAdmin = user.role === 'SUPER_ADMIN';
+  const sessionRecord = createEphemeralSession(user.id, isSuperAdmin ? 'sa_sess_' : 'sess_');
   const sessionToken = sessionRecord.token;
   sessions.set(sessionToken, sessionRecord);
 
   return res.json({
     success: true,
     message: 'Login verified successfully. Welcome back!',
+    redirectTo: isSuperAdmin ? '/super-admin' : '/dashboard',
     token: sessionToken,
     user: {
       id: user.id,
@@ -1875,6 +1914,12 @@ app.post('/api/auth/resend-otp', authRateLimiter, async (req, res) => {
 
   const targetMap = targetType === 'login' ? loginOtps : targetType === 'reset' ? resetOtps : signupOtps;
   const currentOtp = targetMap.get(normalizedEmail);
+
+  if (targetType === 'login' && !currentOtp) {
+    return res.status(400).json({
+      error: 'No active login verification session found. Please enter your email and password again.'
+    });
+  }
 
   // Enforce 60-second resend cooldown strictly
   const cooldownCheck = checkOtpCooldown(currentOtp);

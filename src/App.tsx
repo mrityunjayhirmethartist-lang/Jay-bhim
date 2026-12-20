@@ -37,7 +37,7 @@ import { SmartLandingPage } from './pages/SmartLandingPage';
 import { GoogleDrivePage } from './pages/dashboard/GoogleDrivePage';
 import { GoogleSheetsPage } from './pages/dashboard/GoogleSheetsPage';
 import { GmailPage } from './pages/dashboard/GmailPage';
-import { SuperAdminLoginPage } from './pages/SuperAdminLoginPage';
+import { SuperAdminSetupPage } from './pages/SuperAdminSetupPage';
 import { SuperAdminDashboardPage } from './pages/SuperAdminDashboardPage';
 import { SeoHead } from './components/common/SeoHead';
 import { SeoLandingPage } from './pages/SeoLandingPage';
@@ -93,17 +93,27 @@ const RouteRenderer: React.FC = () => {
     return <DashboardOverviewPage />;
   }
 
-  // Super Admin Routes (strictly isolated to SUPER_ADMIN role)
+  // Super Admin Routes (strictly isolated to SUPER_ADMIN role; ONE common login page at /login)
+  if (path === '/setup/super-admin') {
+    return <SuperAdminSetupPage />;
+  }
+
   if (path === '/super-admin/login') {
     if (user && token && user.role === 'SUPER_ADMIN') {
       return <Redirect to="/super-admin" />;
     }
-    return <SuperAdminLoginPage />;
+    if (user && token && user.role !== 'SUPER_ADMIN') {
+      return <Redirect to="/dashboard" />;
+    }
+    return <Redirect to="/login" />;
   }
 
   if (path === '/super-admin' || path.startsWith('/super-admin/')) {
-    if (!user || !token || user.role !== 'SUPER_ADMIN') {
-      return <Redirect to="/super-admin/login" />;
+    if (!user || !token) {
+      return <Redirect to="/login" />;
+    }
+    if (user.role !== 'SUPER_ADMIN') {
+      return <Redirect to="/dashboard" />;
     }
     return <SuperAdminDashboardPage />;
   }
@@ -140,7 +150,12 @@ const RouteRenderer: React.FC = () => {
   if (path === '/blogs') return <BlogsPage />;
   if (path === '/about') return <AboutPage />;
   if (path === '/contact') return <ContactPage />;
-  if (path === '/login') return <LoginPage />;
+  if (path === '/login') {
+    if (user && token) {
+      return <Redirect to={user.role === 'SUPER_ADMIN' ? '/super-admin' : '/dashboard'} />;
+    }
+    return <LoginPage />;
+  }
   if (path === '/signup') return <SignUpPage />;
   if (path === '/verify-otp') return <VerifyOtpPage />;
   if (path === '/forgot-password') return <ForgotPasswordPage />;

@@ -3,7 +3,7 @@ import { useRouter } from '../context/RouterContext';
 import { useAuth } from '../context/AuthContext';
 import { PublicHeader } from '../components/layout/PublicHeader';
 import { PublicFooter } from '../components/layout/PublicFooter';
-import { Eye, EyeOff, Lock, Mail, ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, ArrowRight, AlertCircle, CheckCircle2, ShieldCheck, RefreshCw, ArrowLeft } from 'lucide-react';
 import { BrandLogo } from '../components/common/BrandLogo';
 import { OtpInput } from '../components/auth/OtpInput';
 import { apiUrl, parseJsonSafe, formatNetworkError } from '../utils/api';
@@ -22,12 +22,20 @@ export const LoginPage: React.FC = () => {
     }
   }, [queryParam]);
 
-  // Login Credentials State
+  // Login Flow Step State ('credentials' -> 'otp' mandatory for Artists; direct redirect for SUPER_ADMIN)
+  const [step, setStep] = useState<'credentials' | 'otp'>('credentials');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [otpNotice, setOtpNotice] = useState<string | null>(null);
+  const [otpEmail, setOtpEmail] = useState('');
+  const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
+  const [otpCooldown, setOtpCooldown] = useState(0);
+  const [otpExpirySeconds, setOtpExpirySeconds] = useState(600);
+  const [otpLoading, setOtpLoading] = useState(false);
+  const [needsInitialAdminSetup, setNeedsInitialAdminSetup] = useState(false);
 
   // Forgot password modal state
   const [forgotModalOpen, setForgotModalOpen] = useState(false);
@@ -41,6 +49,27 @@ export const LoginPage: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [resetSuccess, setResetSuccess] = useState(false);
 
+  // Check if one-time Super Admin initialization is still needed (reveals only booleans, zero secrets)
+  useEffect(() => {
+    let active = true;
+    fetch(apiUrl('/api/super-admin/bootstrap-status'), {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store'
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setNeedsInitialAdminSetup(Boolean(data.configured && !data.superAdminExists));
+      })
+      .catch(() => {
+        // Ignore non-critical setup status check errors
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Forgot password cooldown timer
   useEffect(() => {
     let timer: any;
@@ -52,7 +81,25 @@ export const LoginPage: React.FC = () => {
     return () => clearInterval(timer);
   }, [forgotCooldown]);
 
-  // Direct Email + Password Login (no login OTP)
+  // Login OTP cooldown & expiry timers
+  useEffect(() => {
+    if (step !== 'otp') return;
+    const timer = setInterval(() => {
+      setOtpCooldown((c) => Math.max(0, c - 1));
+      setOtpExpirySeconds((s) => Math.max(0, s - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [step]);
+
+  const formatTimer = (seconds: number) => {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+  };
+
+  // Step 1: Email + Password Authentication
+  // - Authorized SUPER_ADMIN receives direct session and goes straight to /super-admin (no OTP/2FA)
+  // - Every Artist receives requiresOtp: true and MUST verify a 6-digit email OTP before entering /dashboard
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) {
@@ -62,6 +109,7 @@ export const LoginPage: React.FC = () => {
 
     setLoading(true);
     setError(null);
+    setOtpNotice(null);
 
     try {
       const res = await fetch(apiUrl('/api/auth/login'), {
@@ -72,17 +120,36 @@ export const LoginPage: React.FC = () => {
       });
       const data = await parseJsonSafe(res);
 
-      if (res.ok && data.success && data.token && data.user) {
+      if (res.ok && data?.success && data.requiresOtp === true) {
+        const targetEmail = String(data.email || email.trim()).toLowerCase();
+        setOtpEmail(targetEmail);
+        setOtpDigits(['', '', '', '', '', '']);
+        setOtpCooldown(Number(data.cooldownSeconds) || 60);
+        setOtpExpirySeconds(Number(data.expiresInSeconds) || 600);
+        setOtpNotice(
+          data.message || `A 6-digit verification code has been sent to ${targetEmail}.`
+        );
+        setStep('otp');
+      } else if (res.status === 429 && data?.requiresOtp === true && data?.otpAlreadySent === true) {
+        const targetEmail = String(data.email || email.trim()).toLowerCase();
+        setOtpEmail(targetEmail);
+        setOtpDigits(['', '', '', '', '', '']);
+        setOtpCooldown(Number(data.cooldownRemainingSeconds) || 60);
+        setOtpExpirySeconds(600);
+        setOtpNotice(data.error || `A verification code was already sent to ${targetEmail}.`);
+        setStep('otp');
+      } else if (
+        res.ok &&
+        data?.success &&
+        data.requiresOtp === false &&
+        data.token &&
+        data.user &&
+        data.user.role === 'SUPER_ADMIN'
+      ) {
         login(data.token, data.user);
-        if (data.user.role === 'SUPER_ADMIN') {
-          navigate('/super-admin');
-        } else {
-          const safeUserTarget =
-            redirectTarget.startsWith('/') && !redirectTarget.startsWith('/super-admin')
-              ? redirectTarget
-              : '/dashboard';
-          navigate(safeUserTarget);
-        }
+        navigate('/super-admin');
+      } else if (res.ok && data?.success && data.user && data.user.role !== 'SUPER_ADMIN') {
+        setError('OTP verification is required to complete Artist sign-in.');
       } else if (data && data.needsVerification) {
         // Account unverified - navigate to signup email verification
         navigate(`/signup?verifyEmail=${encodeURIComponent(data.email || email)}`);
@@ -93,6 +160,91 @@ export const LoginPage: React.FC = () => {
       setError(formatNetworkError(err, 'Unable to complete login. Please try again.'));
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Step 2: Mandatory Artist Login OTP Verification
+  const handleOtpVerifySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = otpDigits.join('');
+    if (code.length !== 6) {
+      setError('Please enter the complete 6-digit verification code.');
+      return;
+    }
+    if (otpExpirySeconds <= 0) {
+      setError('This verification code has expired. Please request a new code.');
+      return;
+    }
+
+    setOtpLoading(true);
+    setError(null);
+    setOtpNotice(null);
+
+    try {
+      const res = await fetch(apiUrl('/api/auth/verify-login-otp'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: otpEmail || email.trim(),
+          code,
+          otp: code
+        })
+      });
+      const data = await parseJsonSafe(res);
+
+      if (res.ok && data?.success && data.token && data.user) {
+        login(data.token, data.user);
+        if (data.user.role === 'SUPER_ADMIN') {
+          navigate('/super-admin');
+        } else {
+          const safeUserTarget =
+            redirectTarget.startsWith('/') && !redirectTarget.startsWith('/super-admin')
+              ? redirectTarget
+              : '/dashboard';
+          navigate(safeUserTarget);
+        }
+      } else {
+        setError(data?.error || 'Invalid or expired verification code.');
+      }
+    } catch (err: any) {
+      setError(formatNetworkError(err, 'Unable to verify OTP. Please try again.'));
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  const handleOtpResend = async () => {
+    if (otpCooldown > 0 || otpLoading) return;
+    setError(null);
+    setOtpNotice(null);
+    setOtpLoading(true);
+
+    try {
+      const res = await fetch(apiUrl('/api/auth/resend-otp'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: otpEmail || email.trim(),
+          purpose: 'login',
+          type: 'login'
+        })
+      });
+      const data = await parseJsonSafe(res);
+
+      if (res.ok && data?.success) {
+        setOtpDigits(['', '', '', '', '', '']);
+        setOtpCooldown(Number(data.cooldownSeconds) || 60);
+        setOtpExpirySeconds(Number(data.expiresInSeconds) || 600);
+        setOtpNotice(data.message || `A fresh 6-digit verification code has been sent to ${otpEmail}.`);
+      } else {
+        setError(data?.error || 'Failed to resend login verification code.');
+      }
+    } catch (err: any) {
+      setError(formatNetworkError(err, 'Failed to resend login verification code.'));
+    } finally {
+      setOtpLoading(false);
     }
   };
 
@@ -192,18 +344,26 @@ export const LoginPage: React.FC = () => {
             <div>
               <div className="text-center mb-6">
                 <div className="flex justify-center mb-3">
-                  <BrandLogo size="lg" variant="icon" />
+                  {step === 'otp' ? (
+                    <div className="w-12 h-12 rounded-xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center">
+                      <ShieldCheck className="w-6 h-6 text-cyan-400" />
+                    </div>
+                  ) : (
+                    <BrandLogo size="lg" variant="icon" />
+                  )}
                 </div>
                 <h1 className="text-2xl font-bold text-white font-display">
-                  Sign In to Rudraatma Music
+                  {step === 'otp' ? 'Verify Login Code' : 'Sign In to Rudraatma Music'}
                 </h1>
                 <p className="text-xs text-slate-400 mt-1">
-                  Enter your registered email and password to access your dashboard
+                  {step === 'otp'
+                    ? `Enter the 6-digit code sent to ${otpEmail || email}`
+                    : 'Enter your registered email and password to access your dashboard'}
                 </p>
               </div>
 
                 {/* Mandatory Authentication Notice */}
-                {noticeParam && (
+                {step === 'credentials' && noticeParam && (
                   <div className="mb-5 p-3.5 rounded-xl bg-amber-950/50 border border-amber-500/60 flex items-start gap-3 text-amber-200 text-xs shadow-lg shadow-amber-950/30">
                     <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
                     <div>
@@ -217,6 +377,13 @@ export const LoginPage: React.FC = () => {
                   </div>
                 )}
 
+                {step === 'otp' && otpNotice && (
+                  <div className="mb-5 p-3 rounded-lg text-xs text-emerald-300 bg-emerald-950/40 border border-emerald-800/80 flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" />
+                    <span>{otpNotice}</span>
+                  </div>
+                )}
+
                 {error && (
                   <div className="mb-5 p-3 rounded-lg text-xs text-rose-300 bg-rose-950/40 border border-rose-800/80 flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
@@ -224,75 +391,175 @@ export const LoginPage: React.FC = () => {
                   </div>
                 )}
 
-                <form onSubmit={handleCredentialsSubmit} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Email Address *
-                    </label>
-                    <div className="relative">
-                      <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        required
-                        placeholder="artist@rudraatmamusic.com"
-                        className="w-full pl-10 pr-3.5 py-2.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                {step === 'otp' ? (
+                  <form onSubmit={handleOtpVerifySubmit} className="space-y-5">
+                    <div className="text-center">
+                      <p className="text-[11px] text-slate-400 mb-3">
+                        Code expires in{' '}
+                        <strong
+                          className={`font-mono font-bold ${otpExpirySeconds < 60 ? 'text-rose-400' : 'text-amber-400'}`}
+                        >
+                          {formatTimer(otpExpirySeconds)}
+                        </strong>
+                      </p>
+                      <OtpInput
+                        digits={otpDigits}
+                        onChange={(nextDigits) => {
+                          setOtpDigits(nextDigits);
+                          if (error) setError(null);
+                        }}
+                        disabled={otpLoading}
+                        autoFocus={true}
+                        hasError={Boolean(error)}
                       />
                     </div>
-                  </div>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-xs font-medium text-slate-300">
-                        Password *
-                      </label>
+                    <button
+                      type="submit"
+                      disabled={otpLoading || otpDigits.join('').length !== 6 || otpExpirySeconds <= 0}
+                      className="w-full py-3.5 rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-all flex items-center justify-center gap-2 shadow-lg shadow-blue-600/20 disabled:opacity-50"
+                    >
+                      {otpLoading ? (
+                        <>
+                          <RefreshCw className="w-4 h-4 animate-spin" />
+                          <span>Verifying...</span>
+                        </>
+                      ) : (
+                        <>
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Verify &amp; Login</span>
+                        </>
+                      )}
+                    </button>
+
+                    <div className="flex items-center justify-between text-xs pt-3 border-t border-slate-800">
+                      <button
+                        type="button"
+                        disabled={otpCooldown > 0 || otpLoading}
+                        onClick={handleOtpResend}
+                        className={`inline-flex items-center gap-1.5 ${
+                          otpCooldown > 0 || otpLoading
+                            ? 'text-slate-600 cursor-not-allowed'
+                            : 'text-blue-400 hover:text-blue-300 font-medium'
+                        }`}
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>{otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend Code'}</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => {
-                          setForgotModalOpen(true);
-                          setForgotEmail(email);
-                          setForgotStep('request');
-                          setForgotError(null);
+                          setStep('credentials');
+                          setOtpDigits(['', '', '', '', '', '']);
+                          setError(null);
+                          setOtpNotice(null);
+                          setPassword('');
                         }}
-                        className="text-xs text-blue-400 hover:underline"
+                        className="inline-flex items-center gap-1 text-slate-400 hover:text-white"
                       >
-                        Forgot Password?
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        <span>Back</span>
                       </button>
                     </div>
-                    <div className="relative">
-                      <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        required
-                        placeholder="••••••••"
-                        className="w-full pl-10 pr-10 py-2.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="p-1 text-slate-400 hover:text-white absolute right-3 top-1/2 -translate-y-1/2 focus:outline-none"
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      >
-                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
+                  </form>
+                ) : (
+                  <form onSubmit={handleCredentialsSubmit} className="space-y-4">
+                    <div>
+                      <label htmlFor="login-email" className="block text-xs font-medium text-slate-300 mb-1.5">
+                        Email Address
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          id="login-email"
+                          type="email"
+                          autoComplete="email"
+                          value={email}
+                          onChange={(e) => {
+                            setEmail(e.target.value);
+                            if (error) setError(null);
+                          }}
+                          required
+                          placeholder="you@example.com"
+                          className="w-full pl-10 pr-3.5 py-3 bg-slate-900 border border-slate-800 rounded-xl text-base sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                        />
+                      </div>
                     </div>
-                  </div>
 
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="w-full py-3 rounded-xl text-xs sm:text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-all flex items-center justify-center gap-2 shadow-lg shadow-blue-600/20 disabled:opacity-50 mt-2"
-                  >
-                    <span>{loading ? 'Signing In...' : 'Sign In'}</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </form>
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label htmlFor="login-password" className="text-xs font-medium text-slate-300">
+                          Password
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForgotModalOpen(true);
+                            setForgotEmail(email);
+                            setForgotStep('request');
+                            setForgotError(null);
+                          }}
+                          className="text-xs text-blue-400 hover:underline"
+                        >
+                          Forgot Password?
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          id="login-password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete="current-password"
+                          value={password}
+                          onChange={(e) => {
+                            setPassword(e.target.value);
+                            if (error) setError(null);
+                          }}
+                          required
+                          placeholder="Enter your password"
+                          className="w-full pl-10 pr-11 py-3 bg-slate-900 border border-slate-800 rounded-xl text-base sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="p-2 text-slate-400 hover:text-white absolute right-2 top-1/2 -translate-y-1/2 focus:outline-none"
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="w-full py-3.5 rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-all flex items-center justify-center gap-2 shadow-lg shadow-blue-600/20 disabled:opacity-50 mt-2"
+                    >
+                      <span>{loading ? 'Logging in...' : 'Login'}</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </form>
+                )}
+
+                {step === 'credentials' && needsInitialAdminSetup && (
+                  <div className="mt-5 p-3 rounded-xl bg-amber-950/35 border border-amber-600/40 text-center text-xs text-amber-200">
+                    Super Admin not initialized yet.{' '}
+                    <a
+                      href="/setup/super-admin"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate('/setup/super-admin');
+                      }}
+                      className="font-semibold text-amber-300 underline hover:text-amber-200"
+                    >
+                      Run one-time setup
+                    </a>
+                  </div>
+                )}
 
                 {/* Registration Link */}
-                {(() => {
+                {step === 'credentials' && (() => {
                   const p = new URLSearchParams();
                   if (planIdParam) p.set('planId', planIdParam);
                   const explicitRedirect = queryParam('redirect');
@@ -360,8 +627,8 @@ export const LoginPage: React.FC = () => {
                     value={forgotEmail}
                     onChange={(e) => setForgotEmail(e.target.value)}
                     required
-                    placeholder="artist@rudraatmamusic.com"
-                    className="w-full px-3.5 py-2.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                    placeholder="you@example.com"
+                    className="w-full px-3.5 py-3 bg-slate-900 border border-slate-800 rounded-xl text-base sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
                   />
                 </div>
                 <div className="flex justify-end gap-2 pt-2">

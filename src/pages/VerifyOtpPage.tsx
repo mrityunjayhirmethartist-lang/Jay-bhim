@@ -115,7 +115,9 @@ export const VerifyOtpPage: React.FC = () => {
           // Ignore
         }
         login(data.token, data.user);
-        if (selectedPlanId) {
+        if (data.user.role === 'SUPER_ADMIN') {
+          navigate('/super-admin');
+        } else if (selectedPlanId) {
           navigate(`/checkout?planId=${selectedPlanId}`);
         } else {
           navigate('/dashboard');

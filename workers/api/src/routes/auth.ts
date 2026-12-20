@@ -147,6 +147,18 @@ async function handleVerifySignupOtp(c: any) {
   if (!user) {
     return c.json({ error: 'No registration found for this email.' }, 404);
   }
+  if (user.role === 'SUPER_ADMIN') {
+    return c.json({ error: 'This endpoint is only available for Artist registration verification.' }, 403);
+  }
+  if (user.isActive) {
+    return c.json({ error: 'This account is already verified. Please sign in.' }, 400);
+  }
+  if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
+    return c.json(
+      { error: user.statusReason || `Your account has been ${user.accountStatus}. Contact Rudraatma Support.` },
+      403
+    );
+  }
 
   const verifyRes = await verifyOtpSubmission({
     sql,
@@ -365,22 +377,57 @@ authRoutes.post('/api/auth/login', authIpRateLimiter, async (c) => {
     });
   }
 
-  const token = randomHex(32);
-  const session: Session = {
-    token,
-    userId: user.id,
-    createdAt: now,
-    lastSeenAt: now,
-    expiresAt: now + SESSION_IDLE_TIMEOUT_MS
-  };
-  await dbSaveSession(sql, session);
-  c.header('Set-Cookie', buildSessionCookieHeader(c, token));
+  // Mandatory 6-digit login OTP verification for every Artist / non-SUPER_ADMIN login.
+  // Never issue a session token or auth cookie until /api/auth/verify-login-otp succeeds.
+  const existingLoginOtp = await dbGetOtp(sql, cleanEmail, 'login');
+  const loginCooldown = checkOtpCooldown(existingLoginOtp, now);
+  if (!loginCooldown.allowed) {
+    return c.json(
+      {
+        error: `A login verification code was already sent to ${cleanEmail}. Please check your inbox or wait ${loginCooldown.remainingSeconds} seconds before requesting a new code.`,
+        requiresOtp: true,
+        otpAlreadySent: true,
+        cooldownRemainingSeconds: loginCooldown.remainingSeconds,
+        email: cleanEmail
+      },
+      429
+    );
+  }
+
+  const loginQuota = await checkOtpRequestQuota(sql, cleanEmail, 'login', now);
+  if (!loginQuota.allowed) {
+    return c.json(
+      {
+        error: `Too many login OTP requests. Please wait ${loginQuota.retryAfterSeconds}s and try again.`,
+        requiresOtp: true,
+        email: cleanEmail
+      },
+      429
+    );
+  }
+
+  const { code: loginCode, record: loginRecord } = await createOtpRecord({ email: cleanEmail, purpose: 'login', now });
+  const mailResult = await sendAppsScriptOtpEmail(c.env, { email: cleanEmail, otp: loginCode, purpose: 'login' }, c.get('fetcher'));
+  if (!mailResult.delivered) {
+    return c.json(
+      {
+        error: mailResult.error || 'Failed to send login verification OTP email. Please try again.',
+        emailError: true
+      },
+      502
+    );
+  }
+
+  await dbSaveOtp(sql, loginRecord);
+  await recordOtpRequest(sql, cleanEmail, 'login', now);
+
   return c.json({
     success: true,
-    requiresOtp: false,
-    redirectTo: '/dashboard',
-    token,
-    user: sanitizeUserForClient(user)
+    requiresOtp: true,
+    email: cleanEmail,
+    message: `A 6-digit login verification code has been sent to ${cleanEmail}. Please enter it to access your dashboard.`,
+    expiresInSeconds: OTP_EXPIRY_SECONDS,
+    cooldownSeconds: OTP_COOLDOWN_SECONDS
   });
 });
 
@@ -412,6 +459,9 @@ authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
   if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
     return c.json({ error: user.statusReason || `Your account is ${user.accountStatus}.` }, 403);
   }
+  if (user.role === 'SUPER_ADMIN' && !isConfiguredSuperAdmin(user, c.env)) {
+    return c.json({ error: 'This account is not authorized for Super Admin access.' }, 403);
+  }
 
   const verifyRes = await verifyOtpSubmission({
     sql,
@@ -426,7 +476,8 @@ authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
   }
 
   const now = Date.now();
-  const token = (user.role === 'SUPER_ADMIN' && isConfiguredSuperAdmin(user, c.env) ? 'sa_' : '') + randomHex(32);
+  const isAuthorizedSuperAdmin = user.role === 'SUPER_ADMIN' && isConfiguredSuperAdmin(user, c.env);
+  const token = (isAuthorizedSuperAdmin ? 'sa_' : '') + randomHex(32);
   const session: Session = {
     token,
     userId: user.id,
@@ -439,6 +490,7 @@ authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
 
   return c.json({
     success: true,
+    redirectTo: isAuthorizedSuperAdmin ? '/super-admin' : '/dashboard',
     token,
     expiresAt: session.expiresAt,
     user: sanitizeUserForClient(user)
@@ -461,7 +513,19 @@ authRoutes.post('/api/auth/resend-otp', authIpRateLimiter, async (c) => {
     return c.json({ error: 'No account associated with this email address.' }, 404);
   }
 
+  if (purpose === 'login') {
+    if (!user.isActive || user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
+      return c.json({ error: 'Account is unavailable for login verification.' }, 403);
+    }
+    if (user.role === 'SUPER_ADMIN' && !isConfiguredSuperAdmin(user, c.env)) {
+      return c.json({ error: 'This account is not authorized for Super Admin access.' }, 403);
+    }
+  }
+
   const existing = await dbGetOtp(sql, cleanEmail, purpose);
+  if (purpose === 'login' && !existing) {
+    return c.json({ error: 'No active login verification session found. Please enter your email and password again.' }, 400);
+  }
   const cooldown = checkOtpCooldown(existing);
   if (!cooldown.allowed) {
     return c.json(
@@ -565,6 +629,9 @@ authRoutes.post('/api/auth/reset-password', authIpRateLimiter, async (c) => {
   if (!user) {
     return c.json({ error: 'Account not found.' }, 404);
   }
+  if (user.role === 'SUPER_ADMIN' && newPassword.length < 10) {
+    return c.json({ error: 'Super Admin password must be at least 10 characters long.' }, 400);
+  }
 
   const verifyRes = await verifyOtpSubmission({
     sql,
@@ -579,6 +646,7 @@ authRoutes.post('/api/auth/reset-password', authIpRateLimiter, async (c) => {
 
   user.passwordHash = await hashPassword(newPassword);
   await dbUpsertUser(sql, user);
+  await dbDeleteLoginAttempt(sql, cleanEmail);
   await dbDeleteUserSessions(sql, user.id);
   c.header('Set-Cookie', buildClearSessionCookieHeader(c));
 
