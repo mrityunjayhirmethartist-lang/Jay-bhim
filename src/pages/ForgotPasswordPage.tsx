@@ -155,7 +155,7 @@ export const ForgotPasswordPage: React.FC = () => {
               {step === 'verify' && (
                 <div className="flex items-center justify-center gap-1.5 text-[11px] text-cyan-400 bg-cyan-950/30 border border-cyan-800/40 py-1 px-3 rounded-full mx-auto w-fit mt-2">
                   <span className="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
-                  <span>Official Sender: noreply@rudraatmamusic.com</span>
+                  <span>Official Sender: no-reply@rudraatmamusicdistribution.online</span>
                 </div>
               )}
             </div>
@@ -199,7 +199,7 @@ export const ForgotPasswordPage: React.FC = () => {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       required
-                      placeholder="artist@rudraatmamusic.com"
+                      placeholder="artist@rudraatmamusicdistribution.online"
                       className="w-full pl-10 pr-3.5 py-2.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
                     />
                   </div>

@@ -83,11 +83,11 @@ export interface PlatformSettings {
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   maintenanceMode: false,
-  maintenanceMessage: 'Rudraatma Music Distribution is undergoing scheduled maintenance. Please check back shortly.',
+  maintenanceMessage: 'RUDRAATMAA Music Distribution is undergoing scheduled maintenance. Please check back shortly.',
   websiteAnnouncement: '',
   homepageBannerTitle: 'Distribution · Devotion · Beyond',
   homepageBannerSubtitle: 'Global music distribution, 100% artist royalties, YouTube Content ID, and studio-grade catalog control.',
-  seoTitle: 'RUDRAATMA Music — Global Music Distribution',
+  seoTitle: 'RUDRAATMAA Music Distribution — Global Music Distribution',
   seoDescription: 'Independent Indian and global music distribution platform with 100% royalty transparency.',
   adsEnabled: false,
   analyticsId: '',
@@ -141,7 +141,11 @@ export interface SuperAdminDeps {
 }
 
 export function getMainSuperAdminEmail(): string {
-  return (process.env.SUPER_ADMIN_EMAIL || 'rudraatmamusic@gmail.com').trim().toLowerCase();
+  return (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+}
+
+export function isSuperAdminRole(role: unknown): boolean {
+  return String(role || '').trim().toUpperCase() === 'SUPER_ADMIN';
 }
 
 export function computeProfileCompletion(user: any): number {
@@ -162,50 +166,7 @@ export function computeProfileCompletion(user: any): number {
   return Math.min(100, score);
 }
 
-export async function bootstrapSuperAdmin(deps: Pick<SuperAdminDeps, 'users' | 'dbUpsertUser'>): Promise<void> {
-  const adminEmail = getMainSuperAdminEmail();
-  const existing = deps.users.get(adminEmail);
-
-  const envHash = process.env.SUPER_ADMIN_PASSWORD_HASH?.trim();
-  const envPlain = process.env.SUPER_ADMIN_PASSWORD?.trim();
-
-  let passwordHash = existing?.passwordHash || '';
-  if (envHash) {
-    passwordHash = envHash;
-  } else if (envPlain) {
-    passwordHash = await bcrypt.hash(envPlain, 12);
-  }
-
-  if (!passwordHash) {
-    console.warn(
-      `[SuperAdmin Bootstrap] SUPER_ADMIN_PASSWORD or SUPER_ADMIN_PASSWORD_HASH is not set for ${adminEmail}. Set env vars or call POST /api/super-admin/bootstrap with SUPER_ADMIN_BOOTSTRAP_SECRET.`
-    );
-    return;
-  }
-
-  const adminUser = existing
-    ? {
-        ...existing,
-        role: 'SUPER_ADMIN',
-        isActive: true,
-        accountStatus: 'active' as AccountStatus,
-        passwordHash
-      }
-    : {
-        id: 'super-admin-001',
-        fullName: 'Rudraatma Super Admin',
-        email: adminEmail,
-        country: 'India',
-        passwordHash,
-        role: 'SUPER_ADMIN',
-        isActive: true,
-        accountStatus: 'active' as AccountStatus,
-        createdAt: new Date().toISOString()
-      };
-
-  deps.users.set(adminEmail, adminUser);
-  await deps.dbUpsertUser(adminUser);
-}
+const expressAdminHandoffs = new Map<string, { userId: string; expiresAt: number }>();
 
 export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminDeps) {
   const kycUpload = multer({
@@ -213,16 +174,25 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
     limits: { fileSize: 10 * 1024 * 1024 } // 10MB max per KYC document
   });
 
+  function isAuthorizedSuperAdminUser(user: any): boolean {
+    if (!user || !isSuperAdminRole(user.role)) return false;
+    if (!user.isActive || user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
+      return false;
+    }
+    const configuredEmail = getMainSuperAdminEmail();
+    if (configuredEmail) {
+      return String(user.email || '').trim().toLowerCase() === configuredEmail;
+    }
+    return true;
+  }
+
   function requireSuperAdmin(req: express.Request, res: express.Response, next: express.NextFunction) {
     const user = deps.getAuthenticatedUser(req);
     if (!user) {
       return res.status(401).json({ error: 'Unauthorized. Super Admin authentication required.' });
     }
-    if (user.role !== 'SUPER_ADMIN') {
+    if (!isAuthorizedSuperAdminUser(user)) {
       return res.status(403).json({ error: 'Access forbidden. SUPER_ADMIN role required.' });
-    }
-    if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
-      return res.status(403).json({ error: 'Super Admin account is inactive.' });
     }
     touchAdminSessionMeta(extractBearerToken(req));
     (req as any).superAdmin = user;
@@ -244,56 +214,9 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
 
   // ======================== 1. SUPER ADMIN AUTHENTICATION (NO OTP) ========================
 
-  // One-time bootstrap endpoint (only works if SUPER_ADMIN has no password yet and matches SUPER_ADMIN_BOOTSTRAP_SECRET)
-  app.post('/api/super-admin/bootstrap', deps.authRateLimiter, async (req, res) => {
-    const adminEmail = getMainSuperAdminEmail();
-    const existing = deps.users.get(adminEmail);
-    if (existing && existing.role === 'SUPER_ADMIN' && existing.passwordHash) {
-      return res.status(403).json({ error: 'Super Admin account is already bootstrapped.' });
-    }
-
-    const expectedSecret = process.env.SUPER_ADMIN_BOOTSTRAP_SECRET?.trim();
-    if (!expectedSecret) {
-      return res.status(503).json({
-        error: 'SUPER_ADMIN_BOOTSTRAP_SECRET is not configured on the server. Set it in Render environment variables before bootstrapping.'
-      });
-    }
-
-    const { password, bootstrapSecret } = req.body || {};
-    const providedSecret = typeof bootstrapSecret === 'string' ? bootstrapSecret.trim() : '';
-    const expectedBuf = Buffer.from(expectedSecret, 'utf8');
-    const providedBuf = Buffer.from(providedSecret, 'utf8');
-    if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
-      return res.status(403).json({ error: 'Invalid bootstrap secret.' });
-    }
-
-    if (!password || String(password).length < 10) {
-      return res.status(400).json({ error: 'A strong password (minimum 10 characters) is required.' });
-    }
-
-    const passwordHash = await bcrypt.hash(String(password), 12);
-    const adminUser = {
-      id: existing?.id || 'super-admin-001',
-      fullName: 'Rudraatma Super Admin',
-      email: adminEmail,
-      country: 'India',
-      passwordHash,
-      role: 'SUPER_ADMIN',
-      isActive: true,
-      accountStatus: 'active' as AccountStatus,
-      createdAt: existing?.createdAt || new Date().toISOString()
-    };
-
-    deps.users.set(adminEmail, adminUser);
-    await deps.dbUpsertUser(adminUser);
-    await deps.recordAudit(adminEmail, 'SUPER_ADMIN', 'SUPER_ADMIN_BOOTSTRAP', 'user', adminUser.id, 'Initial Super Admin account bootstrapped.');
-
-    return res.json({ success: true, message: 'Super Admin bootstrapped successfully.' });
-  });
-
   // Super Admin Login (Email + Password, NO Email OTP)
   app.post('/api/super-admin/login', deps.authRateLimiter, async (req, res) => {
-    const { email, password, twoFactorPin } = req.body || {};
+    const { email, password } = req.body || {};
     if (!email || !password) {
       return res.status(400).json({ error: 'Email and password are required.' });
     }
@@ -309,7 +232,7 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
     }
 
     const user = deps.users.get(normalizedEmail);
-    if (!user || user.role !== 'SUPER_ADMIN') {
+    if (!user || !isAuthorizedSuperAdminUser(user)) {
       const curr = deps.failedLoginAttempts.get(attemptKey) || { count: 0, lockedUntil: 0, lastAttempt: Date.now() };
       curr.count += 1;
       curr.lastAttempt = Date.now();
@@ -358,6 +281,10 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
     deps.sessions.set(sessionToken, sessionRecord);
     recordAdminSessionMeta(sessionToken, user, req.ip, false);
 
+    const handoffCode = crypto.randomBytes(32).toString('hex');
+    const handoffHash = crypto.createHash('sha256').update(handoffCode).digest('hex');
+    expressAdminHandoffs.set(handoffHash, { userId: user.id, expiresAt: now + 60_000 });
+
     await deps.recordAudit(
       user.email,
       'SUPER_ADMIN',
@@ -372,12 +299,70 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
       requiresOtp: false,
       redirectTo: '/super-admin',
       token: sessionToken,
+      handoffCode,
       user: {
         id: user.id,
         fullName: user.fullName,
         email: user.email,
         country: user.country,
-        role: user.role
+        role: 'SUPER_ADMIN'
+      }
+    });
+  });
+
+  app.post('/api/super-admin/handoff', requireSuperAdmin, (req, res) => {
+    const admin = (req as any).superAdmin;
+    const now = Date.now();
+    const handoffCode = crypto.randomBytes(32).toString('hex');
+    const handoffHash = crypto.createHash('sha256').update(handoffCode).digest('hex');
+    expressAdminHandoffs.set(handoffHash, { userId: admin.id, expiresAt: now + 60_000 });
+    return res.json({
+      success: true,
+      handoffCode,
+      expiresInSeconds: 60,
+      redirectTo: '/super-admin'
+    });
+  });
+
+  app.post('/api/super-admin/handoff/exchange', deps.authRateLimiter, async (req, res) => {
+    const cleanCode = String(req.body?.code || '').trim();
+    if (!/^[a-f0-9]{32,128}$/i.test(cleanCode)) {
+      return res.status(401).json({ error: 'Invalid or expired Admin login handoff code.' });
+    }
+    const handoffHash = crypto.createHash('sha256').update(cleanCode).digest('hex');
+    const entry = expressAdminHandoffs.get(handoffHash);
+    expressAdminHandoffs.delete(handoffHash);
+    if (!entry || entry.expiresAt <= Date.now()) {
+      return res.status(401).json({ error: 'Invalid or expired Admin login handoff code.' });
+    }
+
+    const user = Array.from(deps.users.values()).find((u) => u.id === entry.userId);
+    if (!user || !isAuthorizedSuperAdminUser(user)) {
+      return res.status(403).json({ error: 'Forbidden. SUPER_ADMIN role required.' });
+    }
+
+    const now = Date.now();
+    const sessionToken = 'sa_sess_' + crypto.randomBytes(28).toString('hex');
+    const sessionRecord = {
+      token: sessionToken,
+      userId: user.id,
+      createdAt: now,
+      lastSeenAt: now,
+      expiresAt: now + 30 * 60 * 1000
+    };
+    deps.sessions.set(sessionToken, sessionRecord);
+    recordAdminSessionMeta(sessionToken, user, req.ip, false);
+
+    return res.json({
+      success: true,
+      redirectTo: '/super-admin',
+      token: sessionToken,
+      user: {
+        id: user.id,
+        fullName: user.fullName,
+        email: user.email,
+        country: user.country,
+        role: 'SUPER_ADMIN'
       }
     });
   });
@@ -420,7 +405,7 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
     const rawEmail = String(req.body?.recipientEmail || '').trim().toLowerCase();
     const recipientEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)
       ? rawEmail
-      : 'artist.preview@rudraatmamusic.com';
+      : 'artist.preview@rudraatmamusicdistribution.online';
 
     const rendered = buildOtpEmailTemplate({
       otp: dummyOtp,
@@ -1055,7 +1040,7 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
 
     let notifType: 'approved' | 'rejected' | 'changes_requested' = 'approved';
     let notifTitle = 'Release Approved!';
-    let notifMessage = `Your release "${foundRelease.title}" has been approved by Rudraatma Admin.`;
+    let notifMessage = `Your release "${foundRelease.title}" has been approved by RUDRAATMAA Music Distribution Admin.`;
 
     if (action === 'approve') {
       foundRelease.status = 'Approved';
@@ -1293,7 +1278,7 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
           ticket.resolutionHistory.unshift(historyEntry);
           ticket.messages = ticket.messages || [];
           ticket.messages.push({
-            sender: 'Rudraatma Support (Super Admin)',
+            sender: 'RUDRAATMAA Support (Super Admin)',
             text: String(response).trim(),
             time: new Date().toISOString()
           });
@@ -1491,7 +1476,7 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
         title: String(title).trim(),
         message: String(message).trim(),
         release_title: 'Platform Announcement',
-        artist_name: 'Rudraatma Music',
+        artist_name: 'RUDRAATMAA Music Distribution',
         created_at: new Date().toISOString(),
         expires_at: Date.now() + 72 * 3600 * 1000
       };

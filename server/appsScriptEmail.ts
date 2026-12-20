@@ -1,10 +1,11 @@
 import dns from 'dns';
 
-export const OFFICIAL_DOMAIN = 'rudraatmamusic.com';
-export const OFFICIAL_SENDER_NAME = 'Rudraatma Music';
-export const OFFICIAL_COMPANY_EMAIL = 'rudraatmamusic@gmail.com';
-export const OFFICIAL_SUPPORT_EMAIL = 'support@rudraatmamusic.com';
-export const OFFICIAL_SENDER_EMAIL = 'noreply@rudraatmamusic.com';
+export const OFFICIAL_DOMAIN = 'rudraatmamusicdistribution.online';
+export const OFFICIAL_SENDER_NAME = 'RUDRAATMAA Music Distribution';
+export const OFFICIAL_COMPANY_EMAIL = 'rudraatmaa@gmail.com';
+export const OFFICIAL_SUPPORT_EMAIL = 'rudraatmaa@gmail.com';
+export const OFFICIAL_SENDER_EMAIL = 'no-reply@rudraatmamusicdistribution.online';
+export const OFFICIAL_LOGO_URL = 'https://rudraatmamusicdistribution.online/assets/aistudio/1797715536149_029539ef.png';
 
 const DEFAULT_APPS_SCRIPT_TIMEOUT_MS = 15_000;
 
@@ -119,7 +120,7 @@ export function resolveAppsScriptEmailConfig(): ResolvedAppsScriptEmailConfig {
     secretConfigured: Boolean(secret),
     url: normalizedUrl,
     secret,
-    senderEmail: OFFICIAL_COMPANY_EMAIL,
+    senderEmail: OFFICIAL_SENDER_EMAIL,
     replyTo: OFFICIAL_COMPANY_EMAIL,
     timeoutMs,
     missingVars,
@@ -196,8 +197,8 @@ export async function verifyAppsScriptNetworkReadiness(): Promise<{
   }
 }
 
-export const OFFICIAL_WEBSITE_URL = 'https://rudraatma-music.onrender.com';
-export const OTP_EMAIL_SUBJECT = 'Your Rudraatma Music Verification Code';
+export const OFFICIAL_WEBSITE_URL = 'https://rudraatmamusicdistribution.online';
+export const OTP_EMAIL_SUBJECT = 'Your RUDRAATMAA Music Distribution Verification Code';
 export const OTP_EXPIRY_MINUTES = 10;
 
 function escapeHtml(value: string): string {
@@ -243,14 +244,21 @@ export function buildOtpEmailTemplate(params: {
 
           <!-- Brand Header -->
           <tr>
-            <td style="padding:28px 32px 22px 32px;border-bottom:1px solid #262115;text-align:center;background-color:#0a0a0e;">
-              <div style="display:inline-block;padding:6px 16px;border:1px solid #8a6d1f;border-radius:999px;background-color:#15120a;color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">
-                RUDRAATMA MUSIC DISTRIBUTION
+            <td align="center" style="padding:28px 32px 22px 32px;border-bottom:1px solid #262115;text-align:center;background-color:#0a0a0e;">
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:0 auto 14px auto;">
+                <tr>
+                  <td align="center" style="padding:6px;background-color:#ffffff;border-radius:14px;border:2px solid #d4af37;">
+                    <img src="${OFFICIAL_LOGO_URL}" alt="RUDRAATMAA Music Distribution Logo" width="64" height="64" border="0" style="display:block;width:64px;height:64px;border:0;outline:none;text-decoration:none;border-radius:10px;" />
+                  </td>
+                </tr>
+              </table>
+              <div style="display:inline-block;padding:6px 16px;border:1px solid #8a6d1f;border-radius:999px;background-color:#15120a;color:#facc15;font-size:11px;font-weight:700;letter-spacing:1.8px;text-transform:uppercase;">
+                RUDRAATMAA Music Distribution
               </div>
             </td>
           </tr>
 
-          <!-- Main Body (Exact Wording & Paragraph Order) -->
+          <!-- Main Body -->
           <tr>
             <td style="padding:30px 32px 28px 32px;">
               <p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;color:#f8fafc;font-weight:600;">
@@ -258,11 +266,11 @@ export function buildOtpEmailTemplate(params: {
               </p>
 
               <p style="margin:0 0 16px 0;font-size:18px;line-height:1.45;font-weight:700;color:#facc15;">
-                Welcome to Rudraatma Music Distribution!
+                Welcome to RUDRAATMAA Music Distribution!
               </p>
 
               <p style="margin:0 0 22px 0;font-size:15px;line-height:1.65;color:#e2e8f0;">
-                Your One-Time Password (OTP) for verifying your email address and securely accessing your Rudraatma account is:
+                Your One-Time Password (OTP) for verifying your email address and securely accessing your RUDRAATMAA Music Distribution account is:
               </p>
 
               <!-- Gold-Bordered OTP Box -->
@@ -286,7 +294,7 @@ export function buildOtpEmailTemplate(params: {
                     <ul style="margin:0;padding-left:18px;font-size:13.5px;line-height:1.7;color:#cbd5e1;">
                       <li>This OTP is valid for ${expiryMinutes} minutes only.</li>
                       <li>Do not share this verification code with anyone.</li>
-                      <li>Rudraatma representatives will never ask you to disclose your OTP.</li>
+                      <li>RUDRAATMAA Music Distribution representatives will never ask you to disclose your OTP.</li>
                       <li>If you did not request this verification code, please ignore this email.</li>
                       <li>For your security, never forward this email or disclose its contents to anyone.</li>
                     </ul>
@@ -299,17 +307,17 @@ export function buildOtpEmailTemplate(params: {
               </p>
 
               <p style="margin:0 0 24px 0;font-size:14px;line-height:1.65;color:#cbd5e1;">
-                Thank you for choosing Rudraatma Music Distribution. We are committed to providing a secure, reliable and professional music distribution experience.
+                Thank you for choosing RUDRAATMAA Music Distribution. We are committed to providing a secure, reliable and professional music distribution experience.
               </p>
 
               <div style="padding-top:18px;border-top:1px solid #262115;font-size:13.5px;line-height:1.7;color:#e2e8f0;">
                 <p style="margin:0;">Best Regards,</p>
-                <p style="margin:0;font-weight:700;color:#facc15;">Rudraatma Music Distribution</p>
+                <p style="margin:0;font-weight:700;color:#facc15;">RUDRAATMAA Music Distribution</p>
                 <p style="margin:4px 0 0 0;color:#cbd5e1;">
                   Official Website: <a href="${OFFICIAL_WEBSITE_URL}" style="color:#facc15;text-decoration:none;">${OFFICIAL_WEBSITE_URL}</a>
                 </p>
                 <p style="margin:2px 0 0 0;color:#cbd5e1;">
-                  Email: <a href="mailto:${OFFICIAL_COMPANY_EMAIL}" style="color:#facc15;text-decoration:none;">${OFFICIAL_COMPANY_EMAIL}</a>
+                  Support Email: <a href="mailto:${OFFICIAL_COMPANY_EMAIL}" style="color:#facc15;text-decoration:none;">${OFFICIAL_COMPANY_EMAIL}</a>
                 </p>
               </div>
             </td>
@@ -319,7 +327,7 @@ export function buildOtpEmailTemplate(params: {
           <tr>
             <td style="padding:18px 32px 24px 32px;background-color:#09090d;border-top:1px solid #262115;text-align:center;">
               <p style="margin:0;font-size:12px;line-height:1.55;color:#94a3b8;">
-                This is an automated security notification. Please do not reply to this email.
+                This is an automated security notification. Please do not reply to this email. For support, write to ${OFFICIAL_SUPPORT_EMAIL}.
               </p>
             </td>
           </tr>
@@ -333,9 +341,9 @@ export function buildOtpEmailTemplate(params: {
   const textBody = [
     'Hello,',
     '',
-    'Welcome to Rudraatma Music Distribution!',
+    'Welcome to RUDRAATMAA Music Distribution!',
     '',
-    'Your One-Time Password (OTP) for verifying your email address and securely accessing your Rudraatma account is:',
+    'Your One-Time Password (OTP) for verifying your email address and securely accessing your RUDRAATMAA Music Distribution account is:',
     '',
     rawOtp,
     '',
@@ -343,18 +351,18 @@ export function buildOtpEmailTemplate(params: {
     '',
     `- This OTP is valid for ${expiryMinutes} minutes only.`,
     '- Do not share this verification code with anyone.',
-    '- Rudraatma representatives will never ask you to disclose your OTP.',
+    '- RUDRAATMAA Music Distribution representatives will never ask you to disclose your OTP.',
     '- If you did not request this verification code, please ignore this email.',
     '- For your security, never forward this email or disclose its contents to anyone.',
     '',
     'Your Account Security Matters to Us.',
     '',
-    'Thank you for choosing Rudraatma Music Distribution. We are committed to providing a secure, reliable and professional music distribution experience.',
+    'Thank you for choosing RUDRAATMAA Music Distribution. We are committed to providing a secure, reliable and professional music distribution experience.',
     '',
     'Best Regards,',
-    'Rudraatma Music Distribution',
+    'RUDRAATMAA Music Distribution',
     `Official Website: ${OFFICIAL_WEBSITE_URL}`,
-    `Email: ${OFFICIAL_COMPANY_EMAIL}`,
+    `Support Email: ${OFFICIAL_COMPANY_EMAIL}`,
     '',
     'This is an automated security notification. Please do not reply to this email.'
   ].join('\n');
@@ -416,7 +424,7 @@ export async function sendAppsScriptOtpEmail(params: {
         otp: cleanOtp,
         type: 'otp',
         purpose: params.purpose,
-        brandName: 'Rudraatma Music Distribution',
+        brandName: 'RUDRAATMAA Music Distribution',
         expiresInMinutes: OTP_EXPIRY_MINUTES,
         websiteUrl: OFFICIAL_WEBSITE_URL,
         supportEmail: OFFICIAL_COMPANY_EMAIL,
@@ -561,7 +569,7 @@ export async function sendArtistNotificationEmail(params: {
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background-color:#0d0d12;border:1px solid #8a6d1f;border-radius:16px;overflow:hidden;">
         <tr><td style="height:4px;background-color:#d4af37;font-size:0;line-height:0;">&nbsp;</td></tr>
         <tr><td style="padding:24px 32px;border-bottom:1px solid #262115;background-color:#0a0a0e;">
-          <div style="color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">RUDRAATMA MUSIC DISTRIBUTION</div>
+          <div style="color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">RUDRAATMAA Music Distribution</div>
           <h1 style="margin:10px 0 0 0;font-size:20px;line-height:1.3;color:#ffffff;">${safeTitle}</h1>
         </td></tr>
         <tr><td style="padding:26px 32px;font-size:14px;line-height:1.65;color:#e2e8f0;">${safeBody}</td></tr>
@@ -574,7 +582,7 @@ export async function sendArtistNotificationEmail(params: {
   </table>
 </body>
 </html>`;
-  const notificationTextBody = `${params.title}\n\n${params.body}\n\nRudraatma Music Distribution\nWebsite: ${OFFICIAL_WEBSITE_URL}\nSupport: ${OFFICIAL_SUPPORT_EMAIL}`;
+  const notificationTextBody = `${params.title}\n\n${params.body}\n\nRUDRAATMAA Music Distribution\nWebsite: ${OFFICIAL_WEBSITE_URL}\nSupport: ${OFFICIAL_SUPPORT_EMAIL}`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.timeoutMs);
@@ -664,7 +672,7 @@ export function buildPromotionalEmailTemplate(params: {
   htmlBody: string;
   textBody: string;
 } {
-  const safeSubject = escapeHtml(params.subject.trim() || 'Rudraatma Music Distribution Update');
+  const safeSubject = escapeHtml(params.subject.trim() || 'RUDRAATMAA Music Distribution Update');
   const safeHeadline = escapeHtml(params.headline.trim() || params.subject.trim());
   const safePreheader = escapeHtml((params.preheader || '').trim());
   const safeCategory = escapeHtml((params.categoryLabel || 'ANNOUNCEMENT & OFFERS').trim().toUpperCase());
@@ -721,7 +729,7 @@ export function buildPromotionalEmailTemplate(params: {
           <tr>
             <td style="padding:26px 32px 20px 32px;border-bottom:1px solid #262115;background-color:#0a0a0e;">
               <div style="color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">
-                RUDRAATMA MUSIC DISTRIBUTION · ${safeCategory}
+                RUDRAATMAA Music Distribution · ${safeCategory}
               </div>
               <h1 style="margin:12px 0 0 0;font-size:22px;line-height:1.35;color:#ffffff;font-weight:700;">
                 ${safeHeadline}
@@ -737,7 +745,7 @@ export function buildPromotionalEmailTemplate(params: {
               ${ctaHtml}
               <div style="margin-top:22px;padding-top:18px;border-top:1px solid #262115;font-size:13.5px;line-height:1.65;color:#cbd5e1;">
                 <p style="margin:0;">Best Regards,</p>
-                <p style="margin:0;font-weight:700;color:#facc15;">Rudraatma Music Distribution</p>
+                <p style="margin:0;font-weight:700;color:#facc15;">RUDRAATMAA Music Distribution</p>
                 <p style="margin:4px 0 0 0;">
                   Official Website: <a href="${OFFICIAL_WEBSITE_URL}" style="color:#facc15;text-decoration:none;">${OFFICIAL_WEBSITE_URL}</a>
                 </p>
@@ -750,7 +758,7 @@ export function buildPromotionalEmailTemplate(params: {
           <tr>
             <td style="padding:18px 32px 22px 32px;background-color:#09090d;border-top:1px solid #262115;text-align:center;">
               <p style="margin:0 0 6px 0;font-size:12px;line-height:1.55;color:#94a3b8;">
-                You received this promotional update as a registered Rudraatma Music Distribution user.
+                You received this promotional update as a registered RUDRAATMAA Music Distribution user.
               </p>
               <p style="margin:0;font-size:12px;line-height:1.55;color:#94a3b8;">
                 Prefer not to receive promotional emails?
@@ -766,7 +774,7 @@ export function buildPromotionalEmailTemplate(params: {
 </html>`;
 
   const textParts = [
-    'RUDRAATMA MUSIC DISTRIBUTION',
+    'RUDRAATMAA Music Distribution',
     params.headline.trim(),
     '',
     greetingPlain,
@@ -779,7 +787,7 @@ export function buildPromotionalEmailTemplate(params: {
   textParts.push(
     '',
     'Best Regards,',
-    'Rudraatma Music Distribution',
+    'RUDRAATMAA Music Distribution',
     `Official Website: ${OFFICIAL_WEBSITE_URL}`,
     `Support: ${OFFICIAL_COMPANY_EMAIL}`,
     '',

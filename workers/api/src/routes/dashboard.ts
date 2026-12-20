@@ -277,7 +277,7 @@ dashboardRoutes.post('/api/dashboard/releases', async (c) => {
     artist: String(body.artist || user.fullName).trim(),
     featuredArtists: body.featuredArtists,
     isVariousArtists: Boolean(body.isVariousArtists),
-    label: String(body.label || 'Rudraatma Independent').trim(),
+    label: String(body.label || 'RUDRAATMAA Independent').trim(),
     upc: body.upc?.trim() || generateValidUpc(Date.now() + relNum),
     catalogNumber: body.catalogNumber || `RAD-${relNum}`,
     type: body.type || (Array.isArray(body.tracks) && body.tracks.length > 6 ? 'Album' : Array.isArray(body.tracks) && body.tracks.length > 1 ? 'EP' : 'Single'),
@@ -706,7 +706,7 @@ dashboardRoutes.get('/api/dashboard/royalties/export', async (c) => {
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="Rudraatma_Royalty_Summary_${scopeSlug}.pdf"`
+        'Content-Disposition': `attachment; filename="RUDRAATMAA_Royalty_Summary_${scopeSlug}.pdf"`
       }
     });
   }
@@ -716,7 +716,7 @@ dashboardRoutes.get('/api/dashboard/royalties/export', async (c) => {
     status: 200,
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': `attachment; filename="Rudraatma_Royalty_Statement_${scopeSlug}.csv"`
+      'Content-Disposition': `attachment; filename="RUDRAATMAA_Royalty_Statement_${scopeSlug}.csv"`
     }
   });
 });
@@ -788,7 +788,7 @@ dashboardRoutes.get('/api/dashboard/royalties/forecast/export', async (c) => {
     status: 200,
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': `attachment; filename="Rudraatma_ML_Royalty_Forecast.csv"`
+      'Content-Disposition': `attachment; filename="RUDRAATMAA_ML_Royalty_Forecast.csv"`
     }
   });
 });

@@ -729,7 +729,7 @@ export async function executeArtistProfileReviewAction(params: {
 
   await sendArtistNotificationEmail({
     email: targetUser.email,
-    subject: `Rudraatma Music — ${notifTitle}`,
+    subject: `RUDRAATMAA Music Distribution — ${notifTitle}`,
     title: notifTitle,
     body: notifMessage,
     purpose: emailPurpose

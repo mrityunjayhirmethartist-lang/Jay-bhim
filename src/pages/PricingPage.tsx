@@ -51,10 +51,10 @@ export const PricingPage: React.FC = () => {
               Clear & Transparent Pricing
             </span>
             <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white font-display mt-2 text-balance">
-              RUDRAATMA Music Distribution Plans for Artists &amp; Labels
+              RUDRAATMAA Music Distribution Plans for Artists &amp; Labels
             </h1>
             <p className="text-sm sm:text-base text-slate-300 mt-4 leading-relaxed">
-              Choose standalone pay-per-release options or recurring monthly and discounted annual subscriptions with Rudraatma Distribution. Every plan includes free ISRC &amp; UPC barcodes, 100% copyright retention, and direct royalty reporting.
+              Choose standalone pay-per-release options or recurring monthly and discounted annual subscriptions with RUDRAATMAA Music Distribution. Every plan includes free ISRC &amp; UPC barcodes, 100% copyright retention, and direct royalty reporting.
             </p>
 
             {/* Segmented Filter Control */}

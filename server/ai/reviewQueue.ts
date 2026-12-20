@@ -306,7 +306,7 @@ async function runJobWithRetry(ctx: AiQueueContext, job: AiReviewJob) {
         await dbSaveAiJob(job);
         await appendReviewHistory(ctx, {
           releaseId: job.releaseId,
-          actorEmail: 'system@rudraatmamusic.com',
+          actorEmail: 'system@rudraatmamusicdistribution.online',
           actorRole: 'AI_ENGINE',
           action: 'AI_SCAN_FAILED',
           notes: `Job failed after ${job.attempts} attempt(s): ${job.errorDetails}. Remaining pending for manual review.`
@@ -544,7 +544,7 @@ async function executeAiReviewPipeline(ctx: AiQueueContext, job: AiReviewJob) {
     finalStage = 'Approved';
     release.status = 'Approved';
     release.lastReviewedAt = new Date().toISOString();
-    release.adminReviewNotes = 'Automatically approved by Rudraatma AI low-risk policy.';
+    release.adminReviewNotes = 'Automatically approved by RUDRAATMAA AI low-risk policy.';
   } else if (
     riskLevel === 'HIGH' &&
     ctx.aiSettings.autoRejectionEnabled &&
@@ -645,7 +645,7 @@ async function executeAiReviewPipeline(ctx: AiQueueContext, job: AiReviewJob) {
 
   await appendReviewHistory(ctx, {
     releaseId: release.id,
-    actorEmail: 'ai-engine@rudraatmamusic.com',
+    actorEmail: 'ai-engine@rudraatmamusicdistribution.online',
     actorRole: 'AI_ENGINE',
     action: 'AI_SCAN_COMPLETED',
     previousStatus: 'Submitted',

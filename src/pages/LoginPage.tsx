@@ -35,7 +35,6 @@ export const LoginPage: React.FC = () => {
   const [otpCooldown, setOtpCooldown] = useState(0);
   const [otpExpirySeconds, setOtpExpirySeconds] = useState(600);
   const [otpLoading, setOtpLoading] = useState(false);
-  const [needsInitialAdminSetup, setNeedsInitialAdminSetup] = useState(false);
 
   // Forgot password modal state
   const [forgotModalOpen, setForgotModalOpen] = useState(false);
@@ -48,27 +47,6 @@ export const LoginPage: React.FC = () => {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [resetSuccess, setResetSuccess] = useState(false);
-
-  // Check if one-time Super Admin initialization is still needed (reveals only booleans, zero secrets)
-  useEffect(() => {
-    let active = true;
-    fetch(apiUrl('/api/super-admin/bootstrap-status'), {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store'
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        setNeedsInitialAdminSetup(Boolean(data.configured && !data.superAdminExists));
-      })
-      .catch(() => {
-        // Ignore non-critical setup status check errors
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   // Forgot password cooldown timer
   useEffect(() => {
@@ -97,9 +75,7 @@ export const LoginPage: React.FC = () => {
     return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
   };
 
-  // Step 1: Email + Password Authentication
-  // - Authorized SUPER_ADMIN receives direct session and goes straight to /super-admin (no OTP/2FA)
-  // - Every Artist receives requiresOtp: true and MUST verify a 6-digit email OTP before entering /dashboard
+  // Step 1: Artist Email + Password Authentication (always dispatches 6-digit login OTP)
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) {
@@ -138,17 +114,7 @@ export const LoginPage: React.FC = () => {
         setOtpExpirySeconds(600);
         setOtpNotice(data.error || `A verification code was already sent to ${targetEmail}.`);
         setStep('otp');
-      } else if (
-        res.ok &&
-        data?.success &&
-        data.requiresOtp === false &&
-        data.token &&
-        data.user &&
-        data.user.role === 'SUPER_ADMIN'
-      ) {
-        login(data.token, data.user);
-        navigate('/super-admin');
-      } else if (res.ok && data?.success && data.user && data.user.role !== 'SUPER_ADMIN') {
+      } else if (res.ok && data?.success && data.user) {
         setError('OTP verification is required to complete Artist sign-in.');
       } else if (data && data.needsVerification) {
         // Account unverified - navigate to signup email verification
@@ -194,16 +160,16 @@ export const LoginPage: React.FC = () => {
       const data = await parseJsonSafe(res);
 
       if (res.ok && data?.success && data.token && data.user) {
-        login(data.token, data.user);
-        if (data.user.role === 'SUPER_ADMIN') {
-          navigate('/super-admin');
-        } else {
-          const safeUserTarget =
-            redirectTarget.startsWith('/') && !redirectTarget.startsWith('/super-admin')
-              ? redirectTarget
-              : '/dashboard';
-          navigate(safeUserTarget);
+        if (String(data.user.role || '').toUpperCase() === 'SUPER_ADMIN') {
+          setError('Super Admin accounts must sign in using the dedicated Admin Login page.');
+          return;
         }
+        login(data.token, data.user);
+        const safeUserTarget =
+          redirectTarget.startsWith('/') && !redirectTarget.startsWith('/super-admin')
+            ? redirectTarget
+            : '/dashboard';
+        navigate(safeUserTarget);
       } else {
         setError(data?.error || 'Invalid or expired verification code.');
       }
@@ -353,7 +319,7 @@ export const LoginPage: React.FC = () => {
                   )}
                 </div>
                 <h1 className="text-2xl font-bold text-white font-display">
-                  {step === 'otp' ? 'Verify Login Code' : 'Sign In to Rudraatma Music'}
+                  {step === 'otp' ? 'Verify Login Code' : 'Sign In to RUDRAATMAA Music Distribution'}
                 </h1>
                 <p className="text-xs text-slate-400 mt-1">
                   {step === 'otp'
@@ -540,22 +506,6 @@ export const LoginPage: React.FC = () => {
                       <ArrowRight className="w-4 h-4" />
                     </button>
                   </form>
-                )}
-
-                {step === 'credentials' && needsInitialAdminSetup && (
-                  <div className="mt-5 p-3 rounded-xl bg-amber-950/35 border border-amber-600/40 text-center text-xs text-amber-200">
-                    Super Admin not initialized yet.{' '}
-                    <a
-                      href="/setup/super-admin"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        navigate('/setup/super-admin');
-                      }}
-                      className="font-semibold text-amber-300 underline hover:text-amber-200"
-                    >
-                      Run one-time setup
-                    </a>
-                  </div>
                 )}
 
                 {/* Registration Link */}

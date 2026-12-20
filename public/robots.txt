@@ -30,7 +30,6 @@ Disallow: /admin
 Disallow: /admin/
 Disallow: /super-admin
 Disallow: /super-admin/
-Disallow: /setup/
 Disallow: /api/
 
 User-agent: *
@@ -48,7 +47,6 @@ Disallow: /admin
 Disallow: /admin/
 Disallow: /super-admin
 Disallow: /super-admin/
-Disallow: /setup/
 Disallow: /api/
 
 Sitemap: https://rudraatmamusicdistribution.online/sitemap.xml

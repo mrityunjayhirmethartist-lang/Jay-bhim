@@ -2870,7 +2870,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="max-w-md w-full rounded-2xl bg-[#111319] border border-[#d4af37]/30 p-6 space-y-4 text-xs shadow-2xl">
             <div className="flex justify-between items-center border-b border-white/[0.08] pb-3.5">
-              <h3 className="text-sm font-semibold text-[#f0cf65]">Tax Invoice — Rudraatma Music</h3>
+              <h3 className="text-sm font-semibold text-[#f0cf65]">Tax Invoice — RUDRAATMAA Music Distribution</h3>
               <button
                 onClick={() => setInvoiceModal(null)}
                 className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-slate-300 hover:text-white"

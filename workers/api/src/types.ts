@@ -2,6 +2,8 @@ export interface WorkerEnv {
   NODE_ENV?: string;
   APP_URL?: string;
   FRONTEND_URL?: string;
+  ADMIN_LOGIN_URL?: string;
+  ALLOWED_ORIGINS?: string;
   API_BASE_URL?: string;
   BACKEND_URL?: string;
   DATABASE_URL?: string;
@@ -9,7 +11,6 @@ export interface WorkerEnv {
   SUPER_ADMIN_EMAIL?: string;
   SUPER_ADMIN_PASSWORD?: string;
   SUPER_ADMIN_PASSWORD_HASH?: string;
-  SUPER_ADMIN_BOOTSTRAP_SECRET?: string;
   SUPER_ADMIN_NAME?: string;
   GOOGLE_SCRIPT_URL?: string;
   GOOGLE_SCRIPT_SECRET?: string;

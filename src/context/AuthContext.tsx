@@ -97,6 +97,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let activeController: AbortController | null = null;
 
     const verifySession = async () => {
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+
+      // Handle one-time cross-origin Super Admin handoff code when arriving from a separate Admin Login domain
+      try {
+        const searchParams = new URLSearchParams(window.location.search);
+        const handoffCode = searchParams.get('handoff')?.trim();
+        if (handoffCode && window.location.pathname.startsWith('/super-admin')) {
+          const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+          window.history.replaceState({}, '', cleanUrl);
+          const handoffRes = await fetch(apiUrl('/api/super-admin/handoff/exchange'), {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: handoffCode }),
+            cache: 'no-store',
+            signal: controller.signal
+          });
+          if (controller.signal.aborted) return;
+          if (handoffRes.ok) {
+            const handoffData = await handoffRes.json();
+            if (
+              handoffData?.success &&
+              handoffData.token &&
+              handoffData.user &&
+              String(handoffData.user.role || '').toUpperCase() === 'SUPER_ADMIN'
+            ) {
+              purgeLegacyPersistentAuth();
+              writeActiveSessionToken(handoffData.token);
+              setToken(handoffData.token);
+              setUser(handoffData.user);
+              setLoading(false);
+              return;
+            }
+          }
+        }
+      } catch (err: any) {
+        if (controller.signal.aborted || err?.name === 'AbortError') return;
+      }
+
       const activeToken = readActiveSessionToken();
 
       // Local/preview Express backend uses Bearer tokens only (no auth cookies).
@@ -107,10 +148,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setLoading(false);
         return;
       }
-
-      activeController?.abort();
-      const controller = new AbortController();
-      activeController = controller;
 
       try {
         const res = await fetch(apiUrl('/api/auth/session'), {
@@ -212,7 +249,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     const activeToken = token || readActiveSessionToken();
-    const isSuperAdmin = user?.role === 'SUPER_ADMIN';
+    const isSuperAdmin = String(user?.role || '').toUpperCase() === 'SUPER_ADMIN';
     purgeLegacyPersistentAuth();
     writeActiveSessionToken(null);
     setToken(null);

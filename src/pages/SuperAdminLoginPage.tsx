@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Shield,
   Lock,
@@ -6,53 +6,58 @@ import {
   Eye,
   EyeOff,
   ArrowRight,
-  AlertCircle,
-  ArrowLeft,
-  CheckCircle2
+  AlertCircle
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useRouter } from '../context/RouterContext';
-import { OtpInput } from '../components/auth/OtpInput';
 import { apiUrl, parseJsonSafe, formatNetworkError } from '../utils/api';
 
-type SuperAdminAuthView = 'credentials' | 'forgot-request' | 'forgot-reset';
+function resolveSafeMainAppOrigin(): string {
+  const configured = (import.meta.env.VITE_MAIN_APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      const host = parsed.hostname.toLowerCase();
+      if (
+        (parsed.protocol === 'https:' &&
+          (host === 'rudraatmamusicdistribution.online' || host === 'www.rudraatmamusicdistribution.online')) ||
+        host === 'localhost' ||
+        host === '127.0.0.1'
+      ) {
+        return parsed.origin;
+      }
+    } catch {
+      // Ignore malformed VITE_MAIN_APP_URL and fall back to safe default
+    }
+  }
+  if (typeof window !== 'undefined') {
+    if (window.location.hostname.toLowerCase() === 'admin.rudraatmamusicdistribution.online') {
+      return 'https://rudraatmamusicdistribution.online';
+    }
+    return window.location.origin;
+  }
+  return 'https://rudraatmamusicdistribution.online';
+}
 
 export const SuperAdminLoginPage: React.FC = () => {
   const { login } = useAuth();
   const { navigate } = useRouter();
 
-  const [view, setView] = useState<SuperAdminAuthView>('credentials');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
-  // Forgot / Reset Password state
-  const [cooldown, setCooldown] = useState(0);
-  const [forgotEmail, setForgotEmail] = useState('');
-  const [resetOtpDigits, setResetOtpDigits] = useState(['', '', '', '', '', '']);
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [resetSuccess, setResetSuccess] = useState(false);
-
-  useEffect(() => {
-    if (cooldown <= 0) return;
-    const timer = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
-    return () => clearInterval(timer);
-  }, [cooldown]);
-
-  const handleCredentialsSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) {
-      setError('Super Admin email and password are required.');
+      setError('Admin email and password are required.');
       return;
     }
 
     setLoading(true);
     setError(null);
-    setNotice(null);
 
     try {
       const res = await fetch(apiUrl('/api/super-admin/login'), {
@@ -66,141 +71,27 @@ export const SuperAdminLoginPage: React.FC = () => {
       });
       const data = await parseJsonSafe(res);
 
-      if (!res.ok || !data.success || !data.token || !data.user) {
+      if (!res.ok || !data?.success || !data.token || !data.user) {
         setError(data?.error || `Authentication failed (${res.status}).`);
         return;
       }
 
-      if (data.user.role !== 'SUPER_ADMIN') {
+      if (String(data.user.role || '').trim().toUpperCase() !== 'SUPER_ADMIN') {
         setError('This account is not authorized for Super Admin access.');
         return;
       }
 
       login(data.token, data.user);
-      navigate('/super-admin');
-    } catch (err: any) {
-      setError(formatNetworkError(err, `Unable to reach authentication server. Please verify ${apiUrl('/health')}.`));
-    } finally {
-      setLoading(false);
-    }
-  };
 
-  const handleResendOtp = async (purpose: 'reset') => {
-    if (cooldown > 0) return;
-    setError(null);
-    setNotice(null);
-
-    const targetEmail = forgotEmail.trim();
-    if (!targetEmail) {
-      setError('Email address is required.');
-      return;
-    }
-
-    try {
-      const res = await fetch(apiUrl('/api/super-admin/resend-otp'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: targetEmail, purpose })
-      });
-      const data = await parseJsonSafe(res);
-
-      if (res.ok && data.success) {
-        setCooldown(data.cooldownSeconds || 60);
-        setResetOtpDigits(['', '', '', '', '', '']);
-        setNotice(data.message || `Fresh 6-digit verification code sent to ${targetEmail}.`);
-      } else {
-        setError(data.error || 'Unable to resend verification code.');
+      const targetOrigin = resolveSafeMainAppOrigin();
+      if (typeof window !== 'undefined' && targetOrigin !== window.location.origin && data.handoffCode) {
+        window.location.replace(`${targetOrigin}/super-admin?handoff=${encodeURIComponent(data.handoffCode)}`);
+        return;
       }
+
+      navigate('/super-admin', { replace: true });
     } catch (err: any) {
-      setError(formatNetworkError(err, 'Unable to resend verification code.'));
-    }
-  };
-
-  const handleForgotRequest = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!forgotEmail.trim()) {
-      setError('Super Admin email address is required.');
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-    setNotice(null);
-
-    try {
-      const res = await fetch(apiUrl('/api/super-admin/forgot-password'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: forgotEmail.trim() })
-      });
-      const data = await parseJsonSafe(res);
-
-      if (res.ok && data.success) {
-        setResetOtpDigits(['', '', '', '', '', '']);
-        setCooldown(data.cooldownSeconds || 60);
-        setNotice(data.message || 'If the email matches the executive account, a 6-digit reset code was sent.');
-        setView('forgot-reset');
-      } else {
-        setError(data.error || 'Unable to request Super Admin password reset.');
-      }
-    } catch (err: any) {
-      setError(formatNetworkError(err, 'Failed to contact authentication server.'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleForgotReset = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const code = resetOtpDigits.join('');
-    if (code.length !== 6) {
-      setError('Enter the complete 6-digit verification code.');
-      return;
-    }
-    if (newPassword.length < 10 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
-      setError('Password must be at least 10 characters and include letters and numbers.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError('New Password and Confirm Password do not match.');
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-    setNotice(null);
-
-    try {
-      const res = await fetch(apiUrl('/api/super-admin/reset-password'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: forgotEmail.trim(),
-          code,
-          newPassword
-        })
-      });
-      const data = await parseJsonSafe(res);
-
-      if (res.ok && data.success) {
-        setResetSuccess(true);
-        setEmail(forgotEmail.trim());
-        setPassword('');
-        setNewPassword('');
-        setConfirmPassword('');
-        setTimeout(() => {
-          setResetSuccess(false);
-          setView('credentials');
-          setNotice('Password updated. Sign in with your new credentials.');
-        }, 1800);
-      } else {
-        setError(data.error || 'Failed to reset password.');
-      }
-    } catch (err: any) {
-      setError(formatNetworkError(err, 'Failed to update password.'));
+      setError(formatNetworkError(err, 'Unable to reach authentication server.'));
     } finally {
       setLoading(false);
     }
@@ -214,15 +105,13 @@ export const SuperAdminLoginPage: React.FC = () => {
             <Shield className="w-7 h-7 text-[#d4af37]" />
           </div>
           <p className="text-xs font-semibold text-[#d4af37] mb-1">
-            Rudraatma Music Distribution
+            RUDRAATMAA Music Distribution
           </p>
           <h1 className="text-2xl font-bold tracking-tight text-white">
-            Super Admin Console
+            Super Admin Login
           </h1>
           <p className="text-xs text-slate-400 mt-1.5">
-            {view === 'credentials' && 'Sign in with your executive administrator credentials'}
-            {view === 'forgot-request' && 'Executive administrator password recovery'}
-            {view === 'forgot-reset' && 'Verify 6-digit email OTP and set a strong new password'}
+            Sign in with your authorized Super Admin email and password
           </p>
         </div>
 
@@ -234,228 +123,73 @@ export const SuperAdminLoginPage: React.FC = () => {
             </div>
           )}
 
-          {notice && (
-            <div className="p-3.5 rounded-xl bg-[#1a1608] border border-[#d4af37]/40 flex items-start gap-2.5 text-xs text-[#f3dc8a]">
-              <CheckCircle2 className="w-4 h-4 text-[#d4af37] shrink-0 mt-0.5" />
-              <span>{notice}</span>
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <div>
+              <label htmlFor="admin-email" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Admin Email
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#d4af37]/80 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  id="admin-email"
+                  type="email"
+                  required
+                  autoComplete="username"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="rudraatmaa@gmail.com"
+                  className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#090a0e] border border-white/[0.08] focus:border-[#d4af37]/70 focus:outline-none text-sm text-white placeholder:text-slate-600 transition-colors"
+                />
+              </div>
             </div>
-          )}
 
-          {view === 'credentials' && (
-            <form onSubmit={handleCredentialsSubmit} className="space-y-5">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Super Admin Email
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-[#d4af37]/80 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="email"
-                    required
-                    autoComplete="username"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="rudraatmamusic@gmail.com"
-                    className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#090a0e] border border-white/[0.08] focus:border-[#d4af37]/70 focus:outline-none text-sm text-white placeholder:text-slate-600 transition-colors"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="block text-xs font-medium text-slate-300">
-                    Password
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setForgotEmail(email);
-                      setError(null);
-                      setNotice(null);
-                      setView('forgot-request');
-                    }}
-                    className="text-xs text-[#d4af37] hover:underline"
-                  >
-                    Forgot Password?
-                  </button>
-                </div>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-[#d4af37]/80 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter executive password"
-                    className="w-full h-11 pl-10 pr-10 rounded-xl bg-[#090a0e] border border-white/[0.08] focus:border-[#d4af37]/70 focus:outline-none text-sm text-white placeholder:text-slate-600 transition-colors"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((s) => !s)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#d4af37]"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full h-11 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
-              >
-                <span>{loading ? 'Signing In...' : 'Sign In to Super Admin'}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </form>
-          )}
-
-          {view === 'forgot-request' && (
-            <form onSubmit={handleForgotRequest} className="space-y-5">
-              <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1.5">
-                  Registered Super Admin Email
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-[#d4af37]/80 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="email"
-                    required
-                    value={forgotEmail}
-                    onChange={(e) => setForgotEmail(e.target.value)}
-                    placeholder="rudraatmamusic@gmail.com"
-                    className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#090a0e] border border-white/[0.08] focus:border-[#d4af37]/70 focus:outline-none text-sm text-white placeholder:text-slate-600"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="w-full h-11 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
-              >
-                <span>{loading ? 'Sending Reset OTP...' : 'Send 6-Digit Reset OTP'}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-
-              <div className="pt-2 border-t border-white/[0.06] flex justify-end">
+            <div>
+              <label htmlFor="admin-password" className="block text-xs font-medium text-slate-300 mb-1.5">
+                Password
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-[#d4af37]/80 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  id="admin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="Enter Super Admin password"
+                  className="w-full h-11 pl-10 pr-10 rounded-xl bg-[#090a0e] border border-white/[0.08] focus:border-[#d4af37]/70 focus:outline-none text-sm text-white placeholder:text-slate-600 transition-colors"
+                />
                 <button
                   type="button"
-                  onClick={() => {
-                    setView('credentials');
-                    setError(null);
-                    setNotice(null);
-                  }}
-                  className="text-xs text-slate-400 hover:text-white flex items-center gap-1"
+                  onClick={() => setShowPassword((s) => !s)}
+                  className="p-2 text-slate-400 hover:text-[#d4af37] absolute right-1.5 top-1/2 -translate-y-1/2"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Return to Sign In</span>
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
-            </form>
-          )}
+            </div>
 
-          {view === 'forgot-reset' && (
-            resetSuccess ? (
-              <div className="p-4 rounded-xl bg-[#090a0e] border border-emerald-500/40 text-center space-y-2 text-xs text-emerald-300">
-                <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
-                <p className="font-semibold text-white">Password Reset Successful</p>
-                <p className="text-slate-400">All previous sessions were revoked. Redirecting to sign in...</p>
-              </div>
-            ) : (
-              <form onSubmit={handleForgotReset} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-2">
-                    6-Digit Reset Verification Code
-                  </label>
-                  <OtpInput
-                    digits={resetOtpDigits}
-                    onChange={setResetOtpDigits}
-                    disabled={loading}
-                    autoFocus={true}
-                    hasError={Boolean(error)}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    New Password (min 10 chars, letters & numbers)
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="••••••••••"
-                    className="w-full h-11 px-3.5 rounded-xl bg-[#090a0e] border border-white/[0.08] focus:border-[#d4af37]/70 focus:outline-none text-sm text-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Confirm New Password
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="••••••••••"
-                    className="w-full h-11 px-3.5 rounded-xl bg-[#090a0e] border border-white/[0.08] focus:border-[#d4af37]/70 focus:outline-none text-sm text-white"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={loading || resetOtpDigits.join('').length !== 6}
-                  className="w-full h-11 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
-                >
-                  <span>{loading ? 'Updating Password...' : 'Reset Password'}</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-
-                <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-white/[0.06]">
-                  <button
-                    type="button"
-                    disabled={cooldown > 0}
-                    onClick={() => handleResendOtp('reset')}
-                    className={cooldown > 0 ? 'text-slate-600 cursor-not-allowed' : 'text-[#d4af37] hover:underline'}
-                  >
-                    {cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend Code'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setView('credentials');
-                      setError(null);
-                      setNotice(null);
-                    }}
-                    className="hover:text-white flex items-center gap-1"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Cancel</span>
-                  </button>
-                </div>
-              </form>
-            )
-          )}
-
-          <div className="pt-3 border-t border-white/[0.06] flex items-center justify-between text-xs text-slate-400">
             <button
-              type="button"
-              onClick={() => navigate('/login')}
-              className="hover:text-[#d4af37] transition"
+              type="submit"
+              disabled={loading}
+              className="w-full h-11 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
             >
-              Artist & Label Login
+              <span>{loading ? 'Signing In...' : 'Sign In to Super Admin'}</span>
+              <ArrowRight className="w-4 h-4" />
             </button>
-            <span className="text-slate-500">Protected Executive Portal</span>
-          </div>
+          </form>
         </div>
       </div>
 
       <p className="text-center text-xs text-slate-500 mt-8">
-        Rudraatma Music Distribution · Protected executive portal
+        RUDRAATMAA Music Distribution · Restricted Super Admin portal
       </p>
     </div>
   );

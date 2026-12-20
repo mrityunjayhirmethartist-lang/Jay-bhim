@@ -56,7 +56,7 @@ export const ContactPage: React.FC = () => {
               Contact Us
             </h1>
             <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-              Thank you for visiting Rudra Atma Music.
+              Thank you for visiting RUDRAATMAA Music Distribution.
             </p>
             <p className="text-sm text-slate-300 leading-relaxed">
               We value your feedback, questions, and suggestions. If you would like to contact us regarding our website, music-related content, distribution inquiries, copyright concerns, or business opportunities, please reach out using the email below.
@@ -66,10 +66,10 @@ export const ContactPage: React.FC = () => {
                 <Mail className="w-4 h-4 text-blue-400 shrink-0" />
                 <span className="text-slate-400">Email:</span>
                 <a
-                  href="mailto:rudraatmamusic@gmail.com"
+                  href="mailto:rudraatmaa@gmail.com"
                   className="text-white font-medium hover:text-blue-400 transition-colors"
                 >
-                  rudraatmamusic@gmail.com
+                  rudraatmaa@gmail.com
                 </a>
               </div>
             </div>
@@ -208,7 +208,7 @@ export const ContactPage: React.FC = () => {
                   We will do our best to review and respond to genuine inquiries.
                 </p>
                 <p className="text-xs text-slate-400">
-                  Thank you for connecting with Rudra Atma Music.
+                  Thank you for connecting with RUDRAATMAA Music Distribution.
                 </p>
               </div>
 
@@ -222,8 +222,8 @@ export const ContactPage: React.FC = () => {
                     <Mail className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
                     <div>
                       <div className="text-slate-400">Email:</div>
-                      <a href="mailto:rudraatmamusic@gmail.com" className="text-white font-medium hover:text-blue-400">
-                        rudraatmamusic@gmail.com
+                      <a href="mailto:rudraatmaa@gmail.com" className="text-white font-medium hover:text-blue-400">
+                        rudraatmaa@gmail.com
                       </a>
                     </div>
                   </div>

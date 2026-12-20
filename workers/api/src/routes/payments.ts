@@ -145,7 +145,7 @@ paymentRoutes.get('/api/razorpay/config', (c) => {
     isConfigured,
     isLive,
     mode: isLive ? 'live' : 'test',
-    companyName: 'Rudraatma Music',
+    companyName: 'RUDRAATMAA Music Distribution',
     themeColor: '#2563eb'
   });
 });

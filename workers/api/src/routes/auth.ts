@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import { AppHonoEnv, OtpPurpose, Session, StoredUser } from '../types';
 import {
-  bootstrapSuperAdminIfNeeded,
   dbDeleteLoginAttempt,
   dbDeleteOtp,
   dbDeleteSession,
@@ -38,7 +37,7 @@ import {
   buildClearSessionCookieHeader,
   buildSessionCookieHeader,
   extractSessionToken,
-  isConfiguredSuperAdmin,
+  isSuperAdminRole,
   resolveAuthenticatedSession,
   SESSION_IDLE_TIMEOUT_MS
 } from '../middleware/auth';
@@ -74,6 +73,9 @@ authRoutes.post('/api/auth/register', authIpRateLimiter, async (c) => {
   }
 
   const existing = await dbGetUserByEmail(sql, cleanEmail);
+  if (existing && isSuperAdminRole(existing.role)) {
+    return c.json({ error: 'Super Admin accounts must sign in using the dedicated Admin Login page.' }, 403);
+  }
   if (existing && existing.isActive) {
     return c.json({ error: 'An active account with this email already exists. Please login instead.' }, 409);
   }
@@ -147,7 +149,7 @@ async function handleVerifySignupOtp(c: any) {
   if (!user) {
     return c.json({ error: 'No registration found for this email.' }, 404);
   }
-  if (user.role === 'SUPER_ADMIN') {
+  if (isSuperAdminRole(user.role)) {
     return c.json({ error: 'This endpoint is only available for Artist registration verification.' }, 403);
   }
   if (user.isActive) {
@@ -155,7 +157,7 @@ async function handleVerifySignupOtp(c: any) {
   }
   if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
     return c.json(
-      { error: user.statusReason || `Your account has been ${user.accountStatus}. Contact Rudraatma Support.` },
+      { error: user.statusReason || `Your account has been ${user.accountStatus}. Contact RUDRAATMAA Music Distribution Support.` },
       403
     );
   }
@@ -241,11 +243,9 @@ authRoutes.post('/api/auth/change-registration-email', authIpRateLimiter, async 
   });
 });
 
-// 4. Login Step 1 (Password + Security Lockout + 2FA OTP Dispatch)
+// 4. Login Step 1 (Password + Security Lockout + Mandatory Artist 2FA OTP Dispatch)
 authRoutes.post('/api/auth/login', authIpRateLimiter, async (c) => {
   const sql = c.get('sql');
-  await bootstrapSuperAdminIfNeeded(sql, c.env);
-
   const body = await parseJsonBody<{ email?: string; password?: string }>(c);
   const { email, password } = body;
   if (!email || !password) {
@@ -287,7 +287,7 @@ authRoutes.post('/api/auth/login', authIpRateLimiter, async (c) => {
 
   if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
     return c.json(
-      { error: user.statusReason || `Your account has been ${user.accountStatus}. Contact Rudraatma Support.` },
+      { error: user.statusReason || `Your account has been ${user.accountStatus}. Contact RUDRAATMAA Music Distribution Support.` },
       403
     );
   }
@@ -340,41 +340,11 @@ authRoutes.post('/api/auth/login', authIpRateLimiter, async (c) => {
     );
   }
 
-  if (user.role === 'SUPER_ADMIN') {
-    if (!isConfiguredSuperAdmin(user, c.env)) {
-      return c.json(
-        { error: 'This account is not authorized for Super Admin access.' },
-        403
-      );
-    }
-
-    const token = 'sa_' + randomHex(32);
-    const session: Session = {
-      token,
-      userId: user.id,
-      createdAt: now,
-      lastSeenAt: now,
-      expiresAt: now + SESSION_IDLE_TIMEOUT_MS
-    };
-    await dbSaveSession(sql, session);
-    await dbSaveAuditLog(sql, {
-      id: 'aud_' + now,
-      actorEmail: cleanEmail,
-      actorRole: 'SUPER_ADMIN',
-      action: 'SUPER_ADMIN_LOGIN',
-      entityType: 'session',
-      entityId: user.id,
-      details: `Super Admin signed in directly via /api/auth/login (no login OTP/2FA).`,
-      timestamp: new Date(now).toISOString()
-    });
-    c.header('Set-Cookie', buildSessionCookieHeader(c, token));
-    return c.json({
-      success: true,
-      requiresOtp: false,
-      redirectTo: '/super-admin',
-      token,
-      user: sanitizeUserForClient(user)
-    });
+  if (isSuperAdminRole(user.role)) {
+    return c.json(
+      { error: 'Super Admin accounts must sign in using the dedicated Admin Login page.' },
+      403
+    );
   }
 
   // Mandatory 6-digit login OTP verification for every Artist / non-SUPER_ADMIN login.
@@ -459,8 +429,8 @@ authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
   if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
     return c.json({ error: user.statusReason || `Your account is ${user.accountStatus}.` }, 403);
   }
-  if (user.role === 'SUPER_ADMIN' && !isConfiguredSuperAdmin(user, c.env)) {
-    return c.json({ error: 'This account is not authorized for Super Admin access.' }, 403);
+  if (isSuperAdminRole(user.role)) {
+    return c.json({ error: 'Super Admin accounts must sign in using the dedicated Admin Login page.' }, 403);
   }
 
   const verifyRes = await verifyOtpSubmission({
@@ -476,8 +446,7 @@ authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
   }
 
   const now = Date.now();
-  const isAuthorizedSuperAdmin = user.role === 'SUPER_ADMIN' && isConfiguredSuperAdmin(user, c.env);
-  const token = (isAuthorizedSuperAdmin ? 'sa_' : '') + randomHex(32);
+  const token = randomHex(32);
   const session: Session = {
     token,
     userId: user.id,
@@ -490,7 +459,7 @@ authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
 
   return c.json({
     success: true,
-    redirectTo: isAuthorizedSuperAdmin ? '/super-admin' : '/dashboard',
+    redirectTo: '/dashboard',
     token,
     expiresAt: session.expiresAt,
     user: sanitizeUserForClient(user)
@@ -513,12 +482,13 @@ authRoutes.post('/api/auth/resend-otp', authIpRateLimiter, async (c) => {
     return c.json({ error: 'No account associated with this email address.' }, 404);
   }
 
+  if (isSuperAdminRole(user.role)) {
+    return c.json({ error: 'Super Admin accounts must sign in using the dedicated Admin Login page.' }, 403);
+  }
+
   if (purpose === 'login') {
     if (!user.isActive || user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
       return c.json({ error: 'Account is unavailable for login verification.' }, 403);
-    }
-    if (user.role === 'SUPER_ADMIN' && !isConfiguredSuperAdmin(user, c.env)) {
-      return c.json({ error: 'This account is not authorized for Super Admin access.' }, 403);
     }
   }
 
@@ -569,7 +539,7 @@ authRoutes.post('/api/auth/forgot-password', authIpRateLimiter, async (c) => {
   }
 
   const user = await dbGetUserByEmail(sql, cleanEmail);
-  if (!user) {
+  if (!user || isSuperAdminRole(user.role)) {
     return c.json({
       success: true,
       message: 'If an account matches this email, a 6-digit reset verification code has been sent.'
@@ -629,8 +599,8 @@ authRoutes.post('/api/auth/reset-password', authIpRateLimiter, async (c) => {
   if (!user) {
     return c.json({ error: 'Account not found.' }, 404);
   }
-  if (user.role === 'SUPER_ADMIN' && newPassword.length < 10) {
-    return c.json({ error: 'Super Admin password must be at least 10 characters long.' }, 400);
+  if (isSuperAdminRole(user.role)) {
+    return c.json({ error: 'Super Admin accounts must be managed via the Admin console.' }, 403);
   }
 
   const verifyRes = await verifyOtpSubmission({

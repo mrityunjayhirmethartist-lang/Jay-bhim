@@ -728,7 +728,7 @@ export const AiAutomationDashboard: React.FC<Props> = ({
                   required
                   value={campaignForm.subject}
                   onChange={e => setCampaignForm({ ...campaignForm, subject: e.target.value })}
-                  placeholder="Unlock Priority Release Distribution on Rudraatma Music"
+                  placeholder="Unlock Priority Release Distribution on RUDRAATMAA Music Distribution"
                   className="w-full h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] focus:border-[#d4af37]/60 outline-none text-white"
                 />
               </div>

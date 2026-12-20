@@ -312,7 +312,7 @@ export const ProfilePage: React.FC = () => {
       setEmailPrefNotice(
         d.promoOptOut
           ? 'Opted out of promotional updates. Security OTP & distribution alerts remain enabled.'
-          : 'Subscribed to Rudraatma Music Distribution announcements & offers.'
+          : 'Subscribed to RUDRAATMAA Music Distribution announcements & offers.'
       );
     } catch {
       setEmailPrefNotice('Network error updating email preferences.');
@@ -1101,7 +1101,7 @@ export const ReportsPage: React.FC = () => {
           ? `${fromMonth || 'Start'}_to_${toMonth || 'Latest'}`
           : 'All_Time';
       const ext = format === 'pdf' ? 'pdf' : 'csv';
-      const prefix = format === 'pdf' ? 'Rudraatma_Royalty_Summary' : 'Rudraatma_Royalty_Statement';
+      const prefix = format === 'pdf' ? 'RUDRAATMAA_Royalty_Summary' : 'RUDRAATMAA_Royalty_Statement';
       const filename = `${prefix}_${scopeSlug}.${ext}`;
 
       const blobUrl = URL.createObjectURL(blob);
@@ -1637,7 +1637,7 @@ export const SupportPage: React.FC = () => {
             ? `Ticket ${d.ticket.id} created with an instant automated response below.`
             : d.aiAutomation === 'ESCALATED_WITH_DRAFT' || d.aiAutomation === 'ESCALATED'
               ? `Ticket ${d.ticket.id} created and prioritized for Super Admin desk review.`
-              : `Ticket ${d.ticket.id} submitted to Rudraatma Support Desk.`
+              : `Ticket ${d.ticket.id} submitted to RUDRAATMAA Support Desk.`
       });
     } catch {
       setTicketFeedback({ type: 'err', text: 'Network error submitting support ticket.' });
@@ -1651,7 +1651,7 @@ export const SupportPage: React.FC = () => {
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-white font-display">Artist Support Desk</h1>
-          <p className="text-xs text-slate-400">Open priority tickets with Rudraatma Music operations desk. Response within 24–48 hours.</p>
+          <p className="text-xs text-slate-400">Open priority tickets with RUDRAATMAA Music Distribution operations desk. Response within 24–48 hours.</p>
         </div>
 
         <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
@@ -2305,7 +2305,7 @@ export const SmartLinksPage: React.FC = () => {
   const [releaseDate, setReleaseDate] = useState(new Date().toISOString().split('T')[0]);
   const [coverUrl, setCoverUrl] = useState('https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80');
   const [previewAudioUrl, setPreviewAudioUrl] = useState('https://actions.google.com/sounds/v1/ambient/rain_heavy.ogg');
-  const [description, setDescription] = useState('Official release distributed by Rudraatma Music. Stream or save on your favorite music platform below.');
+  const [description, setDescription] = useState('Official release distributed by RUDRAATMAA Music Distribution. Stream or save on your favorite music platform below.');
   const [stores, setStores] = useState<SmartLinkStores>({
     spotify: 'https://open.spotify.com/album/37i9dQZF1DXcBWIGoYBM5M',
     apple: 'https://music.apple.com/in/album/midnight-ragas/1594839201',
@@ -2352,12 +2352,12 @@ export const SmartLinksPage: React.FC = () => {
     const rel = releases.find(r => r.id === relId);
     if (rel) {
       setTitle(rel.title);
-      setArtist(rel.artist || user?.fullName || 'Rudraatma Artist');
+      setArtist(rel.artist || user?.fullName || 'RUDRAATMAA Artist');
       setGenre(rel.genre || rel.primaryGenre || 'Indian Fusion / Master');
       setCoverUrl(rel.coverUrl || rel.artworkUrl || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80');
       const cleanSlug = rel.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
       setSlug(cleanSlug);
-      setDescription(`Listen to "${rel.title}" by ${rel.artist}. Distributed globally by Rudraatma Music on all major streaming services.`);
+      setDescription(`Listen to "${rel.title}" by ${rel.artist}. Distributed globally by RUDRAATMAA Music Distribution on all major streaming services.`);
       if (rel.releaseDate) setReleaseDate(rel.releaseDate);
       if (rel.tracks && rel.tracks[0]?.audioFileUrl) {
         setPreviewAudioUrl(rel.tracks[0].audioFileUrl);
@@ -2444,7 +2444,7 @@ export const SmartLinksPage: React.FC = () => {
     setGenre('Contemporary Fusion');
     setCoverUrl('https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80');
     setPreviewAudioUrl('');
-    setDescription('Official release distributed by Rudraatma Music. Stream on your favorite platform.');
+    setDescription('Official release distributed by RUDRAATMAA Music Distribution. Stream on your favorite platform.');
     setStores({
       spotify: '',
       apple: '',
@@ -2474,7 +2474,7 @@ export const SmartLinksPage: React.FC = () => {
       const payload = {
         id: editingId || undefined,
         title: title.trim(),
-        artist: artist.trim() || user?.fullName || 'Rudraatma Artist',
+        artist: artist.trim() || user?.fullName || 'RUDRAATMAA Artist',
         slug: cleanSlug,
         genre: genre.trim(),
         releaseDate,
@@ -2633,7 +2633,7 @@ export const SmartLinksPage: React.FC = () => {
               <span>Smart Link Domain</span>
               <Link2 className="w-4 h-4 text-cyan-400" />
             </div>
-            <div className="text-xs font-mono font-bold text-cyan-300 truncate">rudraatmamusic.com/link</div>
+            <div className="text-xs font-mono font-bold text-cyan-300 truncate">rudraatmamusicdistribution.online/link</div>
             <div className="text-[11px] text-emerald-400 mt-1">SSL Encrypted & Ultra Fast</div>
           </div>
         </div>
@@ -2760,7 +2760,7 @@ export const SmartLinksPage: React.FC = () => {
                         </div>
                         <div className="text-[10px] text-slate-500 font-mono flex items-center gap-1">
                           <LinkIcon className="w-3 h-3 text-slate-400" />
-                          <span>Link: https://rudraatmamusic.com/link/{slug || 'your-slug'}</span>
+                          <span>Link: https://rudraatmamusicdistribution.online/link/{slug || 'your-slug'}</span>
                         </div>
                       </div>
 
@@ -2995,10 +2995,10 @@ export const SmartLinksPage: React.FC = () => {
 
                     {/* Inside Phone Content */}
                     <div className="relative z-10 space-y-4 max-h-[580px] overflow-y-auto pr-1">
-                      {/* Rudraatma Logo pill */}
+                      {/* RUDRAATMAA Logo pill */}
                       <div className="flex justify-center">
                         <span className="px-3 py-1 rounded-full text-[10px] font-mono tracking-widest uppercase bg-black/60 border border-slate-700/80 text-blue-400">
-                          RUDRAATMA MUSIC
+                          RUDRAATMAA MUSIC DISTRIBUTION
                         </span>
                       </div>
 
@@ -3218,7 +3218,7 @@ export const SmartLinksPage: React.FC = () => {
                       {/* Public URL Box */}
                       <div className="mt-4 p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2 font-mono text-xs">
                         <div className="truncate text-cyan-300">
-                          https://rudraatmamusic.com/link/<span className="font-bold text-white">{sml.slug}</span>
+                          https://rudraatmamusicdistribution.online/link/<span className="font-bold text-white">{sml.slug}</span>
                         </div>
                         <button
                           onClick={() => handleCopyLink(sml.slug, sml.id)}
@@ -3718,7 +3718,7 @@ export const AdminDashboardPage: React.FC = () => {
               </span>
             </div>
             <h1 className="text-2xl font-bold text-white font-display mt-1">
-              Rudraatma Music Technical & Review Desk
+              RUDRAATMAA Music Distribution Technical & Review Desk
             </h1>
           </div>
           <div className="flex items-center gap-3">

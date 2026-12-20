@@ -304,7 +304,7 @@ export function registerAiRoutes(
       };
     }
 
-    res.setHeader('Content-Disposition', `attachment; filename="Rudraatma_Compliance_Report_${releaseId}.json"`);
+    res.setHeader('Content-Disposition', `attachment; filename="RUDRAATMAA_Compliance_Report_${releaseId}.json"`);
     res.setHeader('Content-Type', 'application/json');
     return res.send(JSON.stringify(fullReport, null, 2));
   });

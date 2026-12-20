@@ -40,7 +40,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
         {!imgError ? (
           <img
             src="/assets/aistudio/1797715536149_029539ef.png"
-            alt="RUDRAATMA Music Distribution Logo"
+            alt="RUDRAATMAA Music Distribution Logo"
             width={64}
             height={64}
             decoding="async"
@@ -71,7 +71,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       {variant === 'full' && (
         <div className="flex flex-col select-none">
           <span className={`${currentText.title} font-bold tracking-tight text-white font-display leading-tight flex items-center gap-1`}>
-            <span>Rudraatma</span>
+            <span>RUDRAATMAA</span>
           </span>
           {showSubtitle && (
             <span className={`${currentText.sub} font-semibold uppercase tracking-[0.2em] text-amber-400 font-mono -mt-0.5`}>

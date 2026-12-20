@@ -120,7 +120,7 @@ export const SmartLandingPage: React.FC<SmartLandingPageProps> = ({ slug }) => {
     return (
       <div className="min-h-screen bg-[#070b14] flex flex-col items-center justify-center p-4 text-slate-400 font-sans">
         <Disc3 className="w-10 h-10 text-blue-500 animate-[spin_3s_linear_infinite] mb-3" />
-        <p className="text-xs font-mono">Connecting to Rudraatma Smart Link...</p>
+        <p className="text-xs font-mono">Connecting to RUDRAATMAA Smart Link...</p>
       </div>
     );
   }
@@ -141,7 +141,7 @@ export const SmartLandingPage: React.FC<SmartLandingPageProps> = ({ slug }) => {
               onClick={() => navigate('/')}
               className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold"
             >
-              Go to Rudraatma Music Home
+              Go to RUDRAATMAA Music Distribution Home
             </button>
           </div>
         </div>
@@ -383,7 +383,7 @@ export const SmartLandingPage: React.FC<SmartLandingPageProps> = ({ slug }) => {
 
           {/* Footer Info */}
           <div className="pt-4 border-t border-slate-800/80 text-center text-[11px] text-slate-500 font-mono space-y-1">
-            <div>Distributed via Rudraatma Music Infrastructure</div>
+            <div>Distributed via RUDRAATMAA Music Distribution Infrastructure</div>
             <div>Free ISRC & Global Digital Rights Protection</div>
           </div>
         </div>
@@ -396,7 +396,7 @@ export const SmartLandingPage: React.FC<SmartLandingPageProps> = ({ slug }) => {
           onClick={() => navigate('/pricing')}
           className="text-blue-400 hover:underline font-semibold ml-1 inline-flex items-center gap-1"
         >
-          <span>Distribute with Rudraatma Music</span>
+          <span>Distribute with RUDRAATMAA Music Distribution</span>
           <ArrowRight className="w-3 h-3" />
         </button>
       </footer>

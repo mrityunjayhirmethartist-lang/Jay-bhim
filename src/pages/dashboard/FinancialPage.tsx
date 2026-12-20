@@ -296,7 +296,7 @@ export const FinancialPage: React.FC = () => {
     const blobUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = blobUrl;
-    a.download = `Rudraatma_Royalty_Statement_${month || 'All_Time'}.csv`;
+    a.download = `RUDRAATMAA_Royalty_Statement_${month || 'All_Time'}.csv`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1103,7 +1103,7 @@ export const FinancialPage: React.FC = () => {
                 <div className="p-4 rounded-xl bg-blue-950/30 border border-blue-900/60 flex items-start gap-3">
                   <Info className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
                   <div className="text-[11px] text-slate-300 leading-relaxed">
-                    <strong className="text-white">Store Payout Rates:</strong> Streaming rates vary based on subscriber territory (Tier 1 vs. India domestic), premium vs. ad-supported free tiers, and currency exchange rates. Rudraatma Music settles 100% of the raw provider calculation directly to your wallet.
+                    <strong className="text-white">Store Payout Rates:</strong> Streaming rates vary based on subscriber territory (Tier 1 vs. India domestic), premium vs. ad-supported free tiers, and currency exchange rates. RUDRAATMAA Music Distribution settles 100% of the raw provider calculation directly to your wallet.
                   </div>
                 </div>
               </div>

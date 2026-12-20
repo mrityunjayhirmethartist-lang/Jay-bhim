@@ -39,7 +39,6 @@ import { registerYoutubeRoutes } from './server/youtube';
 import { saveUploadedMedia, getStoredMedia, getStorageProviderName } from './server/storage';
 import {
   registerSuperAdminRoutes,
-  bootstrapSuperAdmin,
   DEFAULT_PLATFORM_SETTINGS,
   PlatformSettings
 } from './server/superAdmin';
@@ -119,9 +118,19 @@ app.set('trust proxy', 1); // Required behind Render / Netlify reverse proxies f
 const PORT = Number(process.env.PORT) || 3000;
 
 // ======================== CORS CONFIGURATION (NETLIFY + CUSTOM DOMAINS + LOCALHOST) ========================
+const extraAllowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter((o) => /^https:\/\//i.test(o));
+
 const configuredOrigins = [
   process.env.FRONTEND_URL,
   process.env.APP_URL,
+  process.env.ADMIN_LOGIN_URL,
+  ...extraAllowedOrigins,
+  'https://rudraatmamusicdistribution.online',
+  'https://www.rudraatmamusicdistribution.online',
+  'https://admin.rudraatmamusicdistribution.online',
   'https://rudraatmamusic.netlify.app',
   'https://rudraatma-music.netlify.app',
   'https://rudraatmamusic.com',
@@ -351,7 +360,7 @@ const artworkUpload = multer({
 });
 
 // ======================== COMPANY TRANSACTIONAL EMAIL CONFIGURATION ========================
-export const OFFICIAL_SENDER_EMAIL = 'noreply@rudraatmamusic.com';
+export const OFFICIAL_SENDER_EMAIL = 'no-reply@rudraatmamusicdistribution.online';
 
 // Email delivery helper via Google Apps Script MailApp Web App (server-to-server HTTPS POST)
 async function sendEmailOtp(
@@ -1044,7 +1053,7 @@ if (process.env.NODE_ENV !== 'production') {
       updatedAt: '2026-03-25',
       messages: [
         { sender: 'Aarav Mehta', text: 'Hello, I wanted to verify the generated ISRCs for tracks 2 and 3 on Urban Monsoon EP.', time: '2026-03-24 10:14' },
-        { sender: 'Rudraatma Support', text: 'Confirmed! The ISRCs have been assigned and locked for metadata delivery.', time: '2026-03-25 11:30' }
+        { sender: 'RUDRAATMAA Support', text: 'Confirmed! The ISRCs have been assigned and locked for metadata delivery.', time: '2026-03-25 11:30' }
       ]
     }
   ],
@@ -1688,7 +1697,7 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
   // Block suspended or terminated accounts
   if (user.accountStatus === 'suspended') {
     return res.status(403).json({
-      error: `Your account has been suspended by Rudraatma Music Administration.${user.statusReason ? ` Reason: ${user.statusReason}` : ''}`
+      error: `Your account has been suspended by RUDRAATMAA Music Distribution Administration.${user.statusReason ? ` Reason: ${user.statusReason}` : ''}`
     });
   }
   if (user.accountStatus === 'terminated') {
@@ -1719,39 +1728,9 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
   // Password is correct! Clear failed password attempts
   failedLoginAttempts.delete(normalizedEmail);
 
-  // SUPER_ADMIN direct login (verified role + configured SUPER_ADMIN_EMAIL check when set)
-  if (user.role === 'SUPER_ADMIN') {
-    const configuredSuperAdmin = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
-    if (configuredSuperAdmin && user.email.trim().toLowerCase() !== configuredSuperAdmin) {
-      return res.status(403).json({
-        error: 'This account is not authorized for Super Admin access.'
-      });
-    }
-    const sessionRecord = createEphemeralSession(user.id, 'sa_sess_');
-    const sessionToken = sessionRecord.token;
-    sessions.set(sessionToken, sessionRecord);
-    recordAdminSessionMeta(sessionToken, user, req.ip);
-    await recordAudit(
-      user.email,
-      'SUPER_ADMIN',
-      'SUPER_ADMIN_LOGIN',
-      'session',
-      user.id,
-      `Super Admin authenticated directly via /api/auth/login (no email OTP/2FA).`
-    );
-    return res.json({
-      success: true,
-      requiresOtp: false,
-      redirectTo: '/super-admin',
-      token: sessionToken,
-      user: {
-        id: user.id,
-        fullName: user.fullName,
-        email: user.email,
-        country: user.country,
-        role: user.role,
-        selectedPlanId: user.selectedPlanId
-      }
+  if (String(user.role || '').trim().toUpperCase() === 'SUPER_ADMIN') {
+    return res.status(403).json({
+      error: 'Super Admin accounts must sign in using the dedicated Admin Login page.'
     });
   }
 
@@ -1837,21 +1816,19 @@ async function verifyLoginOtpInternal(_req: express.Request, res: express.Respon
   if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
     return res.status(403).json({ error: user.statusReason || `Your account is ${user.accountStatus}.` });
   }
-  const configuredSuperAdmin = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
-  if (user.role === 'SUPER_ADMIN' && configuredSuperAdmin && user.email.trim().toLowerCase() !== configuredSuperAdmin) {
-    return res.status(403).json({ error: 'This account is not authorized for Super Admin access.' });
+  if (String(user.role || '').trim().toUpperCase() === 'SUPER_ADMIN') {
+    return res.status(403).json({ error: 'Super Admin accounts must sign in using the dedicated Admin Login page.' });
   }
 
   // Issue ephemeral authenticated session token (not persisted permanently)
-  const isSuperAdmin = user.role === 'SUPER_ADMIN';
-  const sessionRecord = createEphemeralSession(user.id, isSuperAdmin ? 'sa_sess_' : 'sess_');
+  const sessionRecord = createEphemeralSession(user.id, 'sess_');
   const sessionToken = sessionRecord.token;
   sessions.set(sessionToken, sessionRecord);
 
   return res.json({
     success: true,
     message: 'Login verified successfully. Welcome back!',
-    redirectTo: isSuperAdmin ? '/super-admin' : '/dashboard',
+    redirectTo: '/dashboard',
     token: sessionToken,
     user: {
       id: user.id,
@@ -2758,7 +2735,7 @@ app.get('/api/razorpay/config', (_req, res) => {
     isConfigured,
     isLive,
     mode: isLive ? 'live' : 'test',
-    companyName: 'Rudraatma Music',
+    companyName: 'RUDRAATMAA Music Distribution',
     themeColor: '#2563eb'
   });
 });
@@ -4034,7 +4011,7 @@ app.post('/api/dashboard/smart-links', async (req, res) => {
     coverUrl: coverUrl || 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&auto=format&fit=crop&q=80',
     previewAudioUrl: previewAudioUrl || '',
     releaseDate: releaseDate || new Date().toISOString().split('T')[0],
-    description: description || 'Official release distributed by Rudraatma Music. Stream on your favorite digital platform below.',
+    description: description || 'Official release distributed by RUDRAATMAA Music Distribution. Stream on your favorite digital platform below.',
     genre: genre || 'Independent Master',
     createdAt: new Date().toISOString().split('T')[0],
     stores: stores || {}
@@ -4295,7 +4272,7 @@ app.get('/api/dashboard/royalties/export', async (req, res) => {
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="Rudraatma_Royalty_Summary_${safeScopeSlug}.pdf"`
+        `attachment; filename="RUDRAATMAA_Royalty_Summary_${safeScopeSlug}.pdf"`
       );
       return res.send(pdfBuffer);
     } catch (err: any) {
@@ -4307,7 +4284,7 @@ app.get('/api/dashboard/royalties/export', async (req, res) => {
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader(
     'Content-Disposition',
-    `attachment; filename="Rudraatma_Royalty_Statement_${safeScopeSlug}.csv"`
+    `attachment; filename="RUDRAATMAA_Royalty_Statement_${safeScopeSlug}.csv"`
   );
   return res.send(csvContent);
 });
@@ -4420,7 +4397,7 @@ app.get('/api/dashboard/royalties/forecast/export', (req, res) => {
     const csvContent = [headers.join(','), ...rows.map((row: (string | undefined)[]) => row.map(val => `"${val || ''}"`).join(','))].join('\n');
 
     res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', `attachment; filename="Rudraatma_ML_Royalty_Forecast_${forecast.quarterLabel.replace(/[^a-zA-Z0-9_-]/g, '_')}.csv"`);
+    res.setHeader('Content-Disposition', `attachment; filename="RUDRAATMAA_ML_Royalty_Forecast_${forecast.quarterLabel.replace(/[^a-zA-Z0-9_-]/g, '_')}.csv"`);
     return res.send(csvContent);
   } catch (err: any) {
     return res.status(500).json({ error: err.message || 'Failed to export forecast CSV.' });
@@ -4472,7 +4449,7 @@ app.post('/api/contact', (req, res) => {
   return res.json({
     success: true,
     ticketNumber: `RAD-${Date.now().toString().slice(-6)}`,
-    message: 'Thank you for contacting Rudraatma Music. Our artist relations desk will review your inquiry and respond within 24 to 48 business hours.'
+    message: 'Thank you for contacting RUDRAATMAA Music Distribution. Our artist relations desk will review your inquiry and respond within 24 to 48 business hours.'
   });
 });
 
@@ -4493,7 +4470,7 @@ app.post('/api/feedback', (req, res) => {
 
   return res.json({
     success: true,
-    message: 'Thank you for your feedback! The Rudraatma Music team directly reviews all suggestions to enhance our artist tools.'
+    message: 'Thank you for your feedback! The RUDRAATMAA Music Distribution team directly reviews all suggestions to enhance our artist tools.'
   });
 });
 
@@ -4952,9 +4929,9 @@ function generateUserSheetData(user: StoredUser, dashboard: UserDashboardData) {
     {
       range: 'Overview!A1:D14',
       values: [
-        ['RUDRAATMA MUSIC – ARTIST CATALOG & REVENUE MASTER'],
+        ['RUDRAATMAA MUSIC DISTRIBUTION – ARTIST CATALOG & REVENUE MASTER'],
         ['Account Holder:', user.fullName, 'Account Email:', user.email],
-        ['Portal Synchronized:', new Date().toLocaleString(), 'Platform:', 'Rudraatma Music Distribution'],
+        ['Portal Synchronized:', new Date().toLocaleString(), 'Platform:', 'RUDRAATMAA Music Distribution'],
         [],
         ['SUMMARY METRICS', 'CURRENT VALUE', 'STATUS / NOTES'],
         ['Active Artists & Performers', String(artists.length), 'Registered under account'],
@@ -5152,7 +5129,7 @@ app.post('/api/sheets/create', async (req, res) => {
   if (!conn) return res.status(400).json({ error: 'Google Sheets is not connected.' });
 
   const { title, type } = req.body;
-  const spreadSheetTitle = title && title.trim() ? title.trim() : `Rudraatma Music – Master Catalog & Royalties (${user.fullName})`;
+  const spreadSheetTitle = title && title.trim() ? title.trim() : `RUDRAATMAA Music Distribution – Master Catalog & Royalties (${user.fullName})`;
 
   try {
     const isMasterCatalog = type !== 'blank';
@@ -5480,7 +5457,7 @@ app.get('/api/sheets/:spreadsheetId/export', async (req, res) => {
         headers: { Authorization: `Bearer ${conn.accessToken}` }
       }
     );
-    let title = 'Rudraatma_Music_Report';
+    let title = 'RUDRAATMAA_Music_Distribution_Report';
     if (metaRes.ok) {
       const meta = await metaRes.json();
       if (meta.properties?.title) title = meta.properties.title.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -5936,7 +5913,6 @@ app.get('/robots.txt', (_req, res) => {
 async function startServer() {
   await initDatabase();
   await hydrateFromDatabase();
-  await bootstrapSuperAdmin({ users, dbUpsertUser });
   logEmailStartupDiagnostics();
 
   const isProduction = process.env.NODE_ENV === 'production';
@@ -5968,7 +5944,7 @@ async function startServer() {
       return res.json({
         status: 'ok',
         service: 'rudraatma-music-api',
-        message: 'Rudraatma Music Distribution API Server. Frontend is hosted separately on Netlify.',
+        message: 'RUDRAATMAA Music Distribution API Server.',
         health: '/api/health'
       });
     });

@@ -1,5 +1,5 @@
 /**
- * Rudraatma Music Distribution - Google Apps Script Transactional Email Relay
+ * RUDRAATMAA Music Distribution - Google Apps Script Transactional Email Relay
  *
  * Deployment configuration:
  * 1. Set Script Property `GOOGLE_SCRIPT_SECRET` in Apps Script
@@ -87,14 +87,14 @@ function doPost(e) {
         : typeof data.supportEmail === 'string'
           ? data.supportEmail.trim()
           : '';
-    var replyTo = isValidRecipientEmail_(rawReplyTo) ? rawReplyTo : 'rudraatmamusic@gmail.com';
+    var replyTo = isValidRecipientEmail_(rawReplyTo) ? rawReplyTo : 'rudraatmaa@gmail.com';
 
     MailApp.sendEmail({
       to: recipient,
       subject: subject,
       body: textBody,
       htmlBody: htmlBody,
-      name: 'Rudraatma Music Distribution',
+      name: 'RUDRAATMAA Music Distribution',
       replyTo: replyTo
     });
 

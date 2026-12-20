@@ -89,7 +89,7 @@ export const SeoLandingPage: React.FC<SeoLandingPageProps> = ({ config }) => {
         <section className="py-14 border-b border-slate-900 bg-[#060912]">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <h2 className="text-xl sm:text-2xl font-bold text-white font-display mb-8">
-              Key Capabilities with RUDRAATMA Music Distribution
+              Key Capabilities with RUDRAATMAA Music Distribution
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
               {config.highlights.map((item, idx) => (
@@ -231,7 +231,7 @@ export const SeoLandingPage: React.FC<SeoLandingPageProps> = ({ config }) => {
               <span>Related Distribution Resources</span>
             </div>
             <h2 className="text-xl font-bold text-white font-display mb-6">
-              Explore More from RUDRAATMA Music Distribution
+              Explore More from RUDRAATMAA Music Distribution
             </h2>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {config.relatedLinks.map((link) => (

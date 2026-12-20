@@ -82,11 +82,20 @@ export function buildClearSessionCookieHeader(c: Context<AppHonoEnv>): string {
   return attrs.join('; ');
 }
 
+export function isSuperAdminRole(role: unknown): boolean {
+  return String(role || '').trim().toUpperCase() === 'SUPER_ADMIN';
+}
+
 export function isConfiguredSuperAdmin(user: StoredUser, env: WorkerEnv): boolean {
-  if (user.role !== 'SUPER_ADMIN') return false;
+  if (!isSuperAdminRole(user.role)) return false;
+  if (!user.isActive || user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
+    return false;
+  }
   const configuredEmail = (env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
-  if (!configuredEmail) return false;
-  return user.email.trim().toLowerCase() === configuredEmail;
+  if (configuredEmail) {
+    return user.email.trim().toLowerCase() === configuredEmail;
+  }
+  return true;
 }
 
 export async function resolveAuthenticatedSession(
@@ -147,7 +156,7 @@ export const requireAdmin: MiddlewareHandler<AppHonoEnv> = async (c, next) => {
   if (!user) {
     return c.json({ error: 'Authentication required.' }, 401);
   }
-  if (user.role !== 'admin' && !isConfiguredSuperAdmin(user, c.env)) {
+  if (String(user.role || '').trim().toLowerCase() !== 'admin' && !isConfiguredSuperAdmin(user, c.env)) {
     return c.json({ error: 'Forbidden: Administrator role required.' }, 403);
   }
   await next();

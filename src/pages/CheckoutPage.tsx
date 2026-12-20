@@ -99,7 +99,7 @@ export const CheckoutPage: React.FC = () => {
           isConfigured: false,
           isLive: false,
           mode: 'test',
-          companyName: 'Rudraatma Music'
+          companyName: 'RUDRAATMAA Music Distribution'
         });
       });
   }, []);
@@ -234,7 +234,7 @@ export const CheckoutPage: React.FC = () => {
           key: orderData.keyId,
           amount: orderData.amountPaise,
           currency: orderData.currency || 'INR',
-          name: 'Rudraatma Music',
+          name: 'RUDRAATMAA Music Distribution',
           description: `${selectedPlan.name} – ${selectedPlan.type === 'one-time' ? 'One-time Release' : 'Music Distribution'}`,
           image: '/assets/aistudio/1797715536149_029539ef.png',
           order_id: orderData.orderId,
@@ -632,7 +632,7 @@ export const CheckoutPage: React.FC = () => {
                             className="mt-0.5 rounded border-slate-700 bg-slate-900 text-blue-600 focus:ring-blue-500 h-4 w-4"
                           />
                           <span className="text-xs text-slate-200 select-none">
-                            I authorize Rudraatma Music to charge ₹{selectedPlan.priceINR} {selectedPlan.billingText} to my selected payment method until cancelled.
+                            I authorize RUDRAATMAA Music Distribution to charge ₹{selectedPlan.priceINR} {selectedPlan.billingText} to my selected payment method until cancelled.
                           </span>
                         </label>
                       </div>
@@ -731,7 +731,7 @@ export const CheckoutPage: React.FC = () => {
                     </div>
 
                     <div className="text-[10px] text-slate-400 leading-relaxed text-center">
-                      Payment processing is protected by Razorpay 256-bit SSL encryption. Card credentials are never stored on Rudraatma Music servers.
+                      Payment processing is protected by Razorpay 256-bit SSL encryption. Card credentials are never stored on RUDRAATMAA Music Distribution servers.
                     </div>
                   </div>
                 </div>

@@ -5,11 +5,19 @@ import { dbCheckIpRateLimit } from '../db/neon';
 export function isOriginAllowed(origin: string | undefined, env: WorkerEnv): boolean {
   if (!origin) return true;
   const cleanOrigin = origin.trim().replace(/\/+$/, '');
+  const extraOrigins = (env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter((o) => /^https:\/\//i.test(o));
+
   const configuredOrigins = [
     env.FRONTEND_URL,
     env.APP_URL,
+    env.ADMIN_LOGIN_URL,
+    ...extraOrigins,
     'https://rudraatmamusicdistribution.online',
-    'https://www.rudraatmamusicdistribution.online'
+    'https://www.rudraatmamusicdistribution.online',
+    'https://admin.rudraatmamusicdistribution.online'
   ]
     .filter((o): o is string => Boolean(o && o.trim()))
     .map((o) => o.trim().replace(/\/+$/, ''));

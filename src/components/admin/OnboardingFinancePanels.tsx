@@ -452,7 +452,7 @@ export const ArtistOnboardingPanel: React.FC<
                     targetType: 'artist_profile',
                     targetId: target.userId,
                     title: `Approve Artist Profile · ${target.email}`,
-                    explanation: `Approves ${target.email} as a verified Rudraatma Music artist and checks eligibility for First-10 Free Plan.`,
+                    explanation: `Approves ${target.email} as a verified RUDRAATMAA Music Distribution artist and checks eligibility for First-10 Free Plan.`,
                     consequences:
                       'Unlocks Artist Profile approval; if slots remain (<10) and artist is verified & unpaid, grants 1 month free access.',
                     proposedChanges: { userId: target.userId, status: 'Approved' },
@@ -975,7 +975,7 @@ export const InfrastructurePanel: React.FC<{
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `rudraatma_backup_${new Date().toISOString().split('T')[0]}.json`;
+      a.download = `rudraatmaa_backup_${new Date().toISOString().split('T')[0]}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();

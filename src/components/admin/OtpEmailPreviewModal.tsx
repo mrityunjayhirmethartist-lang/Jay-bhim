@@ -41,7 +41,7 @@ export const OtpEmailPreviewModal: React.FC<OtpEmailPreviewModalProps> = ({
 }) => {
   const [purpose, setPurpose] = useState<'signup' | 'login' | 'reset'>('signup');
   const [dummyOtp, setDummyOtp] = useState('482917');
-  const [recipientEmail, setRecipientEmail] = useState('artist.preview@rudraatmamusic.com');
+  const [recipientEmail, setRecipientEmail] = useState('artist.preview@rudraatmamusicdistribution.online');
   const [viewMode, setViewMode] = useState<'html' | 'text' | 'source'>('html');
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [loading, setLoading] = useState(false);
@@ -188,7 +188,7 @@ export const OtpEmailPreviewModal: React.FC<OtpEmailPreviewModalProps> = ({
               type="email"
               value={recipientEmail}
               onChange={(e) => setRecipientEmail(e.target.value)}
-              placeholder="artist.preview@rudraatmamusic.com"
+              placeholder="artist.preview@rudraatmamusicdistribution.online"
               className="w-full h-10 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-slate-200 focus:outline-none focus:border-[#d4af37]/60"
             />
           </div>
@@ -212,7 +212,7 @@ export const OtpEmailPreviewModal: React.FC<OtpEmailPreviewModalProps> = ({
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-slate-400">Subject:</span>
               <span className="font-semibold text-white">
-                {preview?.subject || 'Your Rudraatma Music Verification Code'}
+                {preview?.subject || 'Your RUDRAATMAA Music Distribution Verification Code'}
               </span>
               {preview?.subject && (
                 <button
@@ -226,7 +226,7 @@ export const OtpEmailPreviewModal: React.FC<OtpEmailPreviewModalProps> = ({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 tabular-nums">
-              <span>From: {preview?.senderEmail || 'rudraatmamusic@gmail.com'}</span>
+              <span>From: {preview?.senderEmail || 'no-reply@rudraatmamusicdistribution.online'}</span>
               <span>To: {preview?.recipientEmail || recipientEmail}</span>
               <span>Valid: {preview?.expiryMinutes ?? 10} min</span>
             </div>
@@ -312,7 +312,7 @@ export const OtpEmailPreviewModal: React.FC<OtpEmailPreviewModalProps> = ({
                 }`}
               >
                 <iframe
-                  title="Rudraatma OTP HTML Email Preview"
+                  title="RUDRAATMAA Music Distribution OTP HTML Email Preview"
                   srcDoc={preview.htmlBody}
                   sandbox=""
                   className="w-full h-[640px] border-0 bg-[#07070a]"

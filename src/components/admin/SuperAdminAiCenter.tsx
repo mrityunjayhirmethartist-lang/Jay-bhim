@@ -138,7 +138,7 @@ export const SuperAdminAiReviewCenter: React.FC<Props> = ({
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `Rudraatma_Compliance_Report_${releaseId}.json`;
+      a.download = `RUDRAATMAA_Compliance_Report_${releaseId}.json`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err: any) {
@@ -688,7 +688,7 @@ export const SuperAdminAiSettings: React.FC<Props> = ({
     { key: 'geminiAnalysisEnabled', label: 'Gemini Metadata & Compliance Analysis', desc: 'Analyze lyrics, metadata, rights, and artwork' },
     { key: 'audioFingerprintingEnabled', label: 'Chromaprint Audio Fingerprinting', desc: 'Generate audio fingerprints via fpcalc' },
     { key: 'acoustIdMatchingEnabled', label: 'AcoustID Reference Matching', desc: 'Query official AcoustID database for existing recordings' },
-    { key: 'duplicateDetectionEnabled', label: 'Internal Duplicate Detection', desc: 'Detect duplicate audio hashes, ISRC, and UPC in Rudraatma' },
+    { key: 'duplicateDetectionEnabled', label: 'Internal Duplicate Detection', desc: 'Detect duplicate audio hashes, ISRC, and UPC in RUDRAATMAA Music Distribution' },
     { key: 'artworkReviewEnabled', label: 'Artwork Compliance Review', desc: 'Inspect cover art for policy compliance' },
     { key: 'metadataReviewEnabled', label: 'Metadata Validation', desc: 'Validate credits, explicit tags, and missing fields' },
     { key: 'autoApprovalEnabled', label: 'AI Auto-Approval (Disabled by Policy)', desc: 'Must remain OFF so Owner Approval is strictly enforced' },

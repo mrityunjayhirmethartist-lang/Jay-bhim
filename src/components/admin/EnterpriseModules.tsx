@@ -59,7 +59,7 @@ export const WelcomeOverviewBanner: React.FC<{
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/[0.08] pb-4">
         <div className="space-y-1">
           <p className="text-xs font-semibold text-[#d4af37]">
-            Rudraatma Music · Executive Overview
+            RUDRAATMAA Music Distribution · Executive Overview
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
             Welcome, Super Admin

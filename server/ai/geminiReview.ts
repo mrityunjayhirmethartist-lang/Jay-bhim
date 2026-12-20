@@ -151,7 +151,7 @@ export async function runGeminiComplianceReview(params: {
     lyricsExcerpt: (lyricsText || release.lyrics || '').slice(0, 4000)
   };
 
-  const prompt = `You are a Senior Music Distribution Compliance Analyst for Rudraatma Music Distribution.
+  const prompt = `You are a Senior Music Distribution Compliance Analyst for RUDRAATMAA Music Distribution.
 Analyze the following music release submission, lyrics, rights declarations, artwork (if attached), and ACTUAL audio fingerprint matching evidence.
 
 STRICT RULES:

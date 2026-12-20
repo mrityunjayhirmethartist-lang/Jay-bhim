@@ -37,7 +37,7 @@ import { SmartLandingPage } from './pages/SmartLandingPage';
 import { GoogleDrivePage } from './pages/dashboard/GoogleDrivePage';
 import { GoogleSheetsPage } from './pages/dashboard/GoogleSheetsPage';
 import { GmailPage } from './pages/dashboard/GmailPage';
-import { SuperAdminSetupPage } from './pages/SuperAdminSetupPage';
+import { SuperAdminLoginPage } from './pages/SuperAdminLoginPage';
 import { SuperAdminDashboardPage } from './pages/SuperAdminDashboardPage';
 import { SeoHead } from './components/common/SeoHead';
 import { SeoLandingPage } from './pages/SeoLandingPage';
@@ -62,7 +62,7 @@ const RouteRenderer: React.FC = () => {
   if (loading) {
     return (
       <div className="min-h-screen bg-[#070b14] flex items-center justify-center text-xs font-mono text-slate-500">
-        Loading Rudraatma Music...
+        Loading RUDRAATMAA Music Distribution...
       </div>
     );
   }
@@ -93,26 +93,22 @@ const RouteRenderer: React.FC = () => {
     return <DashboardOverviewPage />;
   }
 
-  // Super Admin Routes (strictly isolated to SUPER_ADMIN role; ONE common login page at /login)
-  if (path === '/setup/super-admin') {
-    return <SuperAdminSetupPage />;
-  }
-
-  if (path === '/super-admin/login') {
-    if (user && token && user.role === 'SUPER_ADMIN') {
+  // Dedicated Super Admin Login Portal (Admin Email + Password only; strictly separated from Artist /login)
+  if (path === '/super-admin/login' || path === '/admin/login') {
+    if (user && token && String(user.role || '').toUpperCase() === 'SUPER_ADMIN') {
       return <Redirect to="/super-admin" />;
     }
-    if (user && token && user.role !== 'SUPER_ADMIN') {
+    if (user && token && String(user.role || '').toUpperCase() !== 'SUPER_ADMIN') {
       return <Redirect to="/dashboard" />;
     }
-    return <Redirect to="/login" />;
+    return <SuperAdminLoginPage />;
   }
 
   if (path === '/super-admin' || path.startsWith('/super-admin/')) {
     if (!user || !token) {
-      return <Redirect to="/login" />;
+      return <Redirect to="/super-admin/login" />;
     }
-    if (user.role !== 'SUPER_ADMIN') {
+    if (String(user.role || '').toUpperCase() !== 'SUPER_ADMIN') {
       return <Redirect to="/dashboard" />;
     }
     return <SuperAdminDashboardPage />;
@@ -120,8 +116,8 @@ const RouteRenderer: React.FC = () => {
 
   // Admin Routes
   if (path === '/admin' || path.startsWith('/admin/')) {
-    if (!user || !token || (user.role !== 'admin' && user.role !== 'SUPER_ADMIN')) {
-      return <Redirect to={`/login?redirect=${encodeURIComponent(path)}`} />;
+    if (!user || !token || (user.role !== 'admin' && String(user.role || '').toUpperCase() !== 'SUPER_ADMIN')) {
+      return <Redirect to="/super-admin/login" />;
     }
     return <AdminDashboardPage />;
   }

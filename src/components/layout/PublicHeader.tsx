@@ -68,7 +68,7 @@ export const PublicHeader: React.FC = () => {
             <button
               onClick={() => handleNav('/')}
               className="flex items-center gap-2.5 text-left group focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded-lg p-1"
-              aria-label="Rudraatma Music Home"
+              aria-label="RUDRAATMAA Music Distribution Home"
             >
               <BrandLogo size="md" />
             </button>
@@ -209,10 +209,10 @@ export const PublicHeader: React.FC = () => {
             <div className="pt-6 border-t border-slate-800 text-xs text-slate-400">
               <div className="flex items-center justify-between mb-2">
                 <span>Verified Support</span>
-                <span className="text-slate-300 font-mono">support@rudraatmamusic.com</span>
+                <span className="text-slate-300 font-mono">rudraatmaa@gmail.com</span>
               </div>
               <div className="text-[11px] text-slate-400">
-                © 2026 Rudraatma Music. All Rights Reserved.
+                © 2026 RUDRAATMAA Music Distribution. All Rights Reserved.
               </div>
             </div>
           </div>

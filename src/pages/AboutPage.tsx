@@ -21,16 +21,16 @@ export const AboutPage: React.FC = () => {
                 About Us
               </span>
               <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white font-display">
-                Welcome to Rudra Atma Music
+                Welcome to RUDRAATMAA Music Distribution
               </h1>
               <p className="text-base text-slate-300 leading-relaxed">
-                Rudra Atma Music is an independent music-focused platform dedicated to music lovers and audiences who enjoy discovering and exploring music.
+                RUDRAATMAA Music Distribution is an independent music-focused platform dedicated to music lovers and audiences who enjoy discovering and exploring music.
               </p>
               <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
                 Our goal is to provide visitors with a simple, informative, and user-friendly experience while sharing music-related content and updates.
               </p>
               <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-                We believe music connects people, emotions, and cultures. Through Rudra Atma Music, we aim to build a platform where visitors can explore music and stay connected with musical content.
+                We believe music connects people, emotions, and cultures. Through RUDRAATMAA Music Distribution, we aim to build a platform where visitors can explore music and stay connected with musical content.
               </p>
             </div>
           </div>
@@ -55,7 +55,7 @@ export const AboutPage: React.FC = () => {
                     Music Distribution
                   </h2>
                   <p>
-                    Rudra Atma Music manages its music distribution activities. Information about individual releases, artists, and distribution arrangements should be verified through the relevant release details.
+                    RUDRAATMAA Music Distribution manages its music distribution activities. Information about individual releases, artists, and distribution arrangements should be verified through the relevant release details.
                   </p>
                 </div>
 
@@ -90,13 +90,13 @@ export const AboutPage: React.FC = () => {
                     <Mail className="w-4 h-4 text-blue-400 shrink-0" />
                     <span className="text-slate-400">Email:</span>
                     <a
-                      href="mailto:rudraatmamusic@gmail.com"
+                      href="mailto:rudraatmaa@gmail.com"
                       className="text-white font-medium hover:text-blue-400 transition-colors"
                     >
-                      rudraatmamusic@gmail.com
+                      rudraatmaa@gmail.com
                     </a>
                   </div>
-                  <p className="pt-2 text-slate-300">Thank you for visiting Rudra Atma Music.</p>
+                  <p className="pt-2 text-slate-300">Thank you for visiting RUDRAATMAA Music Distribution.</p>
                 </div>
               </div>
 
@@ -104,7 +104,7 @@ export const AboutPage: React.FC = () => {
                 <div className="rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 shadow-xl">
                   <img
                     src={labVisualPath}
-                    alt="Music Producer Audio Lab Workstation at Rudra Atma Music"
+                    alt="Music Producer Audio Lab Workstation at RUDRAATMAA Music Distribution"
                     width={800}
                     height={600}
                     loading="lazy"
@@ -113,7 +113,7 @@ export const AboutPage: React.FC = () => {
                     referrerPolicy="no-referrer"
                   />
                   <div className="p-5 bg-[#090e1a] border-t border-slate-800 text-xs">
-                    <span className="font-bold text-white font-display">Rudra Atma Music</span>
+                    <span className="font-bold text-white font-display">RUDRAATMAA Music Distribution</span>
                     <p className="text-slate-400 mt-1">
                       Independent music discovery, distribution updates, and transparent visitor support.
                     </p>
@@ -128,7 +128,7 @@ export const AboutPage: React.FC = () => {
         <section className="py-14 border-t border-slate-900 bg-[#060912]">
           <div className="max-w-3xl mx-auto px-4 text-center space-y-4">
             <h2 className="text-2xl font-bold text-white font-display">
-              Explore Rudra Atma Music
+              Explore RUDRAATMAA Music Distribution
             </h2>
             <p className="text-xs text-slate-300">
               Browse our music distribution services, transparent pricing, and contact options.

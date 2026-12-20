@@ -91,7 +91,7 @@ export interface AiAutomationSettings {
 
 export const DEFAULT_AI_AUTOMATION_SETTINGS: AiAutomationSettings = {
   general: {
-    brandName: 'Rudraatma Music Distribution',
+    brandName: 'RUDRAATMAA Music Distribution',
     supportEmail: OFFICIAL_COMPANY_EMAIL,
     defaultLanguage: 'English',
     timezone: 'Asia/Kolkata'
@@ -800,7 +800,7 @@ function classifyTicketDeterministically(params: {
   const tone = automationSettings.aiBehaviour.responseTone;
   const greeting = tone === 'concise' ? 'Hello,' : tone === 'warm' ? 'Namaste & Warm Greetings,' : 'Namaste,';
 
-  let guidanceBody = `Thank you for contacting Rudraatma Music Distribution regarding "${params.subject}".`;
+  let guidanceBody = `Thank you for contacting RUDRAATMAA Music Distribution regarding "${params.subject}".`;
   if (combined.includes('isrc') || combined.includes('upc') || combined.includes('metadata')) {
     guidanceBody +=
       ' Our catalog operations team generates UPC/ISRC identifiers automatically during release approval, or you can enter your existing valid codes inside the Release Builder metadata editor.';
@@ -815,7 +815,7 @@ function classifyTicketDeterministically(params: {
       ' Our distribution desk has received your ticket details and is verifying your request so we can provide an accurate update promptly.';
   }
 
-  const draftReply = `${greeting}\n\n${guidanceBody}\n\nBest Regards,\nRudraatma Music Support Desk`;
+  const draftReply = `${greeting}\n\n${guidanceBody}\n\nBest Regards,\nRUDRAATMAA Music Distribution Support Desk`;
 
   return { urgency, shouldEscalate, escalationReason, confidence, draftReply };
 }
@@ -895,7 +895,7 @@ export async function processSupportTicketWithAi(
     try {
       const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
       const activeModel = automationSettings.aiBehaviour.activeModel || 'gemini-2.5-flash';
-      const prompt = `You are Rudra AI Support Triage for Rudraatma Music Distribution.
+      const prompt = `You are Rudra AI Support Triage for RUDRAATMAA Music Distribution.
 Analyze the support ticket below and return ONLY valid JSON with keys:
 { "category": string, "urgency": "Low"|"Medium"|"High"|"Urgent", "shouldEscalate": boolean, "escalationReason": string, "confidence": number, "draftReply": string }.
 Tone: ${automationSettings.aiBehaviour.responseTone}.
@@ -1383,7 +1383,7 @@ export function registerAiAutomationRoutes(app: express.Express, deps: AiAutomat
     } = req.body || {};
 
     const rendered = buildPromotionalEmailTemplate({
-      subject: String(subject || 'Rudraatma Music Distribution Announcement'),
+      subject: String(subject || 'RUDRAATMAA Music Distribution Announcement'),
       headline: String(headline || subject || 'Exciting Platform Update'),
       preheader: preheader ? String(preheader) : undefined,
       categoryLabel: String(categoryLabel || 'ANNOUNCEMENT & OFFERS'),
@@ -1445,11 +1445,11 @@ export function registerAiAutomationRoutes(app: express.Express, deps: AiAutomat
     const cleanTopic = String(topic || 'New Music Distribution Features & Royalty Tools').trim();
 
     let draft = {
-      subject: `${cleanTopic} — Rudraatma Music Distribution`,
+      subject: `${cleanTopic} — RUDRAATMAA Music Distribution`,
       headline: cleanTopic,
-      preheader: 'Important update and opportunities for Rudraatma Music Distribution artists.',
+      preheader: 'Important update and opportunities for RUDRAATMAA Music Distribution artists.',
       categoryLabel: 'PLATFORM ANNOUNCEMENT',
-      bodyText: `We are excited to share our latest update: ${cleanTopic}.\n\nLog in to your Rudraatma artist dashboard to explore new distribution workflows, analytics, and priority release support tailored for independent artists and labels.`,
+      bodyText: `We are excited to share our latest update: ${cleanTopic}.\n\nLog in to your RUDRAATMAA Music Distribution artist dashboard to explore new distribution workflows, analytics, and priority release support tailored for independent artists and labels.`,
       ctaLabel: 'Open Artist Dashboard',
       ctaUrl: `${OFFICIAL_WEBSITE_URL}/dashboard`
     };
@@ -1460,7 +1460,7 @@ export function registerAiAutomationRoutes(app: express.Express, deps: AiAutomat
         const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
         const resp = await ai.models.generateContent({
           model: automationSettings.aiBehaviour.activeModel || 'gemini-2.5-flash',
-          contents: `Create a high-trust promotional email draft for Rudraatma Music Distribution (segment: ${audienceSegment || 'all_eligible'}). Topic: ${cleanTopic}.
+          contents: `Create a high-trust promotional email draft for RUDRAATMAA Music Distribution (segment: ${audienceSegment || 'all_eligible'}). Topic: ${cleanTopic}.
 Return ONLY valid JSON: { "subject": string, "headline": string, "preheader": string, "categoryLabel": string, "bodyText": string, "ctaLabel": string }. Keep claims honest and relevant to music distribution.`
         });
         const raw = String(resp.text || '');
@@ -1749,7 +1749,7 @@ Return ONLY valid JSON: { "subject": string, "headline": string, "preheader": st
         .status(400)
         .type('text/html')
         .send(
-          '<!doctype html><html><body style="background:#07070a;color:#f8fafc;font-family:sans-serif;padding:40px;text-align:center;"><h2>Invalid or expired unsubscribe link</h2><p>You can update email preferences inside your Rudraatma dashboard.</p></body></html>'
+          '<!doctype html><html><body style="background:#07070a;color:#f8fafc;font-family:sans-serif;padding:40px;text-align:center;"><h2>Invalid or expired unsubscribe link</h2><p>You can update email preferences inside your RUDRAATMAA Music Distribution dashboard.</p></body></html>'
         );
     }
 
@@ -1771,7 +1771,7 @@ Return ONLY valid JSON: { "subject": string, "headline": string, "preheader": st
       .status(200)
       .type('text/html')
       .send(
-        `<!doctype html><html><body style="background:#07070a;color:#f8fafc;font-family:sans-serif;padding:40px;text-align:center;"><div style="max-width:500px;margin:auto;background:#0d0d12;border:1px solid #d4af37;border-radius:14px;padding:30px;"><h2 style="color:#facc15;margin-top:0;">Unsubscribed Successfully</h2><p>${user.email} has been opted out of Rudraatma Music Distribution promotional emails.</p><p style="color:#94a3b8;font-size:13px;">Essential security & OTP verification emails remain unaffected.</p></div></body></html>`
+        `<!doctype html><html><body style="background:#07070a;color:#f8fafc;font-family:sans-serif;padding:40px;text-align:center;"><div style="max-width:500px;margin:auto;background:#0d0d12;border:1px solid #d4af37;border-radius:14px;padding:30px;"><h2 style="color:#facc15;margin-top:0;">Unsubscribed Successfully</h2><p>${user.email} has been opted out of RUDRAATMAA Music Distribution promotional emails.</p><p style="color:#94a3b8;font-size:13px;">Essential security & OTP verification emails remain unaffected.</p></div></body></html>`
       );
   });
 
@@ -1839,7 +1839,7 @@ Return ONLY valid JSON: { "subject": string, "headline": string, "preheader": st
         }
         ticket.messages = ticket.messages || [];
         ticket.messages.push({
-          sender: 'Rudraatma Support (AI Draft Approved by Super Admin)',
+          sender: 'RUDRAATMAA Support (AI Draft Approved by Super Admin)',
           text: textToSend,
           time: new Date().toISOString().replace('T', ' ').slice(0, 16)
         });

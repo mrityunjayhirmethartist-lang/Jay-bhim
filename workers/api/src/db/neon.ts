@@ -24,7 +24,6 @@ import {
   DEFAULT_AI_SETTINGS,
   DEFAULT_PLATFORM_SETTINGS
 } from '../lib/catalog';
-import { hashPassword } from '../lib/crypto';
 
 export function resolveDatabaseUrl(env: WorkerEnv): string {
   return (env.DATABASE_URL || env.EXTERNAL_DATABASE_URL || '').trim();
@@ -139,13 +138,16 @@ export async function dbCheckSchemaReady(sql: SqlDriver): Promise<{
 // ==================== USERS ====================
 
 function mapUserRow(r: Record<string, any>): StoredUser {
+  const rawRole = String(r.role || 'artist').trim();
+  const normalizedRole: StoredUser['role'] =
+    rawRole.toUpperCase() === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : (rawRole as StoredUser['role']);
   return {
     id: r.id,
     email: r.email,
     fullName: r.full_name,
     country: r.country,
     passwordHash: r.password_hash,
-    role: r.role,
+    role: normalizedRole,
     isActive: Boolean(r.is_active),
     isTestUser: Boolean(r.is_test_user),
     accountStatus: r.account_status || 'active',
@@ -234,65 +236,62 @@ export async function dbDeleteUserByEmail(sql: SqlDriver, email: string): Promis
   await sql.query(`DELETE FROM users WHERE LOWER(email) = LOWER($1)`, [email.trim()]);
 }
 
-function isSupportedPasswordHashFormat(value: string): boolean {
-  return (
-    value.startsWith('pbkdf2_sha256$') ||
-    value.startsWith('$2a$') ||
-    value.startsWith('$2b$') ||
-    value.startsWith('$2y$') ||
-    /^[a-f0-9]{64}$/i.test(value)
+export async function dbHasActiveSuperAdmin(sql: SqlDriver, configuredEmail?: string): Promise<boolean> {
+  const cleanEmail = (configuredEmail || '').trim().toLowerCase();
+  if (cleanEmail) {
+    const user = await dbGetUserByEmail(sql, cleanEmail);
+    return Boolean(
+      user &&
+        String(user.role || '').trim().toUpperCase() === 'SUPER_ADMIN' &&
+        user.isActive &&
+        user.accountStatus !== 'suspended' &&
+        user.accountStatus !== 'terminated'
+    );
+  }
+  const res = await sql.query<{ has_sa: boolean }>(
+    `SELECT EXISTS(
+       SELECT 1 FROM users
+       WHERE UPPER(role) = 'SUPER_ADMIN'
+         AND is_active = TRUE
+         AND COALESCE(account_status, 'active') NOT IN ('suspended', 'terminated')
+     ) AS has_sa`
+  );
+  return Boolean(res.rows[0]?.has_sa);
+}
+
+export async function dbCreateAdminHandoff(
+  sql: SqlDriver,
+  userId: string,
+  codeHash: string,
+  now = Date.now(),
+  ttlMs = 60_000
+): Promise<void> {
+  const key = `sa_handoff:${codeHash}`;
+  await sql.query(
+    `INSERT INTO otp_codes (key, email, purpose, code_hash, expires_at, attempts, last_sent_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7)
+     ON CONFLICT (key) DO UPDATE SET
+       email = EXCLUDED.email,
+       code_hash = EXCLUDED.code_hash,
+       expires_at = EXCLUDED.expires_at,
+       attempts = EXCLUDED.attempts,
+       last_sent_at = EXCLUDED.last_sent_at`,
+    [key, userId, 'sa_handoff', codeHash, now + ttlMs, 0, now]
   );
 }
 
-export async function bootstrapSuperAdminIfNeeded(sql: SqlDriver, env: WorkerEnv): Promise<StoredUser | null> {
-  const saEmail = (env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
-  const saPassHash = (env.SUPER_ADMIN_PASSWORD_HASH || '').trim();
-  const saPass = (env.SUPER_ADMIN_PASSWORD || '').trim();
-  const saName = (env.SUPER_ADMIN_NAME || 'Rudraatma Super Admin').trim();
-  if (!saEmail) return null;
-
-  const validEnvHash = saPassHash && isSupportedPasswordHashFormat(saPassHash) ? saPassHash : '';
-  if (!validEnvHash && !saPass) return null;
-
-  const existing = await dbGetUserByEmail(sql, saEmail);
-  if (existing) {
-    let dirty = false;
-    if (existing.role !== 'SUPER_ADMIN') {
-      existing.role = 'SUPER_ADMIN';
-      dirty = true;
-    }
-    if (!existing.isActive) {
-      existing.isActive = true;
-      dirty = true;
-    }
-    if (existing.accountStatus !== 'active') {
-      existing.accountStatus = 'active';
-      dirty = true;
-    }
-    if (!existing.passwordHash) {
-      existing.passwordHash = validEnvHash || (await hashPassword(saPass));
-      dirty = true;
-    }
-    if (dirty) {
-      await dbUpsertUser(sql, existing);
-    }
-    return existing;
-  }
-
-  const passwordHash = validEnvHash || (await hashPassword(saPass));
-  const user: StoredUser = {
-    id: `usr_sa_${Date.now()}`,
-    fullName: saName,
-    email: saEmail,
-    country: 'India',
-    passwordHash,
-    role: 'SUPER_ADMIN',
-    isActive: true,
-    accountStatus: 'active',
-    createdAt: new Date().toISOString()
-  };
-  await dbUpsertUser(sql, user);
-  return user;
+export async function dbConsumeAdminHandoff(
+  sql: SqlDriver,
+  codeHash: string,
+  now = Date.now()
+): Promise<string | null> {
+  const key = `sa_handoff:${codeHash}`;
+  const res = await sql.query<{ email: string }>(
+    `DELETE FROM otp_codes WHERE key = $1 AND expires_at > $2 RETURNING email`,
+    [key, now]
+  );
+  const userId = res.rows[0]?.email;
+  return userId ? String(userId) : null;
 }
 
 // ==================== OTPs ====================

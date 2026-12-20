@@ -97,15 +97,15 @@ export const HomePage: React.FC = () => {
             <div className="lg:col-span-7 space-y-6">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-950/60 border border-blue-800/80 text-blue-400 text-xs font-mono font-medium">
                 <Disc3 className="w-3.5 h-3.5 animate-[spin_8s_linear_infinite]" />
-                <span>RUDRAATMA Music Distribution Platform</span>
+                <span>RUDRAATMAA Music Distribution Platform</span>
               </div>
 
               <h1 className="text-3xl sm:text-4xl md:text-5xl lg:text-5xl font-bold tracking-tight text-white font-display leading-[1.15] text-balance">
-                RUDRAATMA Music Distribution — Release, Manage &amp; Track Your Music.
+                RUDRAATMAA Music Distribution — Release, Manage &amp; Track Your Music.
               </h1>
 
               <p className="text-base sm:text-lg text-slate-300 leading-relaxed max-w-2xl">
-                Rudraatma Music empowers independent artists and Rudraatma Music Label catalogs to distribute releases worldwide, organize ISRC &amp; UPC assets, and track verified royalty reports from one place.
+                RUDRAATMAA Music Distribution empowers independent artists and record label catalogs to distribute releases worldwide, organize ISRC &amp; UPC assets, and track verified royalty reports from one place.
               </p>
 
               <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
@@ -148,7 +148,7 @@ export const HomePage: React.FC = () => {
               <div className="relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 shadow-2xl group">
                 <img
                   src={heroVisualPath}
-                  alt="RUDRAATMA Music Distribution Studio Console and Audio Mastering Interface"
+                  alt="RUDRAATMAA Music Distribution Studio Console and Audio Mastering Interface"
                   width={800}
                   height={600}
                   fetchPriority="high"
@@ -239,7 +239,7 @@ export const HomePage: React.FC = () => {
                 Everything Needed to Release and Administer Music
               </h2>
               <p className="text-sm sm:text-base text-slate-300 mt-2">
-                Engineered with precision by RUDRAATMA Music Distribution for independent musicians, vocalists, audio engineers, and indie record labels.
+                Engineered with precision by RUDRAATMAA Music Distribution for independent musicians, vocalists, audio engineers, and indie record labels.
               </p>
             </div>
             <a
@@ -285,7 +285,7 @@ export const HomePage: React.FC = () => {
               Simple Workflow
             </span>
             <h2 className="text-2xl sm:text-3xl font-bold text-white font-display mt-1">
-              How Rudraatma Distribution Works for Artists &amp; Labels
+              How RUDRAATMAA Music Distribution Works for Artists &amp; Labels
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 mt-2">
               From audio mastering export to final store ingestion. Delivery timing depends on technical review and receiving platform ingestion schedules.
@@ -325,10 +325,10 @@ export const HomePage: React.FC = () => {
                 Ethos & Distinction
               </span>
               <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold text-white font-display">
-                Why Choose RUDRAATMA Music Distribution
+                Why Choose RUDRAATMAA Music Distribution
               </h2>
               <p className="text-sm text-slate-300 leading-relaxed">
-                Rudraatma Music was founded to eliminate deceptive pricing, unverified promises, and hidden royalty cuts. Our Rudraatma Music Label and artist distribution tools provide straightforward technology and honest service parameters.
+                RUDRAATMAA Music Distribution was founded to eliminate deceptive pricing, unverified promises, and hidden royalty cuts. Our label and artist distribution tools provide straightforward technology and honest service parameters.
               </p>
 
               <div className="space-y-3.5 pt-2">
@@ -355,7 +355,7 @@ export const HomePage: React.FC = () => {
                   onClick={(e) => { e.preventDefault(); navigate('/about'); }}
                   className="inline-flex items-center gap-1 font-semibold text-blue-400 hover:text-blue-300 transition-colors"
                 >
-                  <span>About Rudraatma Music</span>
+                  <span>About RUDRAATMAA Music Distribution</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </a>
                 <a
@@ -541,7 +541,7 @@ export const HomePage: React.FC = () => {
                 <span className="w-2.5 h-2.5 rounded-full bg-slate-700" />
                 <span className="w-2.5 h-2.5 rounded-full bg-slate-700" />
                 <span className="w-2.5 h-2.5 rounded-full bg-slate-700" />
-                <span className="ml-2 font-mono text-slate-300">Rudraatma Music Dashboard v2.6 · Preview Mode</span>
+                <span className="ml-2 font-mono text-slate-300">RUDRAATMAA Music Distribution Dashboard v2.6 · Preview Mode</span>
               </div>
               <span className="text-[11px] font-mono text-blue-400">Illustrative Layout</span>
             </div>
@@ -684,7 +684,7 @@ export const HomePage: React.FC = () => {
 
             <div className="lg:col-span-4">
               <div className="p-5 rounded-xl bg-slate-900 border border-slate-800 text-xs space-y-3">
-                <div className="font-semibold text-white">How Your Feedback Shapes Rudraatma:</div>
+                <div className="font-semibold text-white">How Your Feedback Shapes RUDRAATMAA Music Distribution:</div>
                 <div className="text-slate-400 text-xs">
                   Every submission is logged in our operational queue, reviewed weekly by engineering, and used to optimize metadata schemas and payout workflows.
                 </div>

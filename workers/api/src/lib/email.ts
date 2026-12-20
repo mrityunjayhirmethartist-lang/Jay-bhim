@@ -4,9 +4,9 @@ import { dbQueueEmailJob } from '../db/neon';
 export const OFFICIAL_DOMAIN = 'rudraatmamusicdistribution.online';
 export const OFFICIAL_SENDER_NAME = 'RUDRAATMAA Music Distribution';
 export const OFFICIAL_COMPANY_EMAIL = 'rudraatmaa@gmail.com';
-export const OFFICIAL_SUPPORT_EMAIL = 'support@rudraatmamusicdistribution.online';
+export const OFFICIAL_SUPPORT_EMAIL = 'rudraatmaa@gmail.com';
 export const OFFICIAL_SENDER_EMAIL = 'no-reply@rudraatmamusicdistribution.online';
-export const OTP_EMAIL_SUBJECT = 'Your RUDRAATMAA Music Verification Code';
+export const OTP_EMAIL_SUBJECT = 'Your RUDRAATMAA Music Distribution Verification Code';
 export const OTP_EXPIRY_MINUTES = 10;
 export const OFFICIAL_LOGO_URL = 'https://rudraatmamusicdistribution.online/assets/aistudio/1797715536149_029539ef.png';
 
@@ -30,8 +30,9 @@ export interface ResolvedAppsScriptEmailConfig {
 
 export interface SafeEmailDiagnostics {
   configured: boolean;
-  provider: 'google-apps-script' | 'unconfigured';
+  provider: 'brevo' | 'google-apps-script' | 'unconfigured';
   transport: 'https-post';
+  brevoConfigured: boolean;
   urlConfigured: boolean;
   validHttpsUrl: boolean;
   secretConfigured: boolean;
@@ -117,7 +118,7 @@ export function resolveAppsScriptEmailConfig(env: WorkerEnv): ResolvedAppsScript
     secretConfigured: Boolean(secret),
     url: normalizedUrl,
     secret,
-    senderEmail: OFFICIAL_COMPANY_EMAIL,
+    senderEmail: OFFICIAL_SENDER_EMAIL,
     replyTo: OFFICIAL_COMPANY_EMAIL,
     timeoutMs: DEFAULT_APPS_SCRIPT_TIMEOUT_MS,
     missingVars,
@@ -126,18 +127,46 @@ export function resolveAppsScriptEmailConfig(env: WorkerEnv): ResolvedAppsScript
 }
 
 export function getSafeEmailDiagnostics(env: WorkerEnv): SafeEmailDiagnostics {
+  const brevoConfigured = Boolean(stripOuterQuotes(env.BREVO_API_KEY));
   const resolved = resolveAppsScriptEmailConfig(env);
+
+  if (brevoConfigured) {
+    return {
+      configured: true,
+      provider: 'brevo',
+      transport: 'https-post',
+      brevoConfigured: true,
+      urlConfigured: resolved.urlConfigured,
+      validHttpsUrl: resolved.validHttpsUrl,
+      secretConfigured: resolved.secretConfigured,
+      senderEmail: OFFICIAL_SENDER_EMAIL,
+      replyTo: OFFICIAL_COMPANY_EMAIL,
+      timeoutMs: DEFAULT_APPS_SCRIPT_TIMEOUT_MS,
+      missingVars: [],
+      warnings: []
+    };
+  }
+
+  // If neither Brevo nor Google Apps Script URL is set, guide operator to BREVO_API_KEY.
+  // If GOOGLE_SCRIPT_URL is set without GOOGLE_SCRIPT_SECRET, surface the missing secret.
+  const missingVars = resolved.configured
+    ? []
+    : resolved.urlConfigured
+      ? resolved.missingVars
+      : ['BREVO_API_KEY'];
+
   return {
     configured: resolved.configured,
     provider: resolved.provider,
     transport: resolved.transport,
+    brevoConfigured: false,
     urlConfigured: resolved.urlConfigured,
     validHttpsUrl: resolved.validHttpsUrl,
     secretConfigured: resolved.secretConfigured,
-    senderEmail: resolved.senderEmail,
-    replyTo: resolved.replyTo,
+    senderEmail: resolved.configured ? resolved.senderEmail : OFFICIAL_SENDER_EMAIL,
+    replyTo: OFFICIAL_COMPANY_EMAIL,
     timeoutMs: resolved.timeoutMs,
-    missingVars: resolved.missingVars,
+    missingVars,
     warnings: resolved.warnings
   };
 }
@@ -175,17 +204,23 @@ export function buildOtpEmailTemplate(params: {
     <tr><td align="center">
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background-color:#0d0d12;border:1px solid #8a6d1f;border-radius:16px;overflow:hidden;">
         <tr><td style="height:4px;background-color:#d4af37;font-size:0;line-height:0;">&nbsp;</td></tr>
-        <tr><td style="padding:28px 32px 22px 32px;border-bottom:1px solid #262115;text-align:center;background-color:#0a0a0e;">
-          <table role="presentation" align="center" cellspacing="0" cellpadding="0" border="0">
+        <tr><td align="center" style="padding:28px 32px 22px 32px;border-bottom:1px solid #262115;text-align:center;background-color:#0a0a0e;">
+          <table role="presentation" align="center" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;">
             <tr>
-              <td align="center" style="padding-bottom:10px;">
-                <img src="https://rudraatmamusicdistribution.online/assets/aistudio/1797715536149_029539ef.png" alt="RUDRAATMAA Music Distribution Logo" width="48" height="48" style="display:block;width:48px;height:48px;border-radius:10px;border:1px solid #d4af37;" />
+              <td align="center" style="padding-bottom:12px;">
+                <table role="presentation" align="center" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;background-color:#ffffff;border:2px solid #d4af37;border-radius:14px;">
+                  <tr>
+                    <td align="center" valign="middle" style="padding:6px;">
+                      <img src="${OFFICIAL_LOGO_URL}" alt="RUDRAATMAA Music Distribution Logo" width="64" height="64" border="0" style="display:block;margin:0 auto;width:64px;height:64px;max-width:64px;border:0;outline:none;text-decoration:none;border-radius:10px;" />
+                    </td>
+                  </tr>
+                </table>
               </td>
             </tr>
             <tr>
               <td align="center">
                 <div style="display:inline-block;padding:6px 16px;border:1px solid #8a6d1f;border-radius:999px;background-color:#15120a;color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">
-                  RUDRAATMAA MUSIC DISTRIBUTION
+                  RUDRAATMAA Music Distribution
                 </div>
               </td>
             </tr>
@@ -195,7 +230,7 @@ export function buildOtpEmailTemplate(params: {
           <p style="margin:0 0 16px 0;font-size:15px;line-height:1.6;color:#f8fafc;font-weight:600;">Hello,</p>
           <p style="margin:0 0 16px 0;font-size:18px;line-height:1.45;font-weight:700;color:#facc15;">Welcome to RUDRAATMAA Music Distribution!</p>
           <p style="margin:0 0 22px 0;font-size:15px;line-height:1.65;color:#e2e8f0;">
-            Your One-Time Password (OTP) for verifying your email address and securely accessing your RUDRAATMAA account is:
+            Your One-Time Password (OTP) for verifying your email address and securely accessing your RUDRAATMAA Music Distribution account is:
           </p>
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 26px 0;">
             <tr><td align="center" style="background-color:#131008;border:2px solid #d4af37;border-radius:12px;padding:24px 16px;">
@@ -208,7 +243,7 @@ export function buildOtpEmailTemplate(params: {
               <ul style="margin:0;padding-left:18px;font-size:13.5px;line-height:1.7;color:#cbd5e1;">
                 <li>This OTP is valid for ${expiryMinutes} minutes only.</li>
                 <li>Do not share this verification code with anyone.</li>
-                <li>Rudraatmaa representatives will never ask you to disclose your OTP.</li>
+                <li>RUDRAATMAA Music Distribution representatives will never ask you to disclose your OTP.</li>
                 <li>If you did not request this verification code, please ignore this email.</li>
               </ul>
             </td></tr>
@@ -217,7 +252,7 @@ export function buildOtpEmailTemplate(params: {
             <p style="margin:0;">Best Regards,</p>
             <p style="margin:0;font-weight:700;color:#facc15;">RUDRAATMAA Music Distribution</p>
             <p style="margin:4px 0 0 0;color:#cbd5e1;">Official Website: <a href="${escapeHtml(websiteUrl)}" style="color:#facc15;text-decoration:none;">${escapeHtml(websiteUrl)}</a></p>
-            <p style="margin:2px 0 0 0;color:#cbd5e1;">Support Email: <a href="mailto:${OFFICIAL_COMPANY_EMAIL}" style="color:#facc15;text-decoration:none;">${OFFICIAL_COMPANY_EMAIL}</a></p>
+            <p style="margin:2px 0 0 0;color:#cbd5e1;">Support Email: <a href="mailto:${OFFICIAL_SUPPORT_EMAIL}" style="color:#facc15;text-decoration:none;">${OFFICIAL_SUPPORT_EMAIL}</a></p>
           </div>
         </td></tr>
       </table>
@@ -231,7 +266,7 @@ export function buildOtpEmailTemplate(params: {
     '',
     'Welcome to RUDRAATMAA Music Distribution!',
     '',
-    'Your One-Time Password (OTP) for verifying your email address and securely accessing your RUDRAATMAA account is:',
+    'Your One-Time Password (OTP) for verifying your email address and securely accessing your RUDRAATMAA Music Distribution account is:',
     '',
     rawOtp,
     '',
@@ -240,7 +275,7 @@ export function buildOtpEmailTemplate(params: {
     'Best Regards,',
     'RUDRAATMAA Music Distribution',
     `Official Website: ${websiteUrl}`,
-    `Support Email: ${OFFICIAL_COMPANY_EMAIL}`
+    `Support Email: ${OFFICIAL_SUPPORT_EMAIL}`
   ].join('\n');
 
   return { subject: OTP_EMAIL_SUBJECT, htmlBody, textBody };
@@ -430,8 +465,10 @@ export async function sendArtistNotificationEmail(
 ): Promise<AppsScriptEmailResult> {
   const jobId = `mail_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const normalizedEmail = params.email.trim().toLowerCase();
+  const brevoApiKey = stripOuterQuotes(env.BREVO_API_KEY);
   const config = resolveAppsScriptEmailConfig(env);
-  const senderDisplay = `"${OFFICIAL_SENDER_NAME}" <${config.senderEmail}>`;
+  const senderAddress = brevoApiKey ? OFFICIAL_SENDER_EMAIL : config.senderEmail;
+  const senderDisplay = `"${OFFICIAL_SENDER_NAME}" <${senderAddress}>`;
   const websiteUrl = resolveOfficialWebsiteUrl(env);
 
   if (sql) {
@@ -445,8 +482,84 @@ export async function sendArtistNotificationEmail(
     }).catch(() => {});
   }
 
+  const safeTitle = escapeHtml(params.title);
+  const safeBody = escapeHtml(params.body).replace(/\r?\n/g, '<br />');
+  const htmlBody = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /></head><body style="margin:0;padding:24px;background:#07070a;color:#f8fafc;font-family:sans-serif;"><div style="max-width:580px;margin:0 auto;background:#0d0d12;border:1px solid #8a6d1f;border-radius:14px;padding:24px;"><div style="text-align:center;margin-bottom:14px;"><img src="${OFFICIAL_LOGO_URL}" alt="RUDRAATMAA Music Distribution Logo" width="48" height="48" border="0" style="display:inline-block;width:48px;height:48px;background:#ffffff;padding:4px;border-radius:10px;border:1px solid #d4af37;" /></div><div style="color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-align:center;">RUDRAATMAA Music Distribution</div><h1 style="color:#fff;font-size:20px;">${safeTitle}</h1><div style="font-size:14px;line-height:1.6;color:#e2e8f0;">${safeBody}</div><hr style="border:none;border-top:1px solid #262115;margin:20px 0;" /><div style="font-size:12px;color:#94a3b8;">${escapeHtml(websiteUrl)} | ${OFFICIAL_SUPPORT_EMAIL}</div></div></body></html>`;
+  const textBody = `${params.title}\n\n${params.body}\n\nRUDRAATMAA Music Distribution\nWebsite: ${websiteUrl}\nSupport: ${OFFICIAL_SUPPORT_EMAIL}`;
+
+  if (brevoApiKey) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DEFAULT_APPS_SCRIPT_TIMEOUT_MS);
+    const startedAt = Date.now();
+    try {
+      const brevoRes = await fetcher('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'api-key': brevoApiKey
+        },
+        body: JSON.stringify({
+          sender: { name: OFFICIAL_SENDER_NAME, email: OFFICIAL_SENDER_EMAIL },
+          to: [{ email: normalizedEmail }],
+          replyTo: { email: OFFICIAL_COMPANY_EMAIL, name: OFFICIAL_SENDER_NAME },
+          subject: params.subject,
+          htmlContent: htmlBody,
+          textContent: textBody
+        }),
+        signal: controller.signal
+      });
+      const latencyMs = Date.now() - startedAt;
+      const ok = brevoRes.ok;
+      const errText = ok ? undefined : `Brevo API error (HTTP ${brevoRes.status})`;
+      if (sql) {
+        await dbQueueEmailJob(sql, {
+          id: jobId,
+          recipientEmail: normalizedEmail,
+          subject: params.subject,
+          purpose: params.purpose,
+          payload: { title: params.title },
+          status: ok ? 'SENT' : 'FAILED',
+          lastError: errText
+        }).catch(() => {});
+      }
+      return {
+        success: ok,
+        delivered: ok,
+        error: errText,
+        sender: senderDisplay,
+        senderAddress,
+        latencyMs
+      };
+    } catch (err: any) {
+      const latencyMs = Date.now() - startedAt;
+      const safeReason = String(err?.message || 'Brevo notification failed');
+      if (sql) {
+        await dbQueueEmailJob(sql, {
+          id: jobId,
+          recipientEmail: normalizedEmail,
+          subject: params.subject,
+          purpose: params.purpose,
+          payload: { title: params.title },
+          status: 'FAILED',
+          lastError: safeReason
+        }).catch(() => {});
+      }
+      return {
+        success: false,
+        delivered: false,
+        error: safeReason,
+        sender: senderDisplay,
+        senderAddress,
+        latencyMs
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   if (!config.configured) {
-    const errText = `Email relay unconfigured (missing: ${config.missingVars.join(', ')}). Queued in email_queue.`;
+    const errText = `Email relay unconfigured (missing BREVO_API_KEY or ${config.missingVars.join(', ')}). Queued in email_queue.`;
     if (sql) {
       await dbQueueEmailJob(sql, {
         id: jobId,
@@ -467,11 +580,6 @@ export async function sendArtistNotificationEmail(
       senderAddress: config.senderEmail
     };
   }
-
-  const safeTitle = escapeHtml(params.title);
-  const safeBody = escapeHtml(params.body).replace(/\r?\n/g, '<br />');
-  const htmlBody = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /></head><body style="margin:0;padding:24px;background:#07070a;color:#f8fafc;font-family:sans-serif;"><div style="max-width:580px;margin:0 auto;background:#0d0d12;border:1px solid #8a6d1f;border-radius:14px;padding:24px;"><div style="color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;">RUDRAATMA MUSIC DISTRIBUTION</div><h1 style="color:#fff;font-size:20px;">${safeTitle}</h1><div style="font-size:14px;line-height:1.6;color:#e2e8f0;">${safeBody}</div><hr style="border:none;border-top:1px solid #262115;margin:20px 0;" /><div style="font-size:12px;color:#94a3b8;">${escapeHtml(websiteUrl)} | ${OFFICIAL_SUPPORT_EMAIL}</div></div></body></html>`;
-  const textBody = `${params.title}\n\n${params.body}\n\nRudraatma Music Distribution\nWebsite: ${websiteUrl}\nSupport: ${OFFICIAL_SUPPORT_EMAIL}`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.timeoutMs);
@@ -563,7 +671,7 @@ export function buildPromotionalEmailTemplate(params: {
   websiteUrl?: string;
 }): { subject: string; htmlBody: string; textBody: string } {
   const websiteUrl = params.websiteUrl || 'https://rudraatmamusicdistribution.online';
-  const safeSubject = escapeHtml(params.subject.trim() || 'Rudraatma Music Distribution Update');
+  const safeSubject = escapeHtml(params.subject.trim() || 'RUDRAATMAA Music Distribution Update');
   const safeHeadline = escapeHtml(params.headline.trim() || params.subject.trim());
   const safeCategory = escapeHtml((params.categoryLabel || 'ANNOUNCEMENT & OFFERS').trim().toUpperCase());
   const greetingName = params.recipientName?.trim() ? `Hello ${escapeHtml(params.recipientName.trim())},` : 'Hello Artist,';
@@ -586,10 +694,10 @@ export function buildPromotionalEmailTemplate(params: {
     ? `<p style="margin:22px 0;"><a href="${safeCtaUrl}" style="display:inline-block;padding:12px 24px;background:#d4af37;color:#07070a;font-weight:700;text-decoration:none;border-radius:8px;">${escapeHtml(cleanCtaLabel)}</a></p>`
     : '';
 
-  const htmlBody = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>${safeSubject}</title></head><body style="margin:0;padding:24px;background:#07070a;color:#f8fafc;font-family:sans-serif;"><div style="max-width:600px;margin:0 auto;background:#0d0d12;border:1px solid #8a6d1f;border-radius:14px;overflow:hidden;"><div style="padding:24px;border-bottom:1px solid #262115;"><div style="color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;">RUDRAATMA MUSIC DISTRIBUTION · ${safeCategory}</div><h1 style="margin:10px 0 0 0;font-size:22px;color:#fff;">${safeHeadline}</h1></div><div style="padding:24px;"><p style="color:#facc15;font-weight:600;">${greetingName}</p>${htmlParagraphs}${ctaHtml}</div><div style="padding:16px 24px;background:#09090d;border-top:1px solid #262115;font-size:12px;color:#94a3b8;text-align:center;">Prefer not to receive promotional emails? <a href="${escapeHtml(unsubUrl)}" style="color:#facc15;">Unsubscribe here</a>.</div></div></body></html>`;
+  const htmlBody = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /><title>${safeSubject}</title></head><body style="margin:0;padding:24px;background:#07070a;color:#f8fafc;font-family:sans-serif;"><div style="max-width:600px;margin:0 auto;background:#0d0d12;border:1px solid #8a6d1f;border-radius:14px;overflow:hidden;"><div style="padding:24px;border-bottom:1px solid #262115;"><div style="color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;">RUDRAATMAA MUSIC DISTRIBUTION · ${safeCategory}</div><h1 style="margin:10px 0 0 0;font-size:22px;color:#fff;">${safeHeadline}</h1></div><div style="padding:24px;"><p style="color:#facc15;font-weight:600;">${greetingName}</p>${htmlParagraphs}${ctaHtml}</div><div style="padding:16px 24px;background:#09090d;border-top:1px solid #262115;font-size:12px;color:#94a3b8;text-align:center;">Prefer not to receive promotional emails? <a href="${escapeHtml(unsubUrl)}" style="color:#facc15;">Unsubscribe here</a>.</div></div></body></html>`;
 
   const textBody = [
-    'RUDRAATMA MUSIC DISTRIBUTION',
+    'RUDRAATMAA Music Distribution',
     params.headline.trim(),
     '',
     greetingPlain,

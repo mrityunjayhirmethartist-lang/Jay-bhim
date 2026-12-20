@@ -362,7 +362,7 @@ export async function queryAcoustId(fingerprint: string, durationSec: number): P
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
-        'User-Agent': 'RudraatmaMusicDistribution/1.0'
+        'User-Agent': 'RUDRAATMAAMusicDistribution/1.0'
       },
       body: body.toString(),
       signal: AbortSignal.timeout(15000)

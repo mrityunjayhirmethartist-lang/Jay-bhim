@@ -12,9 +12,10 @@ import {
   WorkerEnv
 } from '../types';
 import {
-  bootstrapSuperAdminIfNeeded,
   computeRealFinancialSummary,
   dbClaimFirst10PromoSlot,
+  dbConsumeAdminHandoff,
+  dbCreateAdminHandoff,
   dbDeleteLoginAttempt,
   dbDeleteSession,
   dbDeleteUserSessions,
@@ -73,6 +74,7 @@ import {
 import {
   hashPassword,
   randomHex,
+  sha256Hex,
   timingSafeEqualStr,
   verifyAndUpgradePassword,
   verifyPbkdf2Password
@@ -115,6 +117,8 @@ import {
   buildSessionCookieHeader,
   extractSessionToken,
   getAuthenticatedUser,
+  isConfiguredSuperAdmin,
+  isSuperAdminRole,
   requireSuperAdmin,
   resolveAuthenticatedSession,
   SESSION_IDLE_TIMEOUT_MS
@@ -459,20 +463,24 @@ async function buildPlatformIntelligence(
 
   let orderCounter = 1;
 
-  if (emailDiag.configured && emailDiag.validHttpsUrl) {
-    working.push('Google Apps Script Email OTP Relay configured');
+  if (emailDiag.configured) {
+    working.push(
+      emailDiag.provider === 'brevo'
+        ? 'Brevo Transactional Email API configured (no-reply@rudraatmamusicdistribution.online)'
+        : 'Google Apps Script Email OTP Relay configured'
+    );
   } else {
-    notWorking.push('Transactional Email OTP Relay (GOOGLE_SCRIPT_URL / GOOGLE_SCRIPT_SECRET incomplete)');
-    immediateAttention.push('Artist signup, login 2FA, and password reset OTP emails cannot send until Apps Script secrets are set.');
+    notWorking.push('Transactional Email OTP Relay (BREVO_API_KEY / GOOGLE_SCRIPT_URL incomplete)');
+    immediateAttention.push('Artist signup, login 2FA, and password reset OTP emails cannot send until BREVO_API_KEY (or Apps Script relay) is set.');
     nextSteps.push({
       id: 'email_relay_config',
       order: orderCounter++,
       category: 'Email & Auth',
-      title: 'Configure Valid Google Apps Script Email Relay',
+      title: 'Configure Transactional Email Delivery (Brevo)',
       actualStatus: 'NOT_CONFIGURED',
-      technicalExplanation: 'Production OTP delivery requires GOOGLE_SCRIPT_URL (https://...) and GOOGLE_SCRIPT_SECRET.',
+      technicalExplanation: 'Production OTP delivery requires BREVO_API_KEY (or GOOGLE_SCRIPT_URL + GOOGLE_SCRIPT_SECRET).',
       severity: 'critical',
-      recommendedSolution: 'Set GOOGLE_SCRIPT_URL and GOOGLE_SCRIPT_SECRET via Wrangler secrets and test in Settings.',
+      recommendedSolution: 'Set BREVO_API_KEY via Wrangler secrets and test in Settings.',
       requiredPermissions: 'Environment Owner / Super Admin',
       ownerApprovalRequired: false
     });
@@ -610,292 +618,9 @@ async function buildPlatformIntelligence(
   };
 }
 
-// ==================== 1. BOOTSTRAP & SUPER ADMIN AUTHENTICATION ====================
-
-const BOOTSTRAP_LOCK_MAX = 5;
-const BOOTSTRAP_LOCK_DURATION_MS = 15 * 60 * 1000;
-
-superAdminRoutes.get('/api/super-admin/bootstrap-status', authIpRateLimiter, async (c) => {
-  const configuredSecret = (c.env.SUPER_ADMIN_BOOTSTRAP_SECRET || '').trim();
-  const configuredEmail = getMainSuperAdminEmail(c.env);
-  if (!configuredSecret) {
-    return c.json({ configured: false, superAdminExists: false });
-  }
-  const sql = c.get('sql');
-  const existing = configuredEmail ? await dbGetUserByEmail(sql, configuredEmail) : null;
-  const superAdminExists = Boolean(existing && existing.role === 'SUPER_ADMIN' && existing.isActive);
-  return c.json({
-    configured: true,
-    superAdminExists
-  });
-});
-
-superAdminRoutes.get('/setup/super-admin.js', (c) => {
-  const js = `(function () {
-  var statusEl = document.getElementById('status-banner');
-  var form = document.getElementById('bootstrap-form');
-  var msgEl = document.getElementById('message-box');
-  var btn = document.getElementById('submit-btn');
-
-  function showMsg(text, ok) {
-    msgEl.hidden = false;
-    msgEl.textContent = text;
-    msgEl.className = ok ? 'msg msg-ok' : 'msg msg-error';
-  }
-
-  fetch('/api/super-admin/bootstrap-status', { method: 'GET', credentials: 'same-origin' })
-    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
-    .then(function (res) {
-      if (!res.ok || !res.d.configured) {
-        statusEl.textContent = 'Bootstrap is not configured on this server.';
-        statusEl.className = 'status status-warn';
-        btn.disabled = true;
-      } else if (res.d.superAdminExists) {
-        statusEl.textContent = 'A Super Admin account already exists. Valid bootstrap secret is required to update credentials.';
-        statusEl.className = 'status status-info';
-      } else {
-        statusEl.textContent = 'Ready for initial one-time Super Admin setup.';
-        statusEl.className = 'status status-ok';
-      }
-    })
-    .catch(function () {
-      statusEl.textContent = 'Unable to check setup status. Check network connection.';
-      statusEl.className = 'status status-warn';
-    });
-
-  form.addEventListener('submit', function (e) {
-    e.preventDefault();
-    msgEl.hidden = true;
-    var secret = document.getElementById('bootstrapSecret').value.trim();
-    var email = document.getElementById('email').value.trim();
-    var fullName = document.getElementById('fullName').value.trim();
-    var password = document.getElementById('password').value;
-    var confirm = document.getElementById('confirmPassword').value;
-
-    if (!secret) { showMsg('Bootstrap secret is required.', false); return; }
-    if (!email) { showMsg('Super Admin email is required.', false); return; }
-    if (password.length < 10) { showMsg('Password must be at least 10 characters.', false); return; }
-    if (password !== confirm) { showMsg('Passwords do not match.', false); return; }
-
-    btn.disabled = true;
-    btn.textContent = 'Saving...';
-
-    fetch('/api/super-admin/bootstrap', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bootstrapSecret: secret, email: email, password: password, fullName: fullName || undefined })
-    })
-      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
-      .then(function (res) {
-        if (res.ok && res.d.success) {
-          showMsg(res.d.message || 'Super Admin credentials saved. You can now sign in.', true);
-          form.reset();
-          statusEl.textContent = 'Super Admin account is configured.';
-          statusEl.className = 'status status-ok';
-        } else {
-          showMsg((res.d && res.d.error) || 'Setup failed. Check your details and try again.', false);
-        }
-      })
-      .catch(function () {
-        showMsg('Network error while contacting setup endpoint.', false);
-      })
-      .finally(function () {
-        btn.disabled = false;
-        btn.textContent = 'Save Super Admin Credentials';
-      });
-  });
-})();`;
-
-  c.header('Content-Type', 'application/javascript; charset=utf-8');
-  c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  c.header('X-Content-Type-Options', 'nosniff');
-  return c.body(js, 200);
-});
-
-superAdminRoutes.get('/setup/super-admin', (c) => {
-  const rawFrontend = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
-  const safeLoginHref = /^https:\/\//i.test(rawFrontend) ? `${rawFrontend}/login` : 'https://rudraatmamusicdistribution.online/login';
-
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="robots" content="noindex, nofollow" />
-<title>Rudraatma Super Admin Setup</title>
-<style>
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #090a0e; color: #f1f5f9; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
-  .card { width: 100%; max-width: 440px; background: #111319; border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,0.5); }
-  h1 { margin: 0 0 6px; font-size: 20px; color: #fff; }
-  .sub { margin: 0 0 18px; font-size: 13px; color: #94a3b8; line-height: 1.45; }
-  .status { font-size: 12px; padding: 10px 12px; border-radius: 10px; margin-bottom: 16px; border: 1px solid rgba(255,255,255,0.1); background: #090a0e; color: #cbd5e1; }
-  .status-ok { border-color: rgba(16,185,129,0.4); color: #6ee7b7; }
-  .status-warn { border-color: rgba(245,158,11,0.4); color: #fcd34d; }
-  .status-info { border-color: rgba(212,175,55,0.4); color: #f3dc8a; }
-  label { display: block; font-size: 12px; font-weight: 600; color: #cbd5e1; margin: 12px 0 6px; }
-  input { width: 100%; height: 46px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: #090a0e; color: #fff; font-size: 15px; }
-  input:focus { outline: none; border-color: #d4af37; }
-  button { width: 100%; height: 48px; margin-top: 20px; border: 0; border-radius: 10px; background: #d4af37; color: #090a0e; font-size: 15px; font-weight: 700; cursor: pointer; }
-  button:disabled { opacity: 0.6; cursor: not-allowed; }
-  .msg { margin-top: 14px; padding: 12px; border-radius: 10px; font-size: 13px; line-height: 1.45; }
-  .msg-ok { background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.4); color: #6ee7b7; }
-  .msg-error { background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.4); color: #fca5a5; }
-  .link { display: inline-block; margin-top: 16px; font-size: 13px; color: #d4af37; text-decoration: none; }
-</style>
-</head>
-<body>
-  <main class="card">
-    <h1>Super Admin Setup</h1>
-    <p class="sub">Protected one-time setup for Rudraatma Music Distribution. Enter your configured bootstrap secret to create or update the Super Admin password.</p>
-    <div id="status-banner" class="status">Checking setup status...</div>
-    <form id="bootstrap-form" autocomplete="off">
-      <label for="bootstrapSecret">Bootstrap Secret</label>
-      <input id="bootstrapSecret" name="bootstrapSecret" type="password" required placeholder="Enter SUPER_ADMIN_BOOTSTRAP_SECRET" />
-      <label for="email">Super Admin Email</label>
-      <input id="email" name="email" type="email" required placeholder="Configured SUPER_ADMIN_EMAIL" />
-      <label for="fullName">Full Name (optional)</label>
-      <input id="fullName" name="fullName" type="text" placeholder="Rudraatma Super Admin" />
-      <label for="password">New Password (min 10 characters)</label>
-      <input id="password" name="password" type="password" required minlength="10" placeholder="Enter strong password" />
-      <label for="confirmPassword">Confirm New Password</label>
-      <input id="confirmPassword" name="confirmPassword" type="password" required minlength="10" placeholder="Re-enter password" />
-      <button id="submit-btn" type="submit">Save Super Admin Credentials</button>
-    </form>
-    <div id="message-box" class="msg" hidden></div>
-    <a class="link" href="${safeLoginHref}">Go to Login</a>
-  </main>
-  <script src="/setup/super-admin.js"></script>
-</body>
-</html>`;
-
-  c.header('Content-Type', 'text/html; charset=utf-8');
-  c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-  c.header('Pragma', 'no-cache');
-  c.header(
-    'Content-Security-Policy',
-    "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
-  );
-  c.header('X-Content-Type-Options', 'nosniff');
-  c.header('Referrer-Policy', 'no-referrer');
-  return c.body(html, 200);
-});
-
-superAdminRoutes.post('/api/super-admin/bootstrap', authIpRateLimiter, async (c) => {
-  const configuredSecret = (c.env.SUPER_ADMIN_BOOTSTRAP_SECRET || '').trim();
-  if (!configuredSecret) {
-    return c.json({ error: 'Super Admin bootstrap is not configured on this server.' }, 503);
-  }
-
-  const sql = c.get('sql');
-  const clientIp = getClientIp(c.req.raw);
-  const bootstrapFailKey = `bootstrap_fail:${clientIp}`;
-  const now = Date.now();
-  const failState = await dbGetLoginAttempt(sql, bootstrapFailKey);
-  if (failState && failState.lockedUntil > now) {
-    const mins = Math.max(1, Math.ceil((failState.lockedUntil - now) / 60_000));
-    return c.json(
-      { error: `Too many invalid bootstrap attempts. Please wait ${mins} minute(s) before trying again.` },
-      429
-    );
-  }
-
-  const { bootstrapSecret, email, password, fullName } = await parseJsonBody<{
-    bootstrapSecret?: string;
-    email?: string;
-    password?: string;
-    fullName?: string;
-  }>(c);
-  if (!bootstrapSecret || !timingSafeEqualStr(String(bootstrapSecret).trim(), configuredSecret)) {
-    const prevCount = failState && now - failState.lastAttempt < BOOTSTRAP_LOCK_DURATION_MS ? failState.count : 0;
-    const nextCount = prevCount + 1;
-    await dbSaveLoginAttempt(sql, bootstrapFailKey, {
-      count: nextCount,
-      lockedUntil: nextCount >= BOOTSTRAP_LOCK_MAX ? now + BOOTSTRAP_LOCK_DURATION_MS : 0,
-      lastAttempt: now
-    });
-    await dbSaveAuditLog(sql, {
-      id: 'aud_' + now,
-      actorEmail: 'anonymous',
-      actorRole: 'ANONYMOUS',
-      action: 'SUPER_ADMIN_BOOTSTRAP_FAILED',
-      entityType: 'security',
-      entityId: bootstrapFailKey,
-      details: `Rejected Super Admin bootstrap attempt (${nextCount}/${BOOTSTRAP_LOCK_MAX}) from IP ${clientIp}.`,
-      timestamp: new Date(now).toISOString()
-    });
-    return c.json({ error: 'Invalid bootstrap authorization secret.' }, 403);
-  }
-
-  const configuredEmail = getMainSuperAdminEmail(c.env);
-  const cleanEmail = (email || configuredEmail).trim().toLowerCase();
-  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    return c.json({ error: 'Valid Super Admin email is required.' }, 400);
-  }
-  if (configuredEmail && cleanEmail !== configuredEmail) {
-    return c.json({ error: 'Email does not match the configured SUPER_ADMIN_EMAIL.' }, 403);
-  }
-  if (!password || password.length < 10) {
-    return c.json({ error: 'Super Admin password must be at least 10 characters.' }, 400);
-  }
-
-  await dbDeleteLoginAttempt(sql, bootstrapFailKey);
-  await dbDeleteLoginAttempt(sql, cleanEmail);
-  const existing = await dbGetUserByEmail(sql, cleanEmail);
-  const mode: 'created' | 'updated' = existing ? 'updated' : 'created';
-  const user: StoredUser = existing
-    ? {
-        ...existing,
-        fullName: fullName?.trim() || existing.fullName || 'Rudraatma Super Admin',
-        passwordHash: await hashPassword(password),
-        role: 'SUPER_ADMIN',
-        isActive: true,
-        accountStatus: 'active'
-      }
-    : {
-        id: 'usr_sa_' + randomHex(4),
-        fullName: fullName?.trim() || 'Rudraatma Super Admin',
-        email: cleanEmail,
-        country: 'India',
-        passwordHash: await hashPassword(password),
-        role: 'SUPER_ADMIN',
-        isActive: true,
-        accountStatus: 'active',
-        createdAt: new Date(now).toISOString()
-      };
-
-  await dbUpsertUser(sql, user);
-  if (existing) {
-    await dbDeleteUserSessions(sql, existing.id);
-  }
-  await dbSaveAuditLog(sql, {
-    id: 'aud_' + now,
-    actorEmail: cleanEmail,
-    actorRole: 'SUPER_ADMIN',
-    action: 'SUPER_ADMIN_BOOTSTRAPPED',
-    entityType: 'user',
-    entityId: user.id,
-    details: `${mode === 'created' ? 'Created' : 'Updated'} Super Admin credentials for ${cleanEmail} via bootstrap.`,
-    timestamp: new Date(now).toISOString()
-  });
-
-  return c.json({
-    success: true,
-    mode,
-    message:
-      mode === 'created'
-        ? 'Super Admin account created successfully. You can now sign in with your email and password.'
-        : 'Super Admin password updated successfully and previous sessions were revoked. You can now sign in.',
-    user: sanitizeUserForClient(user)
-  });
-});
+// ==================== 1. SUPER ADMIN AUTHENTICATION ====================
 
 superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => {
-  const configuredEmail = getMainSuperAdminEmail(c.env);
-  if (!configuredEmail) {
-    return c.json({ error: 'Super Admin authentication is not configured on this server.' }, 503);
-  }
-
   const { email, password } = await parseJsonBody<{
     email?: string;
     password?: string;
@@ -905,8 +630,6 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
   }
 
   const sql = c.get('sql');
-  await bootstrapSuperAdminIfNeeded(sql, c.env);
-
   const cleanEmail = email.trim().toLowerCase();
   const attempt = await dbGetLoginAttempt(sql, cleanEmail);
   if (attempt && attempt.lockedUntil > Date.now()) {
@@ -914,29 +637,8 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
     return c.json({ error: `Account locked due to repeated failed attempts. Retry in ${mins} minute(s).` }, 423);
   }
 
-  // Strictly restrict Super Admin login ONLY to configured SUPER_ADMIN_EMAIL
-  if (cleanEmail !== configuredEmail) {
-    const count = (attempt?.count || 0) + 1;
-    await dbSaveLoginAttempt(sql, cleanEmail, {
-      count,
-      lockedUntil: count >= LOGIN_LOCK_MAX ? Date.now() + LOGIN_LOCK_DURATION_MS : 0,
-      lastAttempt: Date.now()
-    });
-    await dbSaveAuditLog(sql, {
-      id: 'aud_' + Date.now(),
-      actorEmail: cleanEmail,
-      actorRole: 'ANONYMOUS',
-      action: 'SUPER_ADMIN_LOGIN_FAILED',
-      entityType: 'security',
-      entityId: cleanEmail,
-      details: `Unauthorized Super Admin email attempt (${cleanEmail}) from IP ${getClientIp(c.req.raw)}.`,
-      timestamp: new Date().toISOString()
-    });
-    return c.json({ error: 'Invalid Super Admin credentials.' }, 401);
-  }
-
   const user = await dbGetUserByEmail(sql, cleanEmail);
-  if (!user || user.role !== 'SUPER_ADMIN' || !user.isActive || user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
+  if (!user || !isConfiguredSuperAdmin(user, c.env)) {
     const count = (attempt?.count || 0) + 1;
     await dbSaveLoginAttempt(sql, cleanEmail, {
       count,
@@ -950,7 +652,7 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
       action: 'SUPER_ADMIN_LOGIN_FAILED',
       entityType: 'security',
       entityId: cleanEmail,
-      details: `Unauthorized Super Admin login attempt for ${cleanEmail} from IP ${getClientIp(c.req.raw)}.`,
+      details: `Unauthorized Super Admin login attempt (${cleanEmail}) from IP ${getClientIp(c.req.raw)}.`,
       timestamp: new Date().toISOString()
     });
     return c.json({ error: 'Invalid Super Admin credentials.' }, 401);
@@ -989,6 +691,11 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
     expiresAt: now + SESSION_IDLE_TIMEOUT_MS
   };
   await dbSaveSession(sql, session);
+
+  const handoffCode = randomHex(32);
+  const handoffHash = await sha256Hex(handoffCode);
+  await dbCreateAdminHandoff(sql, user.id, handoffHash, now, 60_000);
+
   await dbSaveAuditLog(sql, {
     id: 'aud_' + now,
     actorEmail: cleanEmail,
@@ -996,7 +703,7 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
     action: 'SUPER_ADMIN_LOGIN',
     entityType: 'session',
     entityId: user.id,
-    details: `Super Admin authenticated directly from IP ${getClientIp(c.req.raw)} (no login OTP/2FA).`,
+    details: `Super Admin authenticated via dedicated Admin Login portal from IP ${getClientIp(c.req.raw)}.`,
     timestamp: new Date(now).toISOString()
   });
 
@@ -1006,16 +713,80 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
     requiresOtp: false,
     redirectTo: '/super-admin',
     token,
+    handoffCode,
+    user: sanitizeUserForClient(user)
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/handoff', requireSuperAdmin, async (c) => {
+  const resolved = await resolveAuthenticatedSession(c);
+  if (!resolved) {
+    return c.json({ error: 'Authentication required.' }, 401);
+  }
+  const now = Date.now();
+  const handoffCode = randomHex(32);
+  const handoffHash = await sha256Hex(handoffCode);
+  await dbCreateAdminHandoff(c.get('sql'), resolved.user.id, handoffHash, now, 60_000);
+  return c.json({
+    success: true,
+    handoffCode,
+    expiresInSeconds: 60,
+    redirectTo: '/super-admin'
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/handoff/exchange', authIpRateLimiter, async (c) => {
+  const { code } = await parseJsonBody<{ code?: string }>(c);
+  const cleanCode = String(code || '').trim();
+  if (!/^[a-f0-9]{32,128}$/i.test(cleanCode)) {
+    return c.json({ error: 'Invalid or expired Admin login handoff code.' }, 401);
+  }
+
+  const sql = c.get('sql');
+  const now = Date.now();
+  const codeHash = await sha256Hex(cleanCode);
+  const userId = await dbConsumeAdminHandoff(sql, codeHash, now);
+  if (!userId) {
+    return c.json({ error: 'Invalid or expired Admin login handoff code.' }, 401);
+  }
+
+  const user = await dbGetUserById(sql, userId);
+  if (!user || !isConfiguredSuperAdmin(user, c.env)) {
+    return c.json({ error: 'Forbidden: Super Admin privileges required.' }, 403);
+  }
+
+  const token = 'sa_' + randomHex(32);
+  const session: Session = {
+    token,
+    userId: user.id,
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt: now + SESSION_IDLE_TIMEOUT_MS
+  };
+  await dbSaveSession(sql, session);
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + now,
+    actorEmail: user.email,
+    actorRole: 'SUPER_ADMIN',
+    action: 'SUPER_ADMIN_HANDOFF_EXCHANGED',
+    entityType: 'session',
+    entityId: user.id,
+    details: `Super Admin completed cross-origin dashboard handoff from IP ${getClientIp(c.req.raw)}.`,
+    timestamp: new Date(now).toISOString()
+  });
+
+  c.header('Set-Cookie', buildSessionCookieHeader(c, token));
+  return c.json({
+    success: true,
+    redirectTo: '/super-admin',
+    token,
+    expiresAt: session.expiresAt,
     user: sanitizeUserForClient(user)
   });
 });
 
 async function handleSuperAdminVerifyOtp(c: any) {
   const configuredEmail = getMainSuperAdminEmail(c.env);
-  if (!configuredEmail) {
-    return c.json({ error: 'Super Admin authentication is not configured on this server.' }, 503);
-  }
-
   const body = await parseJsonBody<{ email?: string; otp?: string; code?: string }>(c);
   const cleanEmail = (body.email || '').trim().toLowerCase();
   const otp = String(body.code ?? body.otp ?? '').trim();
@@ -1023,13 +794,13 @@ async function handleSuperAdminVerifyOtp(c: any) {
     return c.json({ error: 'Email and 6-digit security OTP are required.' }, 400);
   }
 
-  if (cleanEmail !== configuredEmail) {
+  if (configuredEmail && cleanEmail !== configuredEmail) {
     return c.json({ error: 'Invalid Super Admin credentials.' }, 401);
   }
 
   const sql = c.get('sql');
   const user = await dbGetUserByEmail(sql, cleanEmail);
-  if (!user || user.role !== 'SUPER_ADMIN' || !user.isActive || user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
+  if (!user || !isConfiguredSuperAdmin(user, c.env)) {
     return c.json({ error: 'Super Admin account unavailable.' }, 403);
   }
 
@@ -1096,21 +867,17 @@ superAdminRoutes.post('/api/super-admin/verify-login-otp', authIpRateLimiter, ha
 
 superAdminRoutes.post('/api/super-admin/resend-otp', authIpRateLimiter, async (c) => {
   const configuredEmail = getMainSuperAdminEmail(c.env);
-  if (!configuredEmail) {
-    return c.json({ error: 'Super Admin authentication is not configured on this server.' }, 503);
-  }
-
   const body = await parseJsonBody<{ email?: string; purpose?: 'login' | 'reset'; type?: 'login' | 'reset' }>(c);
   const cleanEmail = (body.email || '').trim().toLowerCase();
   const purpose = body.purpose === 'reset' || body.type === 'reset' ? 'reset' : 'login';
 
-  if (!cleanEmail || cleanEmail !== configuredEmail) {
+  if (!cleanEmail || (configuredEmail && cleanEmail !== configuredEmail)) {
     return c.json({ error: 'Invalid Super Admin email.' }, 401);
   }
 
   const sql = c.get('sql');
   const user = await dbGetUserByEmail(sql, cleanEmail);
-  if (!user || user.role !== 'SUPER_ADMIN') {
+  if (!user || !isConfiguredSuperAdmin(user, c.env)) {
     return c.json({ error: 'Super Admin account not found.' }, 404);
   }
 
@@ -1151,10 +918,6 @@ superAdminRoutes.post('/api/super-admin/resend-otp', authIpRateLimiter, async (c
 
 superAdminRoutes.post('/api/super-admin/forgot-password', authIpRateLimiter, async (c) => {
   const configuredEmail = getMainSuperAdminEmail(c.env);
-  if (!configuredEmail) {
-    return c.json({ error: 'Super Admin authentication is not configured on this server.' }, 503);
-  }
-
   const body = await parseJsonBody<{ email?: string }>(c);
   const cleanEmail = (body.email || '').trim().toLowerCase();
   if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -1162,16 +925,15 @@ superAdminRoutes.post('/api/super-admin/forgot-password', authIpRateLimiter, asy
   }
 
   const sql = c.get('sql');
-  if (cleanEmail !== configuredEmail) {
+  if (configuredEmail && cleanEmail !== configuredEmail) {
     return c.json({
       success: true,
       message: 'If this email belongs to an authorized Super Admin account, a 6-digit reset verification code has been dispatched.'
     });
   }
 
-  await bootstrapSuperAdminIfNeeded(sql, c.env);
   const user = await dbGetUserByEmail(sql, cleanEmail);
-  if (!user || user.role !== 'SUPER_ADMIN') {
+  if (!user || !isConfiguredSuperAdmin(user, c.env)) {
     return c.json({
       success: true,
       message: 'If this email belongs to an authorized Super Admin account, a 6-digit reset verification code has been dispatched.'
@@ -1225,10 +987,6 @@ superAdminRoutes.post('/api/super-admin/forgot-password', authIpRateLimiter, asy
 
 superAdminRoutes.post('/api/super-admin/reset-password', authIpRateLimiter, async (c) => {
   const configuredEmail = getMainSuperAdminEmail(c.env);
-  if (!configuredEmail) {
-    return c.json({ error: 'Super Admin authentication is not configured on this server.' }, 503);
-  }
-
   const body = await parseJsonBody<{ email?: string; otp?: string; code?: string; newPassword?: string }>(c);
   const cleanEmail = (body.email || '').trim().toLowerCase();
   const otp = String(body.code ?? body.otp ?? '').trim();
@@ -1237,7 +995,7 @@ superAdminRoutes.post('/api/super-admin/reset-password', authIpRateLimiter, asyn
   if (!cleanEmail || !otp || !newPassword) {
     return c.json({ error: 'Email, 6-digit OTP code, and new password are required.' }, 400);
   }
-  if (cleanEmail !== configuredEmail) {
+  if (configuredEmail && cleanEmail !== configuredEmail) {
     return c.json({ error: 'Invalid Super Admin credentials.' }, 401);
   }
   if (newPassword.length < 10 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
@@ -1246,7 +1004,7 @@ superAdminRoutes.post('/api/super-admin/reset-password', authIpRateLimiter, asyn
 
   const sql = c.get('sql');
   const user = await dbGetUserByEmail(sql, cleanEmail);
-  if (!user || user.role !== 'SUPER_ADMIN') {
+  if (!user || !isConfiguredSuperAdmin(user, c.env)) {
     return c.json({ error: 'Super Admin account not found.' }, 404);
   }
 
@@ -1397,22 +1155,33 @@ superAdminRoutes.post('/api/super-admin/test-smtp', requireSuperAdmin, async (c)
 });
 
 superAdminRoutes.post('/api/super-admin/otp-email-preview', requireSuperAdmin, async (c) => {
-  const { otp = '482910', purpose = 'signup', recipientEmail } = await parseJsonBody<{
+  const { otp, dummyOtp, purpose = 'signup', recipientEmail } = await parseJsonBody<{
     otp?: string;
+    dummyOtp?: string;
     purpose?: 'signup' | 'login' | 'reset';
     recipientEmail?: string;
   }>(c);
+  const sampleOtp = String(dummyOtp || otp || '482910');
   const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
+  const cleanPurpose = purpose === 'login' || purpose === 'reset' ? purpose : 'signup';
   const rendered = buildOtpEmailTemplate({
-    otp: String(otp),
-    purpose: purpose === 'login' || purpose === 'reset' ? purpose : 'signup',
+    otp: sampleOtp,
+    purpose: cleanPurpose,
     websiteUrl
   });
+  const diag = getSafeEmailDiagnostics(c.env);
   return c.json({
     success: true,
+    previewOnly: true,
+    purpose: cleanPurpose,
+    dummyOtp: sampleOtp,
     recipientEmail: recipientEmail || 'artist@example.com',
+    senderEmail: diag.senderEmail,
+    replyTo: diag.replyTo,
+    websiteUrl,
+    expiryMinutes: Math.round(OTP_EXPIRY_SECONDS / 60),
     ...rendered,
-    diagnostics: getSafeEmailDiagnostics(c.env)
+    diagnostics: diag
   });
 });
 
@@ -1586,7 +1355,7 @@ superAdminRoutes.get('/api/super-admin/session', requireSuperAdmin, async (c) =>
     session: {
       email: user.email,
       fullName: user.fullName,
-      role: user.role,
+      role: isSuperAdminRole(user.role) ? 'SUPER_ADMIN' : user.role,
       tokenPrefix: session.token.slice(0, 12) + '...',
       loginAt: session.createdAt ? new Date(session.createdAt).toISOString() : new Date().toISOString(),
       lastActivityAt: session.lastSeenAt ? new Date(session.lastSeenAt).toISOString() : new Date().toISOString(),
@@ -1989,7 +1758,7 @@ superAdminRoutes.post('/api/super-admin/releases/:id/review', requireSuperAdmin,
 
       let notifType: 'approved' | 'rejected' | 'changes_requested' = 'approved';
       let notifTitle = 'Release Approved!';
-      let notifMessage = `Your release "${rel.title}" has been approved by Rudraatma Admin.`;
+      let notifMessage = `Your release "${rel.title}" has been approved by RUDRAATMAA Admin.`;
 
       if (action === 'approve') {
         rel.status = 'Approved';
@@ -2254,7 +2023,7 @@ superAdminRoutes.post('/api/super-admin/support/:id/respond', requireSuperAdmin,
         ticket.resolutionHistory.unshift(historyEntry);
         ticket.messages = ticket.messages || [];
         ticket.messages.push({
-          sender: 'Rudraatma Support (Super Admin)',
+          sender: 'RUDRAATMAA Support (Super Admin)',
           text: response.trim(),
           time: new Date().toISOString()
         });
@@ -2333,7 +2102,7 @@ superAdminRoutes.post('/api/super-admin/support/:id/ai-suggest', requireSuperAdm
     return c.json({ error: 'Ticket subject or message context required.' }, 400);
   }
 
-  const fallbackDraft = `Hello,\n\nThank you for contacting Rudraatma Music Distribution regarding "${subject || 'your support inquiry'}". We have reviewed your message and our artist support team is actively looking into this.\n\nPlease ensure your release metadata and KYC details match your registered artist profile. We will update you shortly once processed.\n\nBest regards,\nRudraatma Support Team`;
+  const fallbackDraft = `Hello,\n\nThank you for contacting RUDRAATMAA Music Distribution regarding "${subject || 'your support inquiry'}". We have reviewed your message and our artist support team is actively looking into this.\n\nPlease ensure your release metadata and KYC details match your registered artist profile. We will update you shortly once processed.\n\nBest regards,\nRUDRAATMAA Support Team`;
 
   if (!c.env.GEMINI_API_KEY?.trim()) {
     return c.json({ draft: fallbackDraft, aiStatus: 'NOT_CONFIGURED' });
@@ -2349,7 +2118,7 @@ superAdminRoutes.post('/api/super-admin/support/:id/ai-suggest', requireSuperAdm
         actorEmail: admin.email,
         entityId: c.req.param('id'),
         systemInstruction:
-          'You are drafting a polite, accurate support reply for Rudraatma Music Distribution. Never promise refunds, guaranteed DSP dates, or policy exceptions.',
+          'You are drafting a polite, accurate support reply for RUDRAATMAA Music Distribution. Never promise refunds, guaranteed DSP dates, or policy exceptions.',
         prompt: `Source Type: ${sourceType || 'ticket'}\nSubject: ${subject || ''}\nMessage: ${message || ''}\nWrite ONLY the customer-ready plain text reply.`
       },
       c.get('fetcher')
@@ -2394,7 +2163,7 @@ superAdminRoutes.post('/api/super-admin/notifications/broadcast', requireSuperAd
       title: title.trim(),
       message: message.trim(),
       release_title: 'Platform Announcement',
-      artist_name: 'Rudraatma Music',
+      artist_name: 'RUDRAATMAA Music Distribution',
       created_at: nowIso,
       expires_at: Date.now() + 7 * 86_400_000
     });
@@ -2701,7 +2470,7 @@ async function executeArtistProfileDecision(params: {
         : 'Artist Profile Approved!',
       message: promoClaimed
         ? `Your artist profile has been approved and complimentary 1-month distribution (up to 5 releases) is now active.`
-        : 'Your artist profile has been verified and approved by Rudraatma Music Distribution.',
+        : 'Your artist profile has been verified and approved by RUDRAATMAA Music Distribution.',
       release_title: 'Artist Profile Verification',
       artist_name: (profileData as any).stageName || user.fullName,
       created_at: nowIso,
@@ -2714,8 +2483,8 @@ async function executeArtistProfileDecision(params: {
       {
         email: user.email,
         subject: promoClaimed
-          ? 'Rudraatma Music: Artist Profile Approved + 1-Month Free Distribution Activated'
-          : 'Rudraatma Music: Artist Profile Approved',
+          ? 'RUDRAATMAA Music Distribution: Artist Profile Approved + 1-Month Free Distribution Activated'
+          : 'RUDRAATMAA Music Distribution: Artist Profile Approved',
         title: promoClaimed ? `Welcome to First-10 Free Plan (Slot #${promoClaimed.slotNumber})` : 'Artist Profile Verified',
         body: promoClaimed
           ? `Congratulations ${user.fullName}! Your artist profile was approved and Slot #${promoClaimed.slotNumber} (1 month free, up to 5 releases) is now active.`
@@ -2744,7 +2513,7 @@ async function executeArtistProfileDecision(params: {
       sql,
       {
         email: user.email,
-        subject: isRej ? 'Rudraatma Music: Artist Profile Rejected' : 'Rudraatma Music: Profile Changes Requested',
+        subject: isRej ? 'RUDRAATMAA Music Distribution: Artist Profile Rejected' : 'RUDRAATMAA Music Distribution: Profile Changes Requested',
         title: isRej ? 'Artist Profile Not Approved' : 'Updates Needed on Your Artist Profile',
         body: `Reason: ${reason?.trim() || 'Updates required.'}`,
         purpose: isRej ? 'profile_rejected' : 'profile_changes_requested'
@@ -3193,7 +2962,7 @@ superAdminRoutes.post('/api/super-admin/ai-assistant/chat', requireSuperAdmin, a
         feature: 'executive_assistant',
         actorEmail: admin.email,
         systemInstruction:
-          'You are Rudra AI inside Rudraatma Command Center. Cite ONLY numbers from LIVE_CONTEXT. Never claim you executed any state change without Owner confirmation.',
+          'You are Rudra AI inside RUDRAATMAA Music Distribution Command Center. Cite ONLY numbers from LIVE_CONTEXT. Never claim you executed any state change without Owner confirmation.',
         prompt: `LIVE_CONTEXT:\n${JSON.stringify(contextSummary, null, 2)}\n${recentHistory ? `\nRECENT:\n${recentHistory}\n` : ''}\nSUPER_ADMIN_MESSAGE: ${message.trim()}`
       },
       c.get('fetcher')

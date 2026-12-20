@@ -4,6 +4,7 @@ import {
   dbCheckSchemaReady,
   dbGetPlatformSetting,
   dbGetPlatformSettings,
+  dbHasActiveSuperAdmin,
   dbListPromotions,
   dbSavePlatformSetting,
   resolveDatabaseUrl
@@ -97,41 +98,16 @@ const CORE_REQUIRED_TABLES = [
   'email_queue'
 ];
 
-function evaluateSuperAdminConfig(env: any): { configured: boolean; missingVars: string[] } {
-  const missingVars: string[] = [];
-  if (!(env.SUPER_ADMIN_EMAIL || '').trim()) {
-    missingVars.push('SUPER_ADMIN_EMAIL');
-  }
-  const hasPasswordHash = Boolean((env.SUPER_ADMIN_PASSWORD_HASH || '').trim());
-  const hasLegacyPassword = Boolean((env.SUPER_ADMIN_PASSWORD || '').trim());
-  if (!hasPasswordHash && !hasLegacyPassword) {
-    missingVars.push('SUPER_ADMIN_PASSWORD_HASH');
-  }
-  return {
-    configured: missingVars.length === 0,
-    missingVars
-  };
-}
-
 async function handleReadinessCheck(c: any) {
   const dbUrl = resolveDatabaseUrl(c.env);
   const dbCheck = await runDatabaseHealthCheck(c);
-  const superAdmin = evaluateSuperAdminConfig(c.env);
   const emailDiag = getSafeEmailDiagnostics(c.env);
 
   const missingConfiguration: string[] = [];
   if (!dbUrl && c.env.NODE_ENV === 'production') {
     missingConfiguration.push('DATABASE_URL');
   }
-  missingConfiguration.push(...superAdmin.missingVars, ...emailDiag.missingVars);
-
-  const baseChecks = {
-    worker: true,
-    databaseConnected: dbCheck.ok,
-    superAdminConfigured: superAdmin.configured,
-    emailOtpConfigured: emailDiag.configured,
-    razorpayConfigured: Boolean((c.env.RAZORPAY_KEY_ID || '').trim() && (c.env.RAZORPAY_KEY_SECRET || '').trim())
-  };
+  missingConfiguration.push(...emailDiag.missingVars);
 
   if (!dbCheck.ok) {
     return c.json(
@@ -142,8 +118,14 @@ async function handleReadinessCheck(c: any) {
         worker: 'ok',
         database: 'disconnected',
         schema: { ok: false, missingTables: CORE_REQUIRED_TABLES },
-        checks: baseChecks,
-        missingConfiguration: [...new Set(missingConfiguration)],
+        checks: {
+          worker: true,
+          databaseConnected: false,
+          superAdminConfigured: false,
+          emailOtpConfigured: emailDiag.configured,
+          razorpayConfigured: Boolean((c.env.RAZORPAY_KEY_ID || '').trim() && (c.env.RAZORPAY_KEY_SECRET || '').trim())
+        },
+        missingConfiguration: [...new Set([...missingConfiguration, 'SUPER_ADMIN_ACCOUNT'])],
         timestamp: new Date().toISOString()
       },
       503
@@ -155,7 +137,14 @@ async function handleReadinessCheck(c: any) {
     if (!schema.ok) {
       missingConfiguration.push(...schema.missingTables.map((t) => `table:${t}`));
     }
-    const ready = dbCheck.ok && schema.ok && superAdmin.configured && emailDiag.configured;
+    const superAdminConfigured = schema.ok
+      ? await dbHasActiveSuperAdmin(c.get('sql'), c.env.SUPER_ADMIN_EMAIL)
+      : false;
+    if (!superAdminConfigured) {
+      missingConfiguration.push('SUPER_ADMIN_ACCOUNT');
+    }
+
+    const ready = dbCheck.ok && schema.ok && superAdminConfigured && emailDiag.configured;
     return c.json(
       {
         status: ready ? 'ready' : 'not_ready',
@@ -166,7 +155,11 @@ async function handleReadinessCheck(c: any) {
         dbLatencyMs: dbCheck.latencyMs,
         schema,
         checks: {
-          ...baseChecks,
+          worker: true,
+          databaseConnected: dbCheck.ok,
+          superAdminConfigured,
+          emailOtpConfigured: emailDiag.configured,
+          razorpayConfigured: Boolean((c.env.RAZORPAY_KEY_ID || '').trim() && (c.env.RAZORPAY_KEY_SECRET || '').trim()),
           schemaReady: schema.ok
         },
         missingConfiguration: [...new Set(missingConfiguration)],
@@ -184,7 +177,11 @@ async function handleReadinessCheck(c: any) {
         database: 'error',
         schema: { ok: false, missingTables: CORE_REQUIRED_TABLES },
         checks: {
-          ...baseChecks,
+          worker: true,
+          databaseConnected: dbCheck.ok,
+          superAdminConfigured: false,
+          emailOtpConfigured: emailDiag.configured,
+          razorpayConfigured: Boolean((c.env.RAZORPAY_KEY_ID || '').trim() && (c.env.RAZORPAY_KEY_SECRET || '').trim()),
           schemaReady: false
         },
         missingConfiguration: [...new Set(missingConfiguration)],
@@ -252,7 +249,7 @@ healthRoutes.post('/api/contact', async (c) => {
     success: true,
     ticketNumber: `RAD-${Date.now().toString().slice(-6)}`,
     message:
-      'Thank you for contacting Rudraatma Music. Our artist relations desk will review your inquiry and respond within 24 to 48 business hours.'
+      'Thank you for contacting RUDRAATMAA Music Distribution. Our artist relations desk will review your inquiry and respond within 24 to 48 business hours.'
   });
 });
 
@@ -276,6 +273,6 @@ healthRoutes.post('/api/feedback', async (c) => {
   await dbSavePlatformSetting(sql, 'artist_feedbacks', existing.slice(0, 500));
   return c.json({
     success: true,
-    message: 'Thank you for your feedback! The Rudraatma Music team directly reviews all suggestions to enhance our artist tools.'
+    message: 'Thank you for your feedback! The RUDRAATMAA Music Distribution team directly reviews all suggestions to enhance our artist tools.'
   });
 });

@@ -99,7 +99,7 @@ export const RightAdminSidebar: React.FC<Props> = ({
               </div>
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-white truncate">
-                  Rudraatma Music
+                  RUDRAATMAA Music Distribution
                 </p>
                 <p className="text-[11px] text-slate-400 truncate">
                   Admin Workspace

@@ -79,7 +79,7 @@ export interface AiAutomationSettings {
 
 export const DEFAULT_AI_AUTOMATION_SETTINGS: AiAutomationSettings = {
   general: {
-    brandName: 'Rudraatma Music Distribution',
+    brandName: 'RUDRAATMAA Music Distribution',
     supportEmail: OFFICIAL_COMPANY_EMAIL,
     defaultLanguage: 'English',
     timezone: 'Asia/Kolkata'
@@ -290,7 +290,6 @@ export async function recordAiChatTurn(
 function getUnsubscribeSecret(env: WorkerEnv): string {
   return (
     env.UNSUBSCRIBE_SECRET?.trim() ||
-    env.SUPER_ADMIN_BOOTSTRAP_SECRET?.trim() ||
     env.GOOGLE_SCRIPT_SECRET?.trim() ||
     'rudraatma-promo-unsubscribe-hmac-key'
   );

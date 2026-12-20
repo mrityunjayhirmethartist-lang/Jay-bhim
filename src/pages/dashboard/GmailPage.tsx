@@ -219,7 +219,7 @@ export const GmailPage: React.FC = () => {
     setConfirmDialog({
       open: true,
       title: 'Disconnect Gmail Account?',
-      description: `Are you sure you want to disconnect ${gmailUser?.email || 'your Gmail account'} from Rudraatma Music? Your Gmail data will not be affected, and you can reconnect anytime.`,
+      description: `Are you sure you want to disconnect ${gmailUser?.email || 'your Gmail account'} from RUDRAATMAA Music Distribution? Your Gmail data will not be affected, and you can reconnect anytime.`,
       confirmLabel: 'Disconnect Gmail',
       variant: 'danger',
       onConfirm: async () => {
@@ -548,7 +548,7 @@ export const GmailPage: React.FC = () => {
             <div className="space-y-2">
               <h2 className="text-xl font-bold text-white">Connect Your Personal Gmail</h2>
               <p className="text-xs sm:text-sm text-slate-400 max-w-lg mx-auto leading-relaxed">
-                Authorize Rudraatma Music Distribution to display your Gmail inbox, organize labels, download attachments, and send replies when you explicitly confirm.
+                Authorize RUDRAATMAA Music Distribution to display your Gmail inbox, organize labels, download attachments, and send replies when you explicitly confirm.
               </p>
             </div>
 
@@ -558,7 +558,7 @@ export const GmailPage: React.FC = () => {
                 <span>Privacy & Account Separation</span>
               </div>
               <p className="text-slate-400 leading-relaxed">
-                Your personal Gmail connection is isolated to your workspace session and stored securely on the backend. Official Rudraatma transactional emails (<span className="font-mono text-slate-300">rudraatmamusic@gmail.com</span>) remain completely separate, and no email is ever sent from your account without your explicit confirmation.
+                Your personal Gmail connection is isolated to your workspace session and stored securely on the backend. Official RUDRAATMAA Music Distribution emails (<span className="font-mono text-slate-300">no-reply@rudraatmamusicdistribution.online</span> / <span className="font-mono text-slate-300">rudraatmaa@gmail.com</span>) remain completely separate, and no email is ever sent from your account without your explicit confirmation.
               </p>
             </div>
 

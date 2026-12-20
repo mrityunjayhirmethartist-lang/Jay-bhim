@@ -9,11 +9,11 @@ import {
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   maintenanceMode: false,
-  maintenanceMessage: 'Rudraatma Music Distribution is undergoing scheduled maintenance. Please check back shortly.',
+  maintenanceMessage: 'RUDRAATMAA Music Distribution is undergoing scheduled maintenance. Please check back shortly.',
   websiteAnnouncement: '',
   homepageBannerTitle: 'Distribution · Devotion · Beyond',
   homepageBannerSubtitle: 'Global music distribution, 100% artist royalties, YouTube Content ID, and studio-grade catalog control.',
-  seoTitle: 'RUDRAATMA Music — Global Music Distribution',
+  seoTitle: 'RUDRAATMAA Music Distribution — Global Music Distribution',
   seoDescription: 'Independent Indian and global music distribution platform with 100% royalty transparency.',
   adsEnabled: false,
   analyticsId: '',
@@ -507,5 +507,8 @@ export function evaluateReleaseUploadEligibility(
 
 export function sanitizeUserForClient(user: StoredUser): Omit<StoredUser, 'passwordHash'> {
   const { passwordHash: _ignored, ...rest } = user;
+  if (String(rest.role || '').trim().toUpperCase() === 'SUPER_ADMIN') {
+    rest.role = 'SUPER_ADMIN';
+  }
   return rest;
 }

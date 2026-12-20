@@ -231,7 +231,7 @@ export function registerGmailRoutes(app: express.Express, deps: GmailRouteDeps) 
 
     return res.json({
       success: true,
-      message: 'Personal Gmail connected securely to your Rudraatma session.'
+      message: 'Personal Gmail connected securely to your RUDRAATMAA Music Distribution session.'
     });
   });
 

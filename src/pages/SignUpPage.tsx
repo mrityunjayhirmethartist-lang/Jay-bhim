@@ -383,11 +383,11 @@ export const SignUpPage: React.FC = () => {
                   <div className="flex flex-col sm:flex-row items-center justify-center gap-2 text-[11px] text-cyan-400 bg-cyan-950/30 border border-cyan-800/40 py-1.5 px-3 rounded-xl mx-auto w-fit mt-3">
                     <span className="flex items-center gap-1.5">
                       <span className="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
-                      <span>Sender: rudraatmamusic@gmail.com</span>
+                      <span>Sender: no-reply@rudraatmamusicdistribution.online</span>
                     </span>
                     <span className="hidden sm:inline text-slate-500">|</span>
                     <span className="text-slate-300">
-                      Reply-To: <strong className="text-white font-mono">rudraatmamusic@gmail.com</strong>
+                      Reply-To: <strong className="text-white font-mono">rudraatmaa@gmail.com</strong>
                     </span>
                   </div>
 
@@ -471,7 +471,7 @@ export const SignUpPage: React.FC = () => {
                     Create Artist Account
                   </h1>
                   <p className="text-xs text-slate-400 mt-1">
-                    Register with Rudraatma Music to distribute and monetize your catalog
+                    Register with RUDRAATMAA Music Distribution to distribute and monetize your catalog
                   </p>
                 </div>
 
@@ -526,7 +526,7 @@ export const SignUpPage: React.FC = () => {
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         required
-                        placeholder="artist@rudraatmamusic.com"
+                        placeholder="artist@rudraatmamusicdistribution.online"
                         className="w-full pl-10 pr-3.5 py-2.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
                       />
                     </div>

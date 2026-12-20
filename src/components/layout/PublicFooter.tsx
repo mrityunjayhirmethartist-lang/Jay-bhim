@@ -16,13 +16,13 @@ export const PublicFooter: React.FC = () => {
               <BrandLogo size="md" />
             </a>
             <p className="text-slate-400 text-sm leading-relaxed max-w-sm">
-              RUDRAATMA Music Distribution is an independent digital music distribution and Rudraatma Music Label platform delivering global catalog administration and verified royalty tracking.
+              RUDRAATMAA Music Distribution is an independent digital music distribution and music label platform delivering global catalog administration and verified royalty tracking.
             </p>
             <div className="pt-2 space-y-2 text-xs text-slate-400">
               <div className="flex items-center gap-2">
                 <Mail className="w-4 h-4 text-blue-400 shrink-0" />
-                <a href="mailto:support@rudraatmamusic.com" className="text-slate-300 hover:text-white transition-colors">
-                  support@rudraatmamusic.com
+                <a href="mailto:rudraatmaa@gmail.com" className="text-slate-300 hover:text-white transition-colors">
+                  rudraatmaa@gmail.com
                 </a>
               </div>
               <div className="flex items-center gap-2">
@@ -64,7 +64,7 @@ export const PublicFooter: React.FC = () => {
               </li>
               <li>
                 <a href="/about" onClick={(e) => { e.preventDefault(); navigate('/about'); }} className="hover:text-white transition-colors text-left inline-block">
-                  About Rudraatma Music
+                  About RUDRAATMAA Music Distribution
                 </a>
               </li>
               <li>
@@ -157,7 +157,7 @@ export const PublicFooter: React.FC = () => {
         {/* Bottom bar */}
         <div className="mt-12 pt-8 border-t border-slate-900 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
           <div>
-            © 2026 RUDRAATMA Music Distribution (Rudraatma Music). All Rights Reserved.
+            © 2026 RUDRAATMAA Music Distribution. All Rights Reserved.
           </div>
           <div className="flex items-center gap-4 text-slate-400">
             <span>All visible content in English</span>

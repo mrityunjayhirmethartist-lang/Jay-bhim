@@ -5,6 +5,9 @@
 NODE_ENV=development
 APP_URL=https://rudraatmamusicdistribution.online
 FRONTEND_URL=https://rudraatmamusicdistribution.online
+ADMIN_LOGIN_URL=https://admin.rudraatmamusicdistribution.online
+# Optional comma-separated list of additional HTTPS origins (e.g. Cloudflare Pages external Admin Login site):
+ALLOWED_ORIGINS=
 # Public URL of this API Worker (used to build default OAuth callbacks if provider redirect URI is omitted):
 API_BASE_URL=https://api-v2.rudraatmamusicdistribution.online
 BACKEND_URL=https://api-v2.rudraatmamusicdistribution.online
@@ -14,16 +17,12 @@ DATABASE_URL=
 # Optional alias if upgrading from Render/external Postgres:
 EXTERNAL_DATABASE_URL=
 
-# --- Super Admin Configuration (Set as encrypted Wrangler Secrets) ---
-SUPER_ADMIN_EMAIL=
-# Preferred: PBKDF2-SHA256 hash (`pbkdf2_sha256$100000$<saltHex>$<hashHex>`)
-SUPER_ADMIN_PASSWORD_HASH=
-# Optional legacy fallback (only used if SUPER_ADMIN_PASSWORD_HASH is unset)
-SUPER_ADMIN_PASSWORD=
-SUPER_ADMIN_BOOTSTRAP_SECRET=
-SUPER_ADMIN_NAME=Rudraatma Super Admin
+# --- Super Admin Configuration (Optional email pin — role is ALWAYS verified from PostgreSQL `users.role`) ---
+SUPER_ADMIN_EMAIL=rudraatmaa@gmail.com
+SUPER_ADMIN_NAME=RUDRAATMAA Music Distribution Super Admin
 
-# --- Transactional Email Relay (Google Apps Script HTTPS Webhook) ---
+# --- Transactional Email Delivery (Brevo Primary + Apps Script Fallback) ---
+BREVO_API_KEY=
 GOOGLE_SCRIPT_URL=
 GOOGLE_SCRIPT_SECRET=
 

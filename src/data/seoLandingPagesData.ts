@@ -30,11 +30,11 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
   '/india-music-distribution': {
     slug: '/india-music-distribution',
     badge: 'India Artist & Label Infrastructure',
-    seoTitle: 'Best Music Distribution India | RUDRAATMA Distribution',
-    metaDescription: 'Release songs globally with RUDRAATMA Music Distribution in India. Transparent INR pricing, free ISRC & UPC codes, and direct IMPS/UPI royalty payouts.',
+    seoTitle: 'Best Music Distribution India | RUDRAATMAA Music Distribution',
+    metaDescription: 'Release songs globally with RUDRAATMAA Music Distribution in India. Transparent INR pricing, free ISRC & UPC codes, and direct IMPS/UPI royalty payouts.',
     h1: 'Digital Music Distribution Built for Indian Artists & Labels',
-    intro: 'RUDRAATMA Music Distribution gives independent singers, regional producers, and Indian record labels an online music distribution platform with clear INR pricing, 100% master copyright ownership, and verified IMPS/UPI royalty settlements.',
-    serviceName: 'RUDRAATMA India Digital Music Distribution',
+    intro: 'RUDRAATMAA Music Distribution gives independent singers, regional producers, and Indian record labels an online music distribution platform with clear INR pricing, 100% master copyright ownership, and verified IMPS/UPI royalty settlements.',
+    serviceName: 'RUDRAATMAA Music Distribution India',
     serviceType: 'Digital Music Distribution Service',
     primaryCtaLabel: 'Start Distributing in India',
     primaryCtaHref: '/signup',
@@ -47,7 +47,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
     sections: [
       {
         heading: 'Designed for Regional & Pan-India Music Ecosystems',
-        body: 'From Hindi, Punjabi, Tamil, Telugu, Marathi, Bengali, and Bhojpuri releases to independent electronic and hip-hop catalogs, RUDRAATMA Music Distribution enforces structured metadata checks so bilingual titles, lyricists, and primary artist profiles display accurately across streaming stores.',
+        body: 'From Hindi, Punjabi, Tamil, Telugu, Marathi, Bengali, and Bhojpuri releases to independent electronic and hip-hop catalogs, RUDRAATMAA Music Distribution enforces structured metadata checks so bilingual titles, lyricists, and primary artist profiles display accurately across streaming stores.',
         bullets: [
           'Free official ISRC (track-level) and UPC (release-level) barcode generation on all plans',
           'Quality review completed by our operations desk within 24–72 business hours',
@@ -67,7 +67,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
     ],
     faqs: [
       {
-        question: 'Which digital music platforms does RUDRAATMA Music Distribution support in India?',
+        question: 'Which digital music platforms does RUDRAATMAA Music Distribution support in India?',
         answer: 'Approved releases can be delivered to global and Indian streaming platforms including Spotify, Apple Music, YouTube Music, JioSaavn, Amazon Music, Deezer, and Tidal after passing technical quality verification.'
       },
       {
@@ -76,7 +76,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
       },
       {
         question: 'Do I have to pay USD foreign-exchange fees to distribute my music?',
-        answer: 'No. RUDRAATMA Music Distribution prices all one-time releases and recurring artist plans directly in Indian Rupees (INR), starting at ₹20 for a Single Track.'
+        answer: 'No. RUDRAATMAA Music Distribution prices all one-time releases and recurring artist plans directly in Indian Rupees (INR), starting at ₹20 for a Single Track.'
       }
     ],
     relatedLinks: [
@@ -90,8 +90,8 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
   '/spotify-youtube-music-distribution': {
     slug: '/spotify-youtube-music-distribution',
     badge: 'Streaming Delivery & Quality Review',
-    seoTitle: 'Spotify & YouTube Music Distribution | RUDRAATMA Music',
-    metaDescription: 'Distribute lossless WAV & FLAC masters to Spotify and YouTube Music with RUDRAATMA Music Distribution. Fast 24–72h QC review and free ISRC barcodes.',
+    seoTitle: 'Spotify & YouTube Music Distribution | RUDRAATMAA Music Distribution',
+    metaDescription: 'Distribute lossless WAV & FLAC masters to Spotify and YouTube Music with RUDRAATMAA Music Distribution. Fast 24–72h QC review and free ISRC barcodes.',
     h1: 'Spotify & YouTube Music Distribution for Artists & Labels',
     intro: 'Deliver studio-grade singles, EPs, and albums to Spotify and YouTube Music without distorted audio transcoding, artist profile mix-ups, or metadata rejections.',
     serviceName: 'Spotify & YouTube Music Distribution Service',
@@ -107,7 +107,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
     sections: [
       {
         heading: 'How Fast Music Distribution Works Without Compromising QC',
-        body: 'Rapid delivery fails when tracks get rejected by DSP automated scanners. RUDRAATMA inspects audio files and cover artwork first so your submission enters Spotify and YouTube ingestion queues clean.',
+        body: 'Rapid delivery fails when tracks get rejected by DSP automated scanners. RUDRAATMAA Music Distribution inspects audio files and cover artwork first so your submission enters Spotify and YouTube ingestion queues clean.',
         bullets: [
           'Internal technical compliance review completed in 24 to 72 business hours',
           'Schedule releases 14+ calendar days ahead so Spotify editorial pitching windows stay open',
@@ -131,12 +131,12 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
         answer: 'Our team performs technical quality checks within 24 to 72 business hours. After dispatch, Spotify and YouTube typically process ingestion within 5 to 14 calendar days, so we recommend submitting at least 14 days before your target drop date.'
       },
       {
-        question: 'Can I keep my existing Spotify streams when moving to RUDRAATMA?',
+        question: 'Can I keep my existing Spotify streams when moving to RUDRAATMAA Music Distribution?',
         answer: 'Yes. Enter the exact existing track ISRC codes, identical track titles, and exact artist name spelling during submission so streaming platforms match your existing catalog history.'
       },
       {
         question: 'Do you charge extra for ISRC or UPC barcodes for Spotify releases?',
-        answer: 'No. Every distribution order and subscription on RUDRAATMA Music Distribution includes free ISRC and UPC generation.'
+        answer: 'No. Every distribution order and subscription on RUDRAATMAA Music Distribution includes free ISRC and UPC generation.'
       }
     ],
     relatedLinks: [
@@ -150,11 +150,11 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
   '/free-music-distribution-india': {
     slug: '/free-music-distribution-india',
     badge: 'Transparent Onboarding & Pricing Breakdown',
-    seoTitle: 'Free Account & Low-Cost Music Distribution India | RUDRAATMA',
-    metaDescription: 'Start with free account setup, free ISRC & UPC codes, First-10 approved artist 1-month offer, or ₹20 single releases at RUDRAATMA Music Distribution.',
+    seoTitle: 'Free Account & Low-Cost Music Distribution India | RUDRAATMAA Music Distribution',
+    metaDescription: 'Start with free account setup, free ISRC & UPC codes, First-10 approved artist 1-month offer, or ₹20 single releases at RUDRAATMAA Music Distribution.',
     h1: 'Free Account Setup, Promotional Access & Low-Cost Music Distribution in India',
-    intro: 'Searching for free music distribution or music distribution without upfront subscription commitments? Here is a 100% transparent breakdown of what is genuinely free on RUDRAATMA Music Distribution alongside our low-cost INR pay-per-release options.',
-    serviceName: 'RUDRAATMA Transparent Onboarding & Pay-Per-Release Distribution',
+    intro: 'Searching for free music distribution or music distribution without upfront subscription commitments? Here is a 100% transparent breakdown of what is genuinely free on RUDRAATMAA Music Distribution alongside our low-cost INR pay-per-release options.',
+    serviceName: 'RUDRAATMAA Music Distribution Transparent Onboarding & Pay-Per-Release',
     serviceType: 'Music Distribution & Barcode Services',
     primaryCtaLabel: 'Create Free Artist Account',
     primaryCtaHref: '/signup',
@@ -166,7 +166,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
     ],
     sections: [
       {
-        heading: 'What Is Genuinely Free vs. Paid at RUDRAATMA',
+        heading: 'What Is Genuinely Free vs. Paid at RUDRAATMAA Music Distribution',
         body: 'Many platforms advertise "free distribution" while taking permanent percentage cuts or locking catalogs behind hidden upgrade walls. We publish every cost upfront in INR so you never encounter surprise terms.',
         bullets: [
           'Free: Account creation, dashboard onboarding, and Artist Profile verification submission',
@@ -187,7 +187,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
     ],
     faqs: [
       {
-        question: 'Does RUDRAATMA offer free music distribution without any upfront fees?',
+        question: 'Does RUDRAATMAA Music Distribution offer free music distribution without any upfront fees?',
         answer: 'Creating an account, generating ISRC & UPC codes, and submitting your Artist Profile for verification require zero upfront payment. Additionally, our First-10 Approved Artists promotional program provides 1 month of complimentary access upon Super Admin approval while slots remain. Standard ongoing single-track distribution is priced transparently at ₹20 one-time (or ₹50 for an EP/Album).'
       },
       {
@@ -210,11 +210,11 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
   '/music-label-services': {
     slug: '/music-label-services',
     badge: 'Record Label & Multi-Artist Portal',
-    seoTitle: 'Music Label Services & Catalog Tools | RUDRAATMA Music',
-    metaDescription: 'Scale your record label with RUDRAATMA Music Label services. Multi-artist rosters, My Labels workspace, team access, and INR royalty ledger tracking.',
+    seoTitle: 'Music Label Services & Catalog Tools | RUDRAATMAA Music Distribution',
+    metaDescription: 'Scale your record label with RUDRAATMAA Music Distribution label services. Multi-artist rosters, My Labels workspace, team access, and INR royalty ledger tracking.',
     h1: 'Music Label Services & Multi-Artist Catalog Infrastructure',
     intro: 'Built for independent record labels, production houses, and artist collectives in India. Manage multiple imprint names, separate artist rosters, contributor credits, and consolidated royalty ledgers from a single label command center.',
-    serviceName: 'Rudraatma Music Label Distribution & Administration',
+    serviceName: 'RUDRAATMAA Music Distribution Label & Rights Administration',
     serviceType: 'Record Label Distribution & Rights Administration',
     primaryCtaLabel: 'Launch Your Label Workspace',
     primaryCtaHref: '/signup',
@@ -227,7 +227,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
     sections: [
       {
         heading: 'Built for Growing Indian Music Labels & Production Houses',
-        body: 'Rudraatma Music Label workflows remove spreadsheet chaos. Whether you manage three indie singers on Growth Monthly (₹200/month) or an entire roster on Unlimited Annual (₹3,500/year), every release passes through uniform technical QC.',
+        body: 'RUDRAATMAA Music Distribution label workflows remove spreadsheet chaos. Whether you manage three indie singers on Growth Monthly (₹200/month) or an entire roster on Unlimited Annual (₹3,500/year), every release passes through uniform technical QC.',
         bullets: [
           'Batch album & EP packaging supporting up to 15 sequential tracks per release',
           'Dedicated UPC barcode assignment per album and unique ISRC per recording',
@@ -247,7 +247,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
     ],
     faqs: [
       {
-        question: 'Which RUDRAATMA plans include Record Label profile management?',
+        question: 'Which RUDRAATMAA Music Distribution plans include Record Label profile management?',
         answer: 'Growth Monthly (₹200/mo), Growth Annual (₹2,300/yr), Unlimited Monthly (₹300/mo), and Unlimited Annual (₹3,500/yr) include My Labels management, multi-artist rosters, and Smart Links. Unlimited tiers also include multi-user team invites.'
       },
       {
@@ -255,7 +255,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
         answer: 'Yes. Unlimited plans support multi-label catalog management so production houses can organize distinct genre imprints cleanly.'
       },
       {
-        question: 'Does Rudraatma claim any master rights from labels on the platform?',
+        question: 'Does RUDRAATMAA Music Distribution claim any master rights from labels on the platform?',
         answer: 'No. Labels and artists retain 100% copyright and master ownership under a non-exclusive distribution agreement.'
       }
     ],
@@ -270,7 +270,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
   '/music-distribution-for-independent-artists': {
     slug: '/music-distribution-for-independent-artists',
     badge: 'For Solo Singers, Composers & Beatmakers',
-    seoTitle: 'Music Distribution for Independent Artists | RUDRAATMA Music',
+    seoTitle: 'Music Distribution for Independent Artists | RUDRAATMAA Music Distribution',
     metaDescription: 'Independent music distribution built for Indian singers, producers, and composers. Keep 100% copyright ownership with transparent INR royalty payouts.',
     h1: 'Independent Music Distribution Without Giving Up Your Rights',
     intro: 'Release your original singles, EPs, and studio albums across major global and Indian streaming platforms while keeping 100% of your master copyrights and creative independence.',
@@ -287,7 +287,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
     sections: [
       {
         heading: 'From Bedroom Studio to Global Streaming Platforms',
-        body: 'Independent musicians deserve enterprise-grade distribution tools without label politics or confusing foreign currency fees. RUDRAATMA Music Distribution streamlines every technical requirement so you can focus on recording.',
+        body: 'Independent musicians deserve enterprise-grade distribution tools without label politics or confusing foreign currency fees. RUDRAATMAA Music Distribution streamlines every technical requirement so you can focus on recording.',
         bullets: [
           'Simple 4-step workflow: Sign Up → Upload WAV/FLAC & Cover Art → Verify Metadata → Track Earnings',
           'Automated artwork verification checks resolution (3000x3000px) and RGB formatting immediately',
@@ -307,7 +307,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
     ],
     faqs: [
       {
-        question: 'Do I need a record label to distribute music on RUDRAATMA?',
+        question: 'Do I need a record label to distribute music on RUDRAATMAA Music Distribution?',
         answer: 'No. Independent solo artists, singers, beatmakers, and bands can register directly, release singles starting at ₹20 one-time, and manage their own catalog without signing to a label.'
       },
       {
