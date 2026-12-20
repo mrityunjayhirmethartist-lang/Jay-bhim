@@ -329,49 +329,58 @@ authRoutes.post('/api/auth/login', authIpRateLimiter, async (c) => {
   }
 
   if (user.role === 'SUPER_ADMIN') {
-    return c.json(
-      {
-        error: 'Executive Super Admin accounts must sign in through the Super Admin Security Portal with 6-digit Email OTP verification.',
-        redirectTo: '/super-admin/login'
-      },
-      403
-    );
+    if (!isConfiguredSuperAdmin(user, c.env)) {
+      return c.json(
+        { error: 'This account is not authorized for Super Admin access.' },
+        403
+      );
+    }
+
+    const token = 'sa_' + randomHex(32);
+    const session: Session = {
+      token,
+      userId: user.id,
+      createdAt: now,
+      lastSeenAt: now,
+      expiresAt: now + SESSION_IDLE_TIMEOUT_MS
+    };
+    await dbSaveSession(sql, session);
+    await dbSaveAuditLog(sql, {
+      id: 'aud_' + now,
+      actorEmail: cleanEmail,
+      actorRole: 'SUPER_ADMIN',
+      action: 'SUPER_ADMIN_LOGIN',
+      entityType: 'session',
+      entityId: user.id,
+      details: `Super Admin signed in directly via /api/auth/login (no login OTP/2FA).`,
+      timestamp: new Date(now).toISOString()
+    });
+    c.header('Set-Cookie', buildSessionCookieHeader(c, token));
+    return c.json({
+      success: true,
+      requiresOtp: false,
+      redirectTo: '/super-admin',
+      token,
+      user: sanitizeUserForClient(user)
+    });
   }
 
-  const existingLoginOtp = await dbGetOtp(sql, cleanEmail, 'login');
-  const cooldown = checkOtpCooldown(existingLoginOtp, now);
-  if (!cooldown.allowed) {
-    return c.json(
-      { error: `A login verification code was just sent. Please wait ${cooldown.remainingSeconds} seconds before requesting another.` },
-      429
-    );
-  }
-
-  const quota = await checkOtpRequestQuota(sql, cleanEmail, 'login', now);
-  if (!quota.allowed) {
-    return c.json(
-      { error: `Too many login OTP requests. Please wait ${quota.retryAfterSeconds}s and try again.` },
-      429
-    );
-  }
-
-  const { code, record } = await createOtpRecord({ email: cleanEmail, purpose: 'login', now });
-  const mailResult = await sendAppsScriptOtpEmail(c.env, { email: cleanEmail, otp: code, purpose: 'login' }, c.get('fetcher'));
-  if (!mailResult.delivered) {
-    return c.json({ error: mailResult.error || 'Unable to deliver login 2FA OTP email.' }, 502);
-  }
-
-  await dbSaveOtp(sql, record);
-  await recordOtpRequest(sql, cleanEmail, 'login', now);
-
+  const token = randomHex(32);
+  const session: Session = {
+    token,
+    userId: user.id,
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt: now + SESSION_IDLE_TIMEOUT_MS
+  };
+  await dbSaveSession(sql, session);
+  c.header('Set-Cookie', buildSessionCookieHeader(c, token));
   return c.json({
     success: true,
-    requiresOtp: true,
-    requiresLoginOtp: true,
-    email: cleanEmail,
-    message: `A 6-digit login verification code has been sent to ${cleanEmail}.`,
-    expiresInSeconds: OTP_EXPIRY_SECONDS,
-    cooldownSeconds: OTP_COOLDOWN_SECONDS
+    requiresOtp: false,
+    redirectTo: '/dashboard',
+    token,
+    user: sanitizeUserForClient(user)
   });
 });
 

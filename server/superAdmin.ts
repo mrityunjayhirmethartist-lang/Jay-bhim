@@ -344,39 +344,6 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
       return res.status(401).json({ error: 'Invalid Super Admin credentials.' });
     }
 
-    const twoFactorConfigured = Boolean(
-      deps.platformSettings.adminTwoFactorEnabled && deps.platformSettings.adminTotpPinHash
-    );
-    if (twoFactorConfigured) {
-      if (!twoFactorPin || !String(twoFactorPin).trim()) {
-        return res.json({
-          success: false,
-          requiresTwoFactor: true,
-          message: 'Two-Factor Security PIN is required.'
-        });
-      }
-      const pinValid = await bcrypt.compare(
-        String(twoFactorPin).trim(),
-        String(deps.platformSettings.adminTotpPinHash)
-      );
-      if (!pinValid) {
-        const curr = deps.failedLoginAttempts.get(attemptKey) || { count: 0, lockedUntil: 0, lastAttempt: Date.now() };
-        curr.count += 1;
-        curr.lastAttempt = Date.now();
-        if (curr.count >= 5) curr.lockedUntil = Date.now() + 15 * 60 * 1000;
-        deps.failedLoginAttempts.set(attemptKey, curr);
-        await deps.recordAudit(
-          normalizedEmail,
-          'SUPER_ADMIN',
-          'SUPER_ADMIN_LOGIN_FAILED',
-          'security',
-          user.id,
-          `Failed Super Admin 2FA PIN check (${curr.count}/5) from IP ${req.ip || 'unknown'}.`
-        );
-        return res.status(401).json({ error: 'Invalid Two-Factor Security PIN.', requiresTwoFactor: true });
-      }
-    }
-
     deps.failedLoginAttempts.delete(attemptKey);
 
     const now = Date.now();
@@ -389,7 +356,7 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
       expiresAt: now + 30 * 60 * 1000 // 30-minute idle executive session (ephemeral)
     };
     deps.sessions.set(sessionToken, sessionRecord);
-    recordAdminSessionMeta(sessionToken, user, req.ip, twoFactorConfigured);
+    recordAdminSessionMeta(sessionToken, user, req.ip, false);
 
     await deps.recordAudit(
       user.email,
@@ -397,11 +364,13 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
       'SUPER_ADMIN_LOGIN',
       'session',
       user.id,
-      `Super Admin authenticated from IP ${req.ip || 'unknown'}${twoFactorConfigured ? ' (2FA PIN verified)' : ''}.`
+      `Super Admin authenticated directly from IP ${req.ip || 'unknown'} (no login OTP/2FA).`
     );
 
     return res.json({
       success: true,
+      requiresOtp: false,
+      redirectTo: '/super-admin',
       token: sessionToken,
       user: {
         id: user.id,

@@ -7,18 +7,15 @@ import {
   EyeOff,
   ArrowRight,
   AlertCircle,
-  KeyRound,
-  RefreshCw,
   ArrowLeft,
-  CheckCircle2,
-  ShieldCheck
+  CheckCircle2
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useRouter } from '../context/RouterContext';
 import { OtpInput } from '../components/auth/OtpInput';
 import { apiUrl, parseJsonSafe, formatNetworkError } from '../utils/api';
 
-type SuperAdminAuthView = 'credentials' | 'otp' | 'forgot-request' | 'forgot-reset';
+type SuperAdminAuthView = 'credentials' | 'forgot-request' | 'forgot-reset';
 
 export const SuperAdminLoginPage: React.FC = () => {
   const { login } = useAuth();
@@ -27,19 +24,13 @@ export const SuperAdminLoginPage: React.FC = () => {
   const [view, setView] = useState<SuperAdminAuthView>('credentials');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [twoFactorPin, setTwoFactorPin] = useState('');
-  const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Step 2: 6-digit Email OTP verification
-  const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
-  const [cooldown, setCooldown] = useState(0);
-  const [expirySeconds, setExpirySeconds] = useState(600);
-
   // Forgot / Reset Password state
+  const [cooldown, setCooldown] = useState(0);
   const [forgotEmail, setForgotEmail] = useState('');
   const [resetOtpDigits, setResetOtpDigits] = useState(['', '', '', '', '', '']);
   const [newPassword, setNewPassword] = useState('');
@@ -51,18 +42,6 @@ export const SuperAdminLoginPage: React.FC = () => {
     const timer = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
     return () => clearInterval(timer);
   }, [cooldown]);
-
-  useEffect(() => {
-    if (view !== 'otp' || expirySeconds <= 0) return;
-    const timer = setInterval(() => setExpirySeconds((s) => Math.max(0, s - 1)), 1000);
-    return () => clearInterval(timer);
-  }, [view, expirySeconds]);
-
-  const formatTime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
-  };
 
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,36 +61,23 @@ export const SuperAdminLoginPage: React.FC = () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: email.trim(),
-          password,
-          ...(requiresTwoFactor && twoFactorPin ? { twoFactorPin } : {})
+          password
         })
       });
       const data = await parseJsonSafe(res);
 
-      if (data.requiresTwoFactor || data.requires2FA) {
-        setRequiresTwoFactor(true);
-        setError(data.error || 'Two-Factor Security PIN required.');
+      if (!res.ok || !data.success || !data.token || !data.user) {
+        setError(data?.error || `Authentication failed (${res.status}).`);
         return;
       }
 
-      if (!res.ok || !data.success) {
-        setError(data.error || `Authentication failed (${res.status}).`);
+      if (data.user.role !== 'SUPER_ADMIN') {
+        setError('This account is not authorized for Super Admin access.');
         return;
       }
 
-      if (data.requiresOtp) {
-        setOtpDigits(['', '', '', '', '', '']);
-        setCooldown(data.cooldownSeconds || 60);
-        setExpirySeconds(data.expiresInSeconds || 600);
-        setNotice(data.message || `A 6-digit verification code was sent to ${email.trim()}.`);
-        setView('otp');
-        return;
-      }
-
-      if (data.token && data.user) {
-        login(data.token, data.user);
-        navigate('/super-admin');
-      }
+      login(data.token, data.user);
+      navigate('/super-admin');
     } catch (err: any) {
       setError(formatNetworkError(err, `Unable to reach authentication server. Please verify ${apiUrl('/health')}.`));
     } finally {
@@ -119,54 +85,12 @@ export const SuperAdminLoginPage: React.FC = () => {
     }
   };
 
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const code = otpDigits.join('');
-    if (code.length !== 6) {
-      setError('Please enter the complete 6-digit verification code.');
-      return;
-    }
-    if (expirySeconds <= 0) {
-      setError('Verification code expired (10-minute limit). Request a new code.');
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-    setNotice(null);
-
-    try {
-      const res = await fetch(apiUrl('/api/super-admin/verify-otp'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: email.trim(),
-          code
-        })
-      });
-      const data = await parseJsonSafe(res);
-
-      if (!res.ok || !data.success || !data.token || !data.user) {
-        setError(data.error || 'Invalid or expired Super Admin OTP.');
-        return;
-      }
-
-      login(data.token, data.user);
-      navigate('/super-admin');
-    } catch (err: any) {
-      setError(formatNetworkError(err, 'Failed to verify security OTP. Please try again.'));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleResendOtp = async (purpose: 'login' | 'reset') => {
+  const handleResendOtp = async (purpose: 'reset') => {
     if (cooldown > 0) return;
     setError(null);
     setNotice(null);
 
-    const targetEmail = (purpose === 'reset' ? forgotEmail : email).trim();
+    const targetEmail = forgotEmail.trim();
     if (!targetEmail) {
       setError('Email address is required.');
       return;
@@ -183,12 +107,7 @@ export const SuperAdminLoginPage: React.FC = () => {
 
       if (res.ok && data.success) {
         setCooldown(data.cooldownSeconds || 60);
-        if (purpose === 'login') {
-          setExpirySeconds(data.expiresInSeconds || 600);
-          setOtpDigits(['', '', '', '', '', '']);
-        } else {
-          setResetOtpDigits(['', '', '', '', '', '']);
-        }
+        setResetOtpDigits(['', '', '', '', '', '']);
         setNotice(data.message || `Fresh 6-digit verification code sent to ${targetEmail}.`);
       } else {
         setError(data.error || 'Unable to resend verification code.');
@@ -302,7 +221,6 @@ export const SuperAdminLoginPage: React.FC = () => {
           </h1>
           <p className="text-xs text-slate-400 mt-1.5">
             {view === 'credentials' && 'Sign in with your executive administrator credentials'}
-            {view === 'otp' && 'Step 2 of 2: Enter the 6-digit security verification code'}
             {view === 'forgot-request' && 'Executive administrator password recovery'}
             {view === 'forgot-reset' && 'Verify 6-digit email OTP and set a strong new password'}
           </p>
@@ -382,95 +300,14 @@ export const SuperAdminLoginPage: React.FC = () => {
                 </div>
               </div>
 
-              {requiresTwoFactor && (
-                <div>
-                  <label className="block text-xs font-medium text-[#d4af37] mb-1.5">
-                    Two-Factor Security PIN
-                  </label>
-                  <div className="relative">
-                    <KeyRound className="w-4 h-4 text-[#d4af37] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="password"
-                      required
-                      value={twoFactorPin}
-                      onChange={(e) => setTwoFactorPin(e.target.value)}
-                      placeholder="Enter 2FA security PIN"
-                      className="w-full h-11 pl-10 pr-4 rounded-xl bg-[#090a0e] border border-[#d4af37]/50 focus:border-[#d4af37] focus:outline-none text-sm text-white tabular-nums"
-                    />
-                  </div>
-                </div>
-              )}
-
               <button
                 type="submit"
                 disabled={loading}
                 className="w-full h-11 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
               >
-                <span>{loading ? 'Verifying Credentials...' : 'Continue to Email OTP'}</span>
+                <span>{loading ? 'Signing In...' : 'Sign In to Super Admin'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
-            </form>
-          )}
-
-          {view === 'otp' && (
-            <form onSubmit={handleVerifyOtp} className="space-y-5">
-              <div className="text-center space-y-2">
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#090a0e] border border-white/[0.08] text-xs font-mono text-[#d4af37]">
-                  <Mail className="w-3.5 h-3.5" />
-                  <span>{email}</span>
-                </div>
-                <p className="text-xs text-slate-400">
-                  Code expires in:{' '}
-                  <strong className={`font-mono ${expirySeconds < 60 ? 'text-rose-400' : 'text-[#d4af37]'}`}>
-                    {formatTime(expirySeconds)}
-                  </strong>
-                </p>
-              </div>
-
-              <div className="py-1">
-                <OtpInput
-                  digits={otpDigits}
-                  onChange={setOtpDigits}
-                  disabled={loading}
-                  autoFocus={true}
-                  hasError={Boolean(error)}
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={loading || otpDigits.join('').length !== 6 || expirySeconds <= 0}
-                className="w-full h-11 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] font-semibold text-sm flex items-center justify-center gap-2 transition disabled:opacity-50"
-              >
-                <ShieldCheck className="w-4 h-4" />
-                <span>{loading ? 'Verifying OTP...' : 'Verify & Open Super Admin'}</span>
-              </button>
-
-              <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-white/[0.06]">
-                <button
-                  type="button"
-                  disabled={cooldown > 0}
-                  onClick={() => handleResendOtp('login')}
-                  className={`flex items-center gap-1.5 ${
-                    cooldown > 0 ? 'text-slate-600 cursor-not-allowed' : 'text-[#d4af37] hover:underline'
-                  }`}
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>{cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend OTP'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setView('credentials');
-                    setError(null);
-                    setNotice(null);
-                  }}
-                  className="flex items-center gap-1 hover:text-white"
-                >
-                  <ArrowLeft className="w-3.5 h-3.5" />
-                  <span>Back</span>
-                </button>
-              </div>
             </form>
           )}
 
@@ -612,7 +449,7 @@ export const SuperAdminLoginPage: React.FC = () => {
             >
               Artist & Label Login
             </button>
-            <span className="text-slate-500">2FA Protected Session</span>
+            <span className="text-slate-500">Protected Executive Portal</span>
           </div>
         </div>
       </div>

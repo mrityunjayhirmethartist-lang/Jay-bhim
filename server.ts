@@ -1719,8 +1719,14 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
   // Password is correct! Clear failed password attempts
   failedLoginAttempts.delete(normalizedEmail);
 
-  // SUPER_ADMIN Bypass: Verified server-side role opens Super Admin Dashboard directly WITHOUT email OTP or 2FA
+  // SUPER_ADMIN direct login (verified role + configured SUPER_ADMIN_EMAIL check when set)
   if (user.role === 'SUPER_ADMIN') {
+    const configuredSuperAdmin = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+    if (configuredSuperAdmin && user.email.trim().toLowerCase() !== configuredSuperAdmin) {
+      return res.status(403).json({
+        error: 'This account is not authorized for Super Admin access.'
+      });
+    }
     const sessionRecord = createEphemeralSession(user.id, 'sa_sess_');
     const sessionToken = sessionRecord.token;
     sessions.set(sessionToken, sessionRecord);
@@ -1749,67 +1755,29 @@ app.post('/api/auth/login', authRateLimiter, async (req, res) => {
     });
   }
 
-  // Check 60-second cooldown on recent login OTP for standard artist/admin users
-  const existingLoginOtp = loginOtps.get(normalizedEmail);
-  const cooldownCheck = checkOtpCooldown(existingLoginOtp);
-  if (!cooldownCheck.allowed && existingLoginOtp && Date.now() <= existingLoginOtp.expiresAt) {
-    return res.json({
-      success: true,
-      requiresOtp: true,
-      email: normalizedEmail,
-      message: `A login code was recently sent. Please enter the 6-digit code or wait ${cooldownCheck.remainingSeconds}s to resend.`,
-      expiresInSeconds: Math.max(0, Math.ceil((existingLoginOtp.expiresAt - Date.now()) / 1000)),
-      cooldownSeconds: cooldownCheck.remainingSeconds
-    });
-  }
+  // Standard registered user direct login (no login OTP)
+  const sessionToken = 'sess_' + crypto.randomBytes(24).toString('hex');
+  const sessionRecord = {
+    token: sessionToken,
+    userId: user.id,
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 7 * 24 * 60 * 60 * 1000
+  };
+  sessions.set(sessionToken, sessionRecord);
 
-  // Enforce rolling excessive OTP request protection
-  const quotaCheck = checkOtpRequestQuota(normalizedEmail, 'login');
-  if (!quotaCheck.allowed) {
-    return res.status(429).json({
-      error: `Too many login OTP requests. Please wait ${Math.ceil(quotaCheck.retryAfterSeconds / 60)} minute(s) before trying again.`
-    });
-  }
-
-  // Invalidate any previous login OTP before issuing a fresh one
-  loginOtps.delete(normalizedEmail);
-  await dbDeleteOtp(normalizedEmail, 'login');
-
-  // Generate fresh 6-digit login OTP (10-minute expiry, salted hash)
-  const { code: loginCode, record: loginOtpRecord } = createOtpRecord({
-    email: normalizedEmail,
-    purpose: 'login'
-  });
-
-  recordOtpRequest(normalizedEmail, 'login');
-  loginOtps.set(normalizedEmail, loginOtpRecord);
-  await dbSaveOtp(loginOtpRecord);
-
-  // Dispatch 2FA Login OTP via Google Apps Script MailApp HTTPS relay
-  const emailResult = await sendEmailOtp(normalizedEmail, loginCode, 'login');
-  if (!emailResult.delivered) {
-    loginOtps.delete(normalizedEmail);
-    await dbDeleteOtp(normalizedEmail, 'login');
-    return res.status(emailResult.missingConfig ? 503 : 502).json({
-      success: false,
-      requiresOtp: false,
-      smtpDelivered: false,
-      smtpConfigured: !emailResult.missingConfig,
-      error: emailResult.error || 'Unable to send 6-digit login verification code via email.'
-    });
-  }
-
-  // DO NOT return session token! Dashboard remains blocked until OTP is verified.
   return res.json({
     success: true,
-    requiresOtp: true,
-    email: normalizedEmail,
-    senderEmail: emailResult.senderAddress,
-    message: `Password verified. A 6-digit login authorization code has been dispatched to your registered email from ${emailResult.sender}.`,
-    smtpDelivered: true,
-    smtpConfigured: true,
-    expiresInSeconds: OTP_EXPIRY_SECONDS,
-    cooldownSeconds: OTP_COOLDOWN_SECONDS
+    requiresOtp: false,
+    redirectTo: '/dashboard',
+    token: sessionToken,
+    user: {
+      id: user.id,
+      fullName: user.fullName,
+      email: user.email,
+      country: user.country,
+      role: user.role,
+      selectedPlanId: user.selectedPlanId
+    }
   });
 });
 

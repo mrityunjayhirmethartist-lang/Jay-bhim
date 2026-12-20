@@ -927,7 +927,7 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
   }
 
   async function loginSuperAdmin(customEnv: WorkerEnv = env, password = customEnv.SUPER_ADMIN_PASSWORD || '') {
-    const step1 = await req(
+    const res = await req(
       workerA,
       '/api/super-admin/login',
       {
@@ -940,34 +940,15 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
       },
       customEnv
     );
-    expect(step1.status).toBe(200);
-    const step1Data = (await step1.json()) as any;
-    expect(step1Data.requiresOtp).toBe(true);
-    expect(step1Data.token).toBeUndefined();
-
-    const otp = capturedEmails[capturedEmails.length - 1]?.otp;
-    expect(otp).toMatch(/^\d{6}$/);
-
-    const step2 = await req(
-      workerB,
-      '/api/super-admin/verify-otp',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.100' },
-        body: JSON.stringify({
-          email: customEnv.SUPER_ADMIN_EMAIL,
-          code: otp
-        })
-      },
-      customEnv
-    );
-    expect(step2.status).toBe(200);
-    const step2Data = (await step2.json()) as any;
-    expect(step2Data.token).toMatch(/^sa_/);
-    const setCookie = step2.headers.get('set-cookie') || '';
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as any;
+    expect(data.requiresOtp).toBe(false);
+    expect(data.redirectTo).toBe('/super-admin');
+    expect(data.token).toMatch(/^sa_/);
+    const setCookie = res.headers.get('set-cookie') || '';
     expect(setCookie).toContain('rad_session=');
     expect(setCookie).toContain('HttpOnly');
-    return step2Data.token as string;
+    return data.token as string;
   }
 
   it('returns exact JSON on /health, /api/health, /ready & /api/ready and 503 JSON when DB or schema is unready', async () => {
@@ -1110,7 +1091,7 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     });
     expect(sessAfter.status).toBe(401);
 
-    // Login flow with 2FA OTP (supports frontend contract: requiresOtp + code/type fields)
+    // Direct normal user login (no login OTP required)
     const loginRes = await req(workerA, '/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.21' },
@@ -1118,26 +1099,28 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     });
     expect(loginRes.status).toBe(200);
     const loginBody = (await loginRes.json()) as any;
-    expect(loginBody.requiresOtp).toBe(true);
-    expect(loginBody.requiresLoginOtp).toBe(true);
-    const loginOtp = capturedEmails[capturedEmails.length - 1]?.otp;
+    expect(loginBody.success).toBe(true);
+    expect(loginBody.requiresOtp).toBe(false);
+    expect(loginBody.redirectTo).toBe('/dashboard');
+    expect(loginBody.token).toBeTruthy();
+    expect(loginBody.user.passwordHash).toBeUndefined();
+    const loginCookie = loginRes.headers.get('set-cookie') || '';
+    expect(loginCookie).toContain('rad_session=');
+    expect(loginCookie).toContain('HttpOnly');
 
-    // Invalid OTP attempt fails (using frontend `code` field)
-    const badOtp = await req(workerB, '/api/auth/verify-login-otp', {
+    // Normal user MUST be blocked from Super Admin endpoints
+    const forbiddenSa = await req(workerB, '/api/super-admin/session', {
+      headers: { Authorization: `Bearer ${loginBody.token}` }
+    });
+    expect(forbiddenSa.status).toBe(403);
+
+    // Wrong password rejected (1st of 5 attempts toward lockout)
+    const wrongArtistPw = await req(workerA, '/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.22' },
-      body: JSON.stringify({ email: 'stateless@example.com', code: '000000' })
+      body: JSON.stringify({ email: 'stateless@example.com', password: 'DefinitelyWrongPassword' })
     });
-    expect(badOtp.status).toBe(400);
-
-    // Valid OTP succeeds (using frontend `code` field)
-    const goodOtp = await req(workerB, '/api/auth/verify-login-otp', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.23' },
-      body: JSON.stringify({ email: 'stateless@example.com', code: loginOtp })
-    });
-    expect(goodOtp.status).toBe(200);
-    expect(((await goodOtp.json()) as any).token).toBeTruthy();
+    expect(wrongArtistPw.status).toBe(401);
 
     // Legacy SHA-256 hash login auto-upgrades to pbkdf2_sha256$
     const legacyHash = await sha256Hex('LegacyPass99');
@@ -1155,8 +1138,8 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     const updatedUser = await mockSql.query(`SELECT * FROM users WHERE id = $1`, ['usr_legacy_1']);
     expect(String(updatedUser.rows[0].password_hash)).toMatch(/^pbkdf2_sha256\$/);
 
-    // Account lockout after 5 wrong password attempts
-    for (let i = 0; i < 5; i++) {
+    // Account lockout after 5 total wrong password attempts (1 already sent above)
+    for (let i = 0; i < 4; i++) {
       const fail = await req(workerA, '/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-forwarded-for': `203.0.113.${30 + i}` },
@@ -1236,16 +1219,19 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     });
     expect(resetRes.status).toBe(200);
 
-    // 4. SUPER_ADMIN login via /api/auth/login cannot bypass Super Admin 2FA OTP portal
+    // 4. Configured SUPER_ADMIN logs in directly via /api/auth/login without OTP/2FA
     const saAuthLogin = await req(workerA, '/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.57' },
       body: JSON.stringify({ email: env.SUPER_ADMIN_EMAIL, password: env.SUPER_ADMIN_PASSWORD })
     });
-    expect(saAuthLogin.status).toBe(403);
+    expect(saAuthLogin.status).toBe(200);
     const saBody = (await saAuthLogin.json()) as any;
-    expect(saBody.redirectTo).toBe('/super-admin/login');
-    expect(saBody.token).toBeUndefined();
+    expect(saBody.requiresOtp).toBe(false);
+    expect(saBody.redirectTo).toBe('/super-admin');
+    expect(saBody.token).toMatch(/^sa_/);
+    expect(saBody.user.role).toBe('SUPER_ADMIN');
+    expect(saBody.user.passwordHash).toBeUndefined();
   });
 
   it('enforces upload eligibility, Razorpay HMAC verification, webhook idempotency, and full release CRUD + AI compliance', async () => {
@@ -1598,13 +1584,15 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     expect(notFoundRoot.headers.get('content-type')).toContain('application/json');
   });
 
-  it('enforces full Super Admin security: PBKDF2 password hash, single-email restriction, 2FA Email OTP expiry & single-use, HttpOnly cookie sessions, logout, reset password, lockout, and IP rate limit', async () => {
+  it('enforces direct Super Admin login (no OTP/2FA), single-email restriction, HttpOnly cookie sessions, logout, reset password, lockout, IP rate limit, and mobile bootstrap security', async () => {
     const plainPass = 'ExecutivePass2026!';
     const pbkdf2Hash = await hashPassword(plainPass);
+    const bootstrapSecret = 'BootstrapTestSecret_2026!';
     const hashEnv: WorkerEnv = {
       ...env,
       SUPER_ADMIN_PASSWORD: '',
-      SUPER_ADMIN_PASSWORD_HASH: pbkdf2Hash
+      SUPER_ADMIN_PASSWORD_HASH: pbkdf2Hash,
+      SUPER_ADMIN_BOOTSTRAP_SECRET: bootstrapSecret
     };
 
     // 1. Even if another user exists in DB with role=SUPER_ADMIN, only configured SUPER_ADMIN_EMAIL may access Super Admin portal
@@ -1625,10 +1613,22 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     );
     expect(rogueLogin.status).toBe(401);
 
-    // 2. Super Admin login Step 1 dispatches 6-digit OTP and never issues token early
-    const step1 = await req(
+    const rogueAuthLogin = await req(
       workerA,
-      '/api/super-admin/login',
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.120' },
+        body: JSON.stringify({ email: 'rogue@example.com', password: plainPass })
+      },
+      hashEnv
+    );
+    expect(rogueAuthLogin.status).toBe(403);
+
+    // 2. Super Admin login via /api/auth/login goes directly to /super-admin without OTP
+    const directViaAuth = await req(
+      workerA,
+      '/api/auth/login',
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.121' },
@@ -1636,72 +1636,140 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
       },
       hashEnv
     );
-    expect(step1.status).toBe(200);
-    const firstOtp = capturedEmails[capturedEmails.length - 1]?.otp;
-    expect(firstOtp).toMatch(/^\d{6}$/);
+    expect(directViaAuth.status).toBe(200);
+    const directAuthData = (await directViaAuth.json()) as any;
+    expect(directAuthData.requiresOtp).toBe(false);
+    expect(directAuthData.redirectTo).toBe('/super-admin');
+    expect(directAuthData.token).toMatch(/^sa_/);
+    expect(directAuthData.user.passwordHash).toBeUndefined();
 
-    // 3. OTP expiration (> 10 minutes) must reject and clear OTP
-    const now = Date.now();
-    vi.useFakeTimers();
-    vi.setSystemTime(now + 11 * 60 * 1000);
-    const expiredOtpRes = await req(
+    // 3. Super Admin login via /api/super-admin/login returns HttpOnly cookie & token directly (no OTP/2FA)
+    const directSaRes = await req(
       workerB,
-      '/api/super-admin/verify-otp',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.122' },
-        body: JSON.stringify({ email: hashEnv.SUPER_ADMIN_EMAIL, code: firstOtp })
-      },
-      hashEnv
-    );
-    expect(expiredOtpRes.status).toBe(400);
-    vi.useRealTimers();
-
-    // 4. Request fresh OTP via Step 1, verify once -> get HttpOnly cookie, then replay same OTP -> rejected (single-use)
-    const step1Fresh = await req(
-      workerA,
       '/api/super-admin/login',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.123' },
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.122' },
         body: JSON.stringify({ email: hashEnv.SUPER_ADMIN_EMAIL, password: plainPass })
       },
       hashEnv
     );
-    expect(step1Fresh.status).toBe(200);
-    const freshOtp = capturedEmails[capturedEmails.length - 1]?.otp;
-
-    const verifyRes = await req(
-      workerB,
-      '/api/super-admin/verify-otp',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.124' },
-        body: JSON.stringify({ email: hashEnv.SUPER_ADMIN_EMAIL, code: freshOtp })
-      },
-      hashEnv
-    );
-    expect(verifyRes.status).toBe(200);
-    const verifyData = (await verifyRes.json()) as any;
+    expect(directSaRes.status).toBe(200);
+    const verifyData = (await directSaRes.json()) as any;
+    expect(verifyData.requiresOtp).toBe(false);
+    expect(verifyData.redirectTo).toBe('/super-admin');
     expect(verifyData.token).toMatch(/^sa_/);
-    const setCookieHeader = verifyRes.headers.get('set-cookie') || '';
+    const setCookieHeader = directSaRes.headers.get('set-cookie') || '';
     expect(setCookieHeader).toContain(`rad_session=${verifyData.token}`);
     expect(setCookieHeader).toContain('HttpOnly');
     expect(setCookieHeader).toContain('SameSite=None');
     expect(setCookieHeader).toContain('Secure');
 
-    // Replay same OTP -> must fail because single-use OTP was consumed
-    const replayOtpRes = await req(
+    // 4. Mobile bootstrap page & status never expose secret or email
+    const setupPage = await req(workerA, '/setup/super-admin', {}, hashEnv);
+    expect(setupPage.status).toBe(200);
+    expect(setupPage.headers.get('content-type')).toContain('text/html');
+    expect(setupPage.headers.get('cache-control')).toContain('no-store');
+    expect(setupPage.headers.get('content-security-policy')).toContain("script-src 'self'");
+    const setupHtml = await setupPage.text();
+    expect(setupHtml).not.toContain(bootstrapSecret);
+    expect(setupHtml).not.toContain(hashEnv.SUPER_ADMIN_EMAIL!);
+
+    const setupJs = await req(workerA, '/setup/super-admin.js', {}, hashEnv);
+    expect(setupJs.status).toBe(200);
+    expect(await setupJs.text()).not.toContain(bootstrapSecret);
+
+    const statusRes = await req(workerA, '/api/super-admin/bootstrap-status', {}, hashEnv);
+    expect(statusRes.status).toBe(200);
+    const statusJson = (await statusRes.json()) as any;
+    expect(statusJson.configured).toBe(true);
+    expect(statusJson.superAdminExists).toBe(true);
+    expect(JSON.stringify(statusJson)).not.toContain(bootstrapSecret);
+    expect(JSON.stringify(statusJson)).not.toContain(hashEnv.SUPER_ADMIN_EMAIL!);
+
+    // Valid bootstrap update succeeds, revokes prior session, and updates password hash securely
+    const rotatedPass = 'BootstrappedPass2026!';
+    const validBoot = await req(
       workerA,
-      '/api/super-admin/verify-otp',
+      '/api/super-admin/bootstrap',
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.125' },
-        body: JSON.stringify({ email: hashEnv.SUPER_ADMIN_EMAIL, code: freshOtp })
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.87' },
+        body: JSON.stringify({
+          bootstrapSecret,
+          email: hashEnv.SUPER_ADMIN_EMAIL,
+          password: rotatedPass
+        })
       },
       hashEnv
     );
-    expect(replayOtpRes.status).toBe(400);
+    expect(validBoot.status).toBe(200);
+    const validBootJson = (await validBoot.json()) as any;
+    expect(validBootJson.success).toBe(true);
+    expect(['created', 'updated']).toContain(validBootJson.mode);
+    expect(JSON.stringify(validBootJson)).not.toContain(rotatedPass);
+    expect(JSON.stringify(validBootJson)).not.toContain(bootstrapSecret);
+
+    // Prior session was revoked by bootstrap update
+    const revokedByBoot = await req(
+      workerA,
+      '/api/super-admin/session',
+      { headers: { Authorization: `Bearer ${verifyData.token}` } },
+      hashEnv
+    );
+    expect(revokedByBoot.status).toBe(401);
+
+    // Restore plainPass for subsequent cookie/logout/reset checks
+    const restoreBoot = await req(
+      workerA,
+      '/api/super-admin/bootstrap',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.87' },
+        body: JSON.stringify({
+          bootstrapSecret,
+          email: hashEnv.SUPER_ADMIN_EMAIL,
+          password: plainPass
+        })
+      },
+      hashEnv
+    );
+    expect(restoreBoot.status).toBe(200);
+    verifyData.token = await loginSuperAdmin(hashEnv, plainPass);
+
+    // Repeated invalid bootstrap attempts lock out (429 after 5)
+    for (let i = 0; i < 5; i++) {
+      const badBoot = await req(
+        workerA,
+        '/api/super-admin/bootstrap',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.88' },
+          body: JSON.stringify({
+            bootstrapSecret: 'wrong-secret',
+            email: hashEnv.SUPER_ADMIN_EMAIL,
+            password: 'StrongPassword99!'
+          })
+        },
+        hashEnv
+      );
+      expect(badBoot.status).toBe(403);
+    }
+    const lockedBoot = await req(
+      workerA,
+      '/api/super-admin/bootstrap',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.88' },
+        body: JSON.stringify({
+          bootstrapSecret,
+          email: hashEnv.SUPER_ADMIN_EMAIL,
+          password: 'StrongPassword99!'
+        })
+      },
+      hashEnv
+    );
+    expect(lockedBoot.status).toBe(429);
 
     // 5. Authenticate Super Admin session using ONLY HttpOnly Cookie header (no Bearer token)
     const cookieHeader = `rad_session=${verifyData.token}`;

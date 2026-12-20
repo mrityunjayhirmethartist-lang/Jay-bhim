@@ -610,12 +610,194 @@ async function buildPlatformIntelligence(
   };
 }
 
-// ==================== 1. BOOTSTRAP & SUPER ADMIN 2FA AUTHENTICATION ====================
+// ==================== 1. BOOTSTRAP & SUPER ADMIN AUTHENTICATION ====================
+
+const BOOTSTRAP_LOCK_MAX = 5;
+const BOOTSTRAP_LOCK_DURATION_MS = 15 * 60 * 1000;
+
+superAdminRoutes.get('/api/super-admin/bootstrap-status', authIpRateLimiter, async (c) => {
+  const configuredSecret = (c.env.SUPER_ADMIN_BOOTSTRAP_SECRET || '').trim();
+  const configuredEmail = getMainSuperAdminEmail(c.env);
+  if (!configuredSecret) {
+    return c.json({ configured: false, superAdminExists: false });
+  }
+  const sql = c.get('sql');
+  const existing = configuredEmail ? await dbGetUserByEmail(sql, configuredEmail) : null;
+  const superAdminExists = Boolean(existing && existing.role === 'SUPER_ADMIN' && existing.isActive);
+  return c.json({
+    configured: true,
+    superAdminExists
+  });
+});
+
+superAdminRoutes.get('/setup/super-admin.js', (c) => {
+  const js = `(function () {
+  var statusEl = document.getElementById('status-banner');
+  var form = document.getElementById('bootstrap-form');
+  var msgEl = document.getElementById('message-box');
+  var btn = document.getElementById('submit-btn');
+
+  function showMsg(text, ok) {
+    msgEl.hidden = false;
+    msgEl.textContent = text;
+    msgEl.className = ok ? 'msg msg-ok' : 'msg msg-error';
+  }
+
+  fetch('/api/super-admin/bootstrap-status', { method: 'GET', credentials: 'same-origin' })
+    .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+    .then(function (res) {
+      if (!res.ok || !res.d.configured) {
+        statusEl.textContent = 'Bootstrap is not configured on this server.';
+        statusEl.className = 'status status-warn';
+        btn.disabled = true;
+      } else if (res.d.superAdminExists) {
+        statusEl.textContent = 'A Super Admin account already exists. Valid bootstrap secret is required to update credentials.';
+        statusEl.className = 'status status-info';
+      } else {
+        statusEl.textContent = 'Ready for initial one-time Super Admin setup.';
+        statusEl.className = 'status status-ok';
+      }
+    })
+    .catch(function () {
+      statusEl.textContent = 'Unable to check setup status. Check network connection.';
+      statusEl.className = 'status status-warn';
+    });
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    msgEl.hidden = true;
+    var secret = document.getElementById('bootstrapSecret').value.trim();
+    var email = document.getElementById('email').value.trim();
+    var fullName = document.getElementById('fullName').value.trim();
+    var password = document.getElementById('password').value;
+    var confirm = document.getElementById('confirmPassword').value;
+
+    if (!secret) { showMsg('Bootstrap secret is required.', false); return; }
+    if (!email) { showMsg('Super Admin email is required.', false); return; }
+    if (password.length < 10) { showMsg('Password must be at least 10 characters.', false); return; }
+    if (password !== confirm) { showMsg('Passwords do not match.', false); return; }
+
+    btn.disabled = true;
+    btn.textContent = 'Saving...';
+
+    fetch('/api/super-admin/bootstrap', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bootstrapSecret: secret, email: email, password: password, fullName: fullName || undefined })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (res.ok && res.d.success) {
+          showMsg(res.d.message || 'Super Admin credentials saved. You can now sign in.', true);
+          form.reset();
+          statusEl.textContent = 'Super Admin account is configured.';
+          statusEl.className = 'status status-ok';
+        } else {
+          showMsg((res.d && res.d.error) || 'Setup failed. Check your details and try again.', false);
+        }
+      })
+      .catch(function () {
+        showMsg('Network error while contacting setup endpoint.', false);
+      })
+      .finally(function () {
+        btn.disabled = false;
+        btn.textContent = 'Save Super Admin Credentials';
+      });
+  });
+})();`;
+
+  c.header('Content-Type', 'application/javascript; charset=utf-8');
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  c.header('X-Content-Type-Options', 'nosniff');
+  return c.body(js, 200);
+});
+
+superAdminRoutes.get('/setup/super-admin', (c) => {
+  const rawFrontend = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
+  const safeLoginHref = /^https:\/\//i.test(rawFrontend) ? `${rawFrontend}/super-admin/login` : 'https://rudraatmamusicdistribution.online/super-admin/login';
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<title>Rudraatma Super Admin Setup</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #090a0e; color: #f1f5f9; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .card { width: 100%; max-width: 440px; background: #111319; border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,0.5); }
+  h1 { margin: 0 0 6px; font-size: 20px; color: #fff; }
+  .sub { margin: 0 0 18px; font-size: 13px; color: #94a3b8; line-height: 1.45; }
+  .status { font-size: 12px; padding: 10px 12px; border-radius: 10px; margin-bottom: 16px; border: 1px solid rgba(255,255,255,0.1); background: #090a0e; color: #cbd5e1; }
+  .status-ok { border-color: rgba(16,185,129,0.4); color: #6ee7b7; }
+  .status-warn { border-color: rgba(245,158,11,0.4); color: #fcd34d; }
+  .status-info { border-color: rgba(212,175,55,0.4); color: #f3dc8a; }
+  label { display: block; font-size: 12px; font-weight: 600; color: #cbd5e1; margin: 12px 0 6px; }
+  input { width: 100%; height: 46px; padding: 0 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.14); background: #090a0e; color: #fff; font-size: 15px; }
+  input:focus { outline: none; border-color: #d4af37; }
+  button { width: 100%; height: 48px; margin-top: 20px; border: 0; border-radius: 10px; background: #d4af37; color: #090a0e; font-size: 15px; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: 0.6; cursor: not-allowed; }
+  .msg { margin-top: 14px; padding: 12px; border-radius: 10px; font-size: 13px; line-height: 1.45; }
+  .msg-ok { background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.4); color: #6ee7b7; }
+  .msg-error { background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.4); color: #fca5a5; }
+  .link { display: inline-block; margin-top: 16px; font-size: 13px; color: #d4af37; text-decoration: none; }
+</style>
+</head>
+<body>
+  <main class="card">
+    <h1>Super Admin Setup</h1>
+    <p class="sub">Protected one-time setup for Rudraatma Music Distribution. Enter your configured bootstrap secret to create or update the Super Admin password.</p>
+    <div id="status-banner" class="status">Checking setup status...</div>
+    <form id="bootstrap-form" autocomplete="off">
+      <label for="bootstrapSecret">Bootstrap Secret</label>
+      <input id="bootstrapSecret" name="bootstrapSecret" type="password" required placeholder="Enter SUPER_ADMIN_BOOTSTRAP_SECRET" />
+      <label for="email">Super Admin Email</label>
+      <input id="email" name="email" type="email" required placeholder="Configured SUPER_ADMIN_EMAIL" />
+      <label for="fullName">Full Name (optional)</label>
+      <input id="fullName" name="fullName" type="text" placeholder="Rudraatma Super Admin" />
+      <label for="password">New Password (min 10 characters)</label>
+      <input id="password" name="password" type="password" required minlength="10" placeholder="Enter strong password" />
+      <label for="confirmPassword">Confirm New Password</label>
+      <input id="confirmPassword" name="confirmPassword" type="password" required minlength="10" placeholder="Re-enter password" />
+      <button id="submit-btn" type="submit">Save Super Admin Credentials</button>
+    </form>
+    <div id="message-box" class="msg" hidden></div>
+    <a class="link" href="${safeLoginHref}">Go to Super Admin Login</a>
+  </main>
+  <script src="/setup/super-admin.js"></script>
+</body>
+</html>`;
+
+  c.header('Content-Type', 'text/html; charset=utf-8');
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  c.header('Pragma', 'no-cache');
+  c.header(
+    'Content-Security-Policy',
+    "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
+  );
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'no-referrer');
+  return c.body(html, 200);
+});
 
 superAdminRoutes.post('/api/super-admin/bootstrap', authIpRateLimiter, async (c) => {
   const configuredSecret = (c.env.SUPER_ADMIN_BOOTSTRAP_SECRET || '').trim();
   if (!configuredSecret) {
     return c.json({ error: 'Super Admin bootstrap is not configured on this server.' }, 503);
+  }
+
+  const sql = c.get('sql');
+  const clientIp = getClientIp(c.req.raw);
+  const bootstrapFailKey = `bootstrap_fail:${clientIp}`;
+  const now = Date.now();
+  const failState = await dbGetLoginAttempt(sql, bootstrapFailKey);
+  if (failState && failState.lockedUntil > now) {
+    const mins = Math.max(1, Math.ceil((failState.lockedUntil - now) / 60_000));
+    return c.json(
+      { error: `Too many invalid bootstrap attempts. Please wait ${mins} minute(s) before trying again.` },
+      429
+    );
   }
 
   const { bootstrapSecret, email, password, fullName } = await parseJsonBody<{
@@ -625,6 +807,23 @@ superAdminRoutes.post('/api/super-admin/bootstrap', authIpRateLimiter, async (c)
     fullName?: string;
   }>(c);
   if (!bootstrapSecret || !timingSafeEqualStr(String(bootstrapSecret).trim(), configuredSecret)) {
+    const prevCount = failState && now - failState.lastAttempt < BOOTSTRAP_LOCK_DURATION_MS ? failState.count : 0;
+    const nextCount = prevCount + 1;
+    await dbSaveLoginAttempt(sql, bootstrapFailKey, {
+      count: nextCount,
+      lockedUntil: nextCount >= BOOTSTRAP_LOCK_MAX ? now + BOOTSTRAP_LOCK_DURATION_MS : 0,
+      lastAttempt: now
+    });
+    await dbSaveAuditLog(sql, {
+      id: 'aud_' + now,
+      actorEmail: 'anonymous',
+      actorRole: 'ANONYMOUS',
+      action: 'SUPER_ADMIN_BOOTSTRAP_FAILED',
+      entityType: 'security',
+      entityId: bootstrapFailKey,
+      details: `Rejected Super Admin bootstrap attempt (${nextCount}/${BOOTSTRAP_LOCK_MAX}) from IP ${clientIp}.`,
+      timestamp: new Date(now).toISOString()
+    });
     return c.json({ error: 'Invalid bootstrap authorization secret.' }, 403);
   }
 
@@ -640,8 +839,9 @@ superAdminRoutes.post('/api/super-admin/bootstrap', authIpRateLimiter, async (c)
     return c.json({ error: 'Super Admin password must be at least 10 characters.' }, 400);
   }
 
-  const sql = c.get('sql');
+  await dbDeleteLoginAttempt(sql, bootstrapFailKey);
   const existing = await dbGetUserByEmail(sql, cleanEmail);
+  const mode: 'created' | 'updated' = existing ? 'updated' : 'created';
   const user: StoredUser = existing
     ? {
         ...existing,
@@ -660,22 +860,33 @@ superAdminRoutes.post('/api/super-admin/bootstrap', authIpRateLimiter, async (c)
         role: 'SUPER_ADMIN',
         isActive: true,
         accountStatus: 'active',
-        createdAt: new Date().toISOString()
+        createdAt: new Date(now).toISOString()
       };
 
   await dbUpsertUser(sql, user);
+  if (existing) {
+    await dbDeleteUserSessions(sql, existing.id);
+  }
   await dbSaveAuditLog(sql, {
-    id: 'aud_' + Date.now(),
+    id: 'aud_' + now,
     actorEmail: cleanEmail,
     actorRole: 'SUPER_ADMIN',
     action: 'SUPER_ADMIN_BOOTSTRAPPED',
     entityType: 'user',
     entityId: user.id,
-    details: `Bootstrapped Super Admin credentials for ${cleanEmail}.`,
-    timestamp: new Date().toISOString()
+    details: `${mode === 'created' ? 'Created' : 'Updated'} Super Admin credentials for ${cleanEmail} via bootstrap.`,
+    timestamp: new Date(now).toISOString()
   });
 
-  return c.json({ success: true, user: sanitizeUserForClient(user) });
+  return c.json({
+    success: true,
+    mode,
+    message:
+      mode === 'created'
+        ? 'Super Admin account created successfully. You can now sign in with your email and password.'
+        : 'Super Admin password updated successfully and previous sessions were revoked. You can now sign in.',
+    user: sanitizeUserForClient(user)
+  });
 });
 
 superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => {
@@ -684,10 +895,9 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
     return c.json({ error: 'Super Admin authentication is not configured on this server.' }, 503);
   }
 
-  const { email, password, twoFactorPin } = await parseJsonBody<{
+  const { email, password } = await parseJsonBody<{
     email?: string;
     password?: string;
-    twoFactorPin?: string;
   }>(c);
   if (!email || !password) {
     return c.json({ error: 'Email and password are required.' }, 400);
@@ -724,7 +934,7 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
     return c.json({ error: 'Invalid Super Admin credentials.' }, 401);
   }
 
-  const [user, settings] = await Promise.all([dbGetUserByEmail(sql, cleanEmail), dbGetPlatformSettings(sql)]);
+  const user = await dbGetUserByEmail(sql, cleanEmail);
   if (!user || user.role !== 'SUPER_ADMIN' || !user.isActive || user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
     const count = (attempt?.count || 0) + 1;
     await dbSaveLoginAttempt(sql, cleanEmail, {
@@ -766,77 +976,36 @@ superAdminRoutes.post('/api/super-admin/login', authIpRateLimiter, async (c) => 
     return c.json({ error: pwRes.cpuLimitNote || 'Invalid Super Admin credentials.' }, 401);
   }
 
-  if (settings.adminTwoFactorEnabled && settings.adminTotpPinHash) {
-    if (!twoFactorPin) {
-      return c.json({ error: 'Two-Factor Security PIN required.', requiresTwoFactor: true, requires2FA: true }, 403);
-    }
-    const pinRes = await verifySecretOrPin(String(twoFactorPin).trim(), settings.adminTotpPinHash);
-    if (!pinRes.valid) {
-      await dbSaveAuditLog(sql, {
-        id: 'aud_' + Date.now(),
-        actorEmail: cleanEmail,
-        actorRole: 'SUPER_ADMIN',
-        action: 'SUPER_ADMIN_2FA_FAILED',
-        entityType: 'security',
-        entityId: user.id,
-        details: `Invalid 2FA PIN entered during Super Admin login from IP ${getClientIp(c.req.raw)}.`,
-        timestamp: new Date().toISOString()
-      });
-      return c.json({ error: 'Invalid 2FA Security PIN.' }, 401);
-    }
-    if (pinRes.upgradeNeeded) {
-      settings.adminTotpPinHash = await hashPassword(String(twoFactorPin).trim());
-      await dbSavePlatformSetting(sql, 'platform_settings', settings);
-    }
-  }
-
   await dbDeleteLoginAttempt(sql, cleanEmail);
 
   const now = Date.now();
-  const existingOtp = await dbGetOtp(sql, cleanEmail, 'login');
-  const cooldown = checkOtpCooldown(existingOtp, now);
-  if (!cooldown.allowed) {
-    return c.json(
-      { error: `A login verification code was just sent. Please wait ${cooldown.remainingSeconds} seconds before requesting another.` },
-      429
-    );
-  }
-
-  const quota = await checkOtpRequestQuota(sql, cleanEmail, 'login', now);
-  if (!quota.allowed) {
-    return c.json(
-      { error: `Too many Super Admin OTP requests. Please wait ${quota.retryAfterSeconds}s and try again.` },
-      429
-    );
-  }
-
-  const { code, record } = await createOtpRecord({ email: cleanEmail, purpose: 'login', now });
-  const mailResult = await sendAppsScriptOtpEmail(c.env, { email: cleanEmail, otp: code, purpose: 'login' }, c.get('fetcher'));
-  if (!mailResult.delivered) {
-    return c.json({ error: mailResult.error || 'Failed to deliver 6-digit Super Admin OTP email.', emailError: true }, 502);
-  }
-
-  await dbSaveOtp(sql, record);
-  await recordOtpRequest(sql, cleanEmail, 'login', now);
+  const token = 'sa_' + randomHex(32);
+  const session: Session = {
+    token,
+    userId: user.id,
+    createdAt: now,
+    lastSeenAt: now,
+    expiresAt: now + SESSION_IDLE_TIMEOUT_MS
+  };
+  await dbSaveSession(sql, session);
   await dbSaveAuditLog(sql, {
     id: 'aud_' + now,
     actorEmail: cleanEmail,
     actorRole: 'SUPER_ADMIN',
-    action: 'SUPER_ADMIN_OTP_SENT',
-    entityType: 'security',
+    action: 'SUPER_ADMIN_LOGIN',
+    entityType: 'session',
     entityId: user.id,
-    details: `Super Admin 6-digit Email OTP dispatched to ${cleanEmail} from IP ${getClientIp(c.req.raw)}.`,
+    details: `Super Admin authenticated directly from IP ${getClientIp(c.req.raw)} (no login OTP/2FA).`,
     timestamp: new Date(now).toISOString()
   });
 
+  c.header('Set-Cookie', buildSessionCookieHeader(c, token));
   return c.json({
     success: true,
-    requiresOtp: true,
-    requiresLoginOtp: true,
-    email: cleanEmail,
-    message: `A 6-digit security verification code has been sent to ${cleanEmail}.`,
-    expiresInSeconds: OTP_EXPIRY_SECONDS,
-    cooldownSeconds: OTP_COOLDOWN_SECONDS
+    requiresOtp: false,
+    redirectTo: '/super-admin',
+    token,
+    user: sanitizeUserForClient(user)
   });
 });
 

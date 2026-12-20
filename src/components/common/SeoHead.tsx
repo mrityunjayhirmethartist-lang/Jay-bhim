@@ -18,11 +18,10 @@ const PRIVATE_PREFIXES = [
   '/admin',
   '/super-admin',
   '/checkout',
+  '/setup',
 ];
 
 const PRIVATE_EXACT_PATHS = new Set([
-  '/login',
-  '/signup',
   '/verify-otp',
   '/forgot-password',
 ]);
@@ -69,22 +68,6 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
       return {
         title: 'Artist Dashboard | RUDRAATMA Music Distribution',
         description: 'Manage music releases, royalties, smart links, and artist payouts in RUDRAATMA Music Distribution.',
-        noindex: true,
-        structuredData: null,
-      };
-    }
-    if (cleanPath === '/signup') {
-      return {
-        title: 'Artist Sign Up | RUDRAATMA Music Distribution',
-        description: 'Create your RUDRAATMA Music Distribution artist or label account.',
-        noindex: true,
-        structuredData: null,
-      };
-    }
-    if (cleanPath === '/login') {
-      return {
-        title: 'Artist Login | RUDRAATMA Music Distribution',
-        description: 'Sign in to your RUDRAATMA Music Distribution artist dashboard.',
         noindex: true,
         structuredData: null,
       };
@@ -288,6 +271,34 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
             buildBreadcrumbSchema([
               { name: 'Home', path: '/' },
               { name: 'Contact', path: '/contact' },
+            ]),
+          ],
+        },
+      };
+    case '/signup':
+      return {
+        title: 'Artist Registration | RUDRAATMA Music Distribution',
+        description: 'Create your RUDRAATMA Music Distribution artist or independent label account to release music to Spotify, Apple Music, YouTube Music, and more.',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            buildBreadcrumbSchema([
+              { name: 'Home', path: '/' },
+              { name: 'Artist Registration', path: '/signup' },
+            ]),
+          ],
+        },
+      };
+    case '/login':
+      return {
+        title: 'Artist Login | RUDRAATMA Music Distribution',
+        description: 'Sign in to your RUDRAATMA Music Distribution artist or label dashboard to manage releases, analytics, and royalty payouts.',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            buildBreadcrumbSchema([
+              { name: 'Home', path: '/' },
+              { name: 'Artist Login', path: '/login' },
             ]),
           ],
         },

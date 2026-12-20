@@ -3,7 +3,7 @@ import { useRouter } from '../context/RouterContext';
 import { useAuth } from '../context/AuthContext';
 import { PublicHeader } from '../components/layout/PublicHeader';
 import { PublicFooter } from '../components/layout/PublicFooter';
-import { Eye, EyeOff, Lock, Mail, ArrowRight, AlertCircle, CheckCircle2, ShieldCheck, RefreshCw, KeyRound, ArrowLeft } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { BrandLogo } from '../components/common/BrandLogo';
 import { OtpInput } from '../components/auth/OtpInput';
 import { apiUrl, parseJsonSafe, formatNetworkError } from '../utils/api';
@@ -22,20 +22,12 @@ export const LoginPage: React.FC = () => {
     }
   }, [queryParam]);
 
-  // Step 1: Credentials State
+  // Login Credentials State
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Step 2: 6-Digit OTP Verification State (Mandatory 2FA for every login)
-  const [requiresOtp, setRequiresOtp] = useState(false);
-  const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
-  const [otpLoading, setOtpLoading] = useState(false);
-  const [otpError, setOtpError] = useState<string | null>(null);
-  const [cooldown, setCooldown] = useState(60);
-  const [expirySeconds, setExpirySeconds] = useState(600); // 10 minutes strictly
 
   // Forgot password modal state
   const [forgotModalOpen, setForgotModalOpen] = useState(false);
@@ -49,17 +41,7 @@ export const LoginPage: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [resetSuccess, setResetSuccess] = useState(false);
 
-  // Cooldown countdown timers
-  useEffect(() => {
-    let timer: any;
-    if (cooldown > 0) {
-      timer = setInterval(() => {
-        setCooldown((c) => Math.max(0, c - 1));
-      }, 1000);
-    }
-    return () => clearInterval(timer);
-  }, [cooldown]);
-
+  // Forgot password cooldown timer
   useEffect(() => {
     let timer: any;
     if (forgotCooldown > 0) {
@@ -70,18 +52,7 @@ export const LoginPage: React.FC = () => {
     return () => clearInterval(timer);
   }, [forgotCooldown]);
 
-  // 10-minute expiration countdown timer for Login OTP
-  useEffect(() => {
-    let timer: any;
-    if (requiresOtp && expirySeconds > 0) {
-      timer = setInterval(() => {
-        setExpirySeconds((s) => Math.max(0, s - 1));
-      }, 1000);
-    }
-    return () => clearInterval(timer);
-  }, [requiresOtp, expirySeconds]);
-
-  // Step 1: Submit Credentials
+  // Direct Email + Password Login (no login OTP)
   const handleCredentialsSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !password) {
@@ -101,112 +72,28 @@ export const LoginPage: React.FC = () => {
       });
       const data = await parseJsonSafe(res);
 
-      if (res.ok && data.success) {
-        if (data.token && data.user && !data.requiresOtp) {
-          login(data.token, data.user);
-          const target =
-            data.redirectTo ||
-            (data.user.role === 'SUPER_ADMIN'
-              ? '/super-admin'
-              : redirectTarget.startsWith('/')
-                ? redirectTarget
-                : '/dashboard');
-          navigate(target);
-        } else if (data.requiresOtp) {
-          // Transition to Step 2: 6-digit OTP verification
-          setRequiresOtp(true);
-          setOtpDigits(['', '', '', '', '', '']);
-          setOtpError(null);
-          setCooldown(data.cooldownSeconds || 60);
-          setExpirySeconds(data.expiresInSeconds || 600);
-        }
-      } else {
-        if (data && data.needsVerification) {
-          // Account unverified - navigate to signup verification
-          navigate(`/signup?verifyEmail=${encodeURIComponent(data.email || email)}`);
+      if (res.ok && data.success && data.token && data.user) {
+        login(data.token, data.user);
+        if (data.user.role === 'SUPER_ADMIN') {
+          navigate('/super-admin');
         } else {
-          setError(data?.error || 'Invalid email or password.');
+          const safeUserTarget =
+            redirectTarget.startsWith('/') && !redirectTarget.startsWith('/super-admin')
+              ? redirectTarget
+              : '/dashboard';
+          navigate(safeUserTarget);
         }
+      } else if (data && data.needsVerification) {
+        // Account unverified - navigate to signup email verification
+        navigate(`/signup?verifyEmail=${encodeURIComponent(data.email || email)}`);
+      } else {
+        setError(data?.error || 'Invalid email or password.');
       }
     } catch (err: any) {
       setError(formatNetworkError(err, 'Unable to complete login. Please try again.'));
     } finally {
       setLoading(false);
     }
-  };
-
-  // Step 2: Submit 6-digit Login OTP
-  const handleLoginOtpSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const code = otpDigits.join('');
-    if (code.length !== 6) {
-      setOtpError('Please enter the complete 6-digit verification code.');
-      return;
-    }
-
-    if (expirySeconds <= 0) {
-      setOtpError('This verification code has expired (10-minute limit). Please request a new code.');
-      return;
-    }
-
-    setOtpLoading(true);
-    setOtpError(null);
-
-    try {
-      const res = await fetch(apiUrl('/api/auth/verify-login-otp'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), code })
-      });
-      const data = await parseJsonSafe(res);
-
-      if (res.ok && data.success && data.token && data.user) {
-        // Authenticated successfully! Grant access to dashboard
-        login(data.token, data.user);
-        const target = redirectTarget.startsWith('/') ? redirectTarget : '/dashboard';
-        navigate(target);
-      } else {
-        setOtpError(data?.error || 'Invalid or expired verification code.');
-      }
-    } catch (err: any) {
-      setOtpError(formatNetworkError(err, 'Verification failed due to a network error.'));
-    } finally {
-      setOtpLoading(false);
-    }
-  };
-
-  // Resend Login OTP
-  const handleResendLoginOtp = async () => {
-    if (cooldown > 0) return;
-    setOtpError(null);
-
-    try {
-      const res = await fetch(apiUrl('/api/auth/resend-otp'), {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), type: 'login' })
-      });
-      const data = await parseJsonSafe(res);
-
-      if (res.ok && data.success) {
-        setCooldown(data.cooldownSeconds || 60);
-        setExpirySeconds(data.expiresInSeconds || 600);
-        setOtpDigits(['', '', '', '', '', '']);
-      } else {
-        setOtpError(data.error || 'Failed to dispatch new verification code.');
-      }
-    } catch (err: any) {
-      setOtpError(formatNetworkError(err, 'Failed to resend verification code.'));
-    }
-  };
-
-  // Format mm:ss
-  const formatTime = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
   };
 
   // Forgot password request code
@@ -302,131 +189,18 @@ export const LoginPage: React.FC = () => {
         <div className="w-full max-w-md">
           {/* Card */}
           <div className="p-7 sm:p-9 rounded-2xl bg-[#090e1a] border border-slate-800 shadow-2xl">
-            {requiresOtp ? (
-              /* STEP 2: 6-DIGIT TWO-FACTOR LOGIN OTP VERIFICATION */
-              <div className="space-y-6">
-                <div className="text-center">
-                  <div className="w-12 h-12 rounded-xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center mx-auto mb-3">
-                    <ShieldCheck className="w-6 h-6 text-cyan-400" />
-                  </div>
-                  <h1 className="text-2xl font-bold text-white font-display">
-                    Two-Factor Login Verification
-                  </h1>
-                  <p className="text-xs text-slate-300 mt-2 leading-relaxed">
-                    A 6-digit authorization code was dispatched to:
-                  </p>
-                  <div className="mt-2 inline-flex items-center gap-2 px-3.5 py-1.5 bg-slate-900 border border-slate-700/80 rounded-lg text-xs font-mono font-semibold text-cyan-300 shadow-inner">
-                    <Mail className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>{email}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRequiresOtp(false);
-                        setOtpError(null);
-                        setOtpDigits(['', '', '', '', '', '']);
-                      }}
-                      className="ml-2 text-blue-400 hover:text-blue-300 underline font-sans text-[11px] font-normal"
-                      title="Return to enter a different email address"
-                    >
-                      Change
-                    </button>
-                  </div>
-                  <div className="flex flex-col sm:flex-row items-center justify-center gap-2 text-[11px] text-cyan-400 bg-cyan-950/30 border border-cyan-800/40 py-1.5 px-3 rounded-xl mx-auto w-fit mt-3">
-                    <span className="flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
-                      <span>Sender: rudraatmamusic@gmail.com</span>
-                    </span>
-                    <span className="hidden sm:inline text-slate-500">|</span>
-                    <span className="text-slate-300">
-                      Reply-To: <strong className="text-white font-mono">rudraatmamusic@gmail.com</strong>
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-400 mt-2.5 flex items-center justify-center gap-1.5">
-                    <span>Code expires in:</span>
-                    <strong className={`font-mono font-bold ${expirySeconds < 60 ? 'text-rose-400' : 'text-amber-400'}`}>
-                      {formatTime(expirySeconds)}
-                    </strong>
-                  </p>
+            <div>
+              <div className="text-center mb-6">
+                <div className="flex justify-center mb-3">
+                  <BrandLogo size="lg" variant="icon" />
                 </div>
-
-                {otpError && (
-                  <div className="p-3 rounded-lg text-xs text-rose-300 bg-rose-950/40 border border-rose-800/80 flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                    <span>{otpError}</span>
-                  </div>
-                )}
-
-                <form onSubmit={handleLoginOtpSubmit} className="space-y-6">
-                  {/* 6-Digit OTP Inputs */}
-                  <div className="py-2">
-                    <OtpInput
-                      digits={otpDigits}
-                      onChange={setOtpDigits}
-                      disabled={otpLoading}
-                      autoFocus={true}
-                      hasError={Boolean(otpError)}
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={otpLoading || otpDigits.join('').length !== 6 || expirySeconds <= 0}
-                    className="w-full py-3.5 rounded-xl text-xs sm:text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-all shadow-lg shadow-blue-600/20 disabled:opacity-50 flex items-center justify-center gap-2"
-                  >
-                    {otpLoading ? (
-                      <>
-                        <RefreshCw className="w-4 h-4 animate-spin" />
-                        <span>Verifying Passcode...</span>
-                      </>
-                    ) : (
-                      <>
-                        <ShieldCheck className="w-4 h-4" />
-                        <span>Verify & Open Dashboard</span>
-                      </>
-                    )}
-                  </button>
-
-                  <div className="flex items-center justify-between text-xs text-slate-400 pt-3 border-t border-slate-800">
-                    <button
-                      type="button"
-                      disabled={cooldown > 0}
-                      onClick={handleResendLoginOtp}
-                      className={`flex items-center gap-1.5 transition-colors ${
-                        cooldown > 0 ? 'text-slate-600 cursor-not-allowed' : 'text-blue-400 hover:text-blue-300 font-medium'
-                      }`}
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" />
-                      <span>{cooldown > 0 ? `Resend code in ${cooldown}s` : 'Resend Code'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRequiresOtp(false);
-                        setOtpError(null);
-                      }}
-                      className="text-slate-400 hover:text-white transition-colors flex items-center gap-1"
-                    >
-                      <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>Back to Login</span>
-                    </button>
-                  </div>
-                </form>
+                <h1 className="text-2xl font-bold text-white font-display">
+                  Sign In to Rudraatma Music
+                </h1>
+                <p className="text-xs text-slate-400 mt-1">
+                  Enter your registered email and password to access your dashboard
+                </p>
               </div>
-            ) : (
-              /* STEP 1: INITIAL CREDENTIALS LOGIN */
-              <div>
-                <div className="text-center mb-6">
-                  <div className="flex justify-center mb-3">
-                    <BrandLogo size="lg" variant="icon" />
-                  </div>
-                  <h1 className="text-2xl font-bold text-white font-display">
-                    Sign In to Rudraatma Music
-                  </h1>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Enter your email and password to receive your 6-digit login authorization code
-                  </p>
-                </div>
 
                 {/* Mandatory Authentication Notice */}
                 {noticeParam && (
@@ -512,7 +286,7 @@ export const LoginPage: React.FC = () => {
                     disabled={loading}
                     className="w-full py-3 rounded-xl text-xs sm:text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-all flex items-center justify-center gap-2 shadow-lg shadow-blue-600/20 disabled:opacity-50 mt-2"
                   >
-                    <span>{loading ? 'Verifying Credentials...' : 'Continue to 2FA Verification'}</span>
+                    <span>{loading ? 'Signing In...' : 'Sign In'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </form>
@@ -543,7 +317,6 @@ export const LoginPage: React.FC = () => {
                   );
                 })()}
               </div>
-            )}
           </div>
         </div>
       </main>
