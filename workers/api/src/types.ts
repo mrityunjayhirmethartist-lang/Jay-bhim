@@ -9,6 +9,7 @@ export interface WorkerEnv {
   DATABASE_URL?: string;
   EXTERNAL_DATABASE_URL?: string;
   SUPER_ADMIN_EMAIL?: string;
+  SUPER_ADMIN_INVITE_KEY?: string;
   SUPER_ADMIN_PASSWORD?: string;
   SUPER_ADMIN_PASSWORD_HASH?: string;
   SUPER_ADMIN_NAME?: string;

@@ -38,6 +38,7 @@ import { GoogleDrivePage } from './pages/dashboard/GoogleDrivePage';
 import { GoogleSheetsPage } from './pages/dashboard/GoogleSheetsPage';
 import { GmailPage } from './pages/dashboard/GmailPage';
 import { SuperAdminLoginPage } from './pages/SuperAdminLoginPage';
+import { SuperAdminSignUpPage } from './pages/SuperAdminSignUpPage';
 import { SuperAdminDashboardPage } from './pages/SuperAdminDashboardPage';
 import { SeoHead } from './components/common/SeoHead';
 import { SeoLandingPage } from './pages/SeoLandingPage';
@@ -93,7 +94,7 @@ const RouteRenderer: React.FC = () => {
     return <DashboardOverviewPage />;
   }
 
-  // Dedicated Super Admin Login Portal (Admin Email + Password only; strictly separated from Artist /login)
+  // Dedicated Super Admin Login & Gated Signup Portals (strictly separated from Artist /login & /signup)
   if (path === '/super-admin/login' || path === '/admin/login') {
     if (user && token && String(user.role || '').toUpperCase() === 'SUPER_ADMIN') {
       return <Redirect to="/super-admin" />;
@@ -102,6 +103,16 @@ const RouteRenderer: React.FC = () => {
       return <Redirect to="/dashboard" />;
     }
     return <SuperAdminLoginPage />;
+  }
+
+  if (path === '/super-admin/signup' || path === '/admin/signup') {
+    if (user && token && String(user.role || '').toUpperCase() === 'SUPER_ADMIN') {
+      return <Redirect to="/super-admin" />;
+    }
+    if (user && token && String(user.role || '').toUpperCase() !== 'SUPER_ADMIN') {
+      return <Redirect to="/dashboard" />;
+    }
+    return <SuperAdminSignUpPage />;
   }
 
   if (path === '/super-admin' || path.startsWith('/super-admin/')) {

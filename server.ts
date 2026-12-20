@@ -5822,6 +5822,12 @@ const superAdminDeps = {
   dbSaveOrder,
   dbSaveNotification,
   dbSavePlatformSetting,
+  signupOtps,
+  loginOtps,
+  resetOtps,
+  dbSaveOtp,
+  dbDeleteOtp,
+  sendEmailOtp,
   localKycDir,
   getRecentServerLogs: () => recentServerLogs.slice(0, 120)
 };

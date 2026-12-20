@@ -20,6 +20,8 @@ EXTERNAL_DATABASE_URL=
 # --- Super Admin Configuration (Optional email pin — role is ALWAYS verified from PostgreSQL `users.role`) ---
 SUPER_ADMIN_EMAIL=rudraatmaa@gmail.com
 SUPER_ADMIN_NAME=RUDRAATMAA Music Distribution Super Admin
+# Authorization code required only for initial Super Admin signup (ignored once an active SUPER_ADMIN exists):
+SUPER_ADMIN_INVITE_KEY=
 
 # --- Transactional Email Delivery (Brevo Primary + Apps Script Fallback) ---
 BREVO_API_KEY=

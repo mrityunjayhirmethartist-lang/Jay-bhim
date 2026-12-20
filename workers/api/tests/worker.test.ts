@@ -986,7 +986,7 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
   }
 
   async function loginSuperAdmin(customEnv: WorkerEnv = env, password = customEnv.SUPER_ADMIN_PASSWORD || '') {
-    const res = await req(
+    const step1 = await req(
       workerA,
       '/api/super-admin/login',
       {
@@ -995,6 +995,27 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
         body: JSON.stringify({
           email: customEnv.SUPER_ADMIN_EMAIL,
           password
+        })
+      },
+      customEnv
+    );
+    expect(step1.status).toBe(200);
+    const step1Data = (await step1.json()) as any;
+    expect(step1Data.requiresOtp).toBe(true);
+    expect(step1Data.token).toBeUndefined();
+    const otp = capturedEmails[capturedEmails.length - 1]?.otp;
+    expect(otp).toMatch(/^\d{6}$/);
+
+    // Verify Super Admin login OTP on Worker B to confirm stateless Neon persistence
+    const res = await req(
+      workerB,
+      '/api/super-admin/verify-login-otp',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.99' },
+        body: JSON.stringify({
+          email: customEnv.SUPER_ADMIN_EMAIL,
+          code: otp
         })
       },
       customEnv
@@ -1357,7 +1378,7 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     });
     expect(resetRes.status).toBe(200);
 
-    // 4. Configured SUPER_ADMIN is rejected on Artist /api/auth/login and logs in directly via /api/super-admin/login without OTP/2FA
+    // 4. Configured SUPER_ADMIN is rejected on Artist /api/auth/login and completes mandatory 6-digit OTP via /api/super-admin/login + /api/super-admin/verify-login-otp
     const emailsBeforeAdminLogin = capturedEmails.length;
     const blockedArtistAuthLogin = await req(workerA, '/api/auth/login', {
       method: 'POST',
@@ -1372,13 +1393,25 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
       body: JSON.stringify({ email: env.SUPER_ADMIN_EMAIL, password: env.SUPER_ADMIN_PASSWORD })
     });
     expect(saLogin.status).toBe(200);
-    const saBody = (await saLogin.json()) as any;
+    const saStep1 = (await saLogin.json()) as any;
+    expect(saStep1.requiresOtp).toBe(true);
+    expect(saStep1.token).toBeUndefined();
+    expect(capturedEmails.length).toBe(emailsBeforeAdminLogin + 1);
+    const saOtp = capturedEmails[capturedEmails.length - 1]?.otp;
+    expect(saOtp).toMatch(/^\d{6}$/);
+
+    const saVerify = await req(workerB, '/api/super-admin/verify-login-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.58' },
+      body: JSON.stringify({ email: env.SUPER_ADMIN_EMAIL, code: saOtp })
+    });
+    expect(saVerify.status).toBe(200);
+    const saBody = (await saVerify.json()) as any;
     expect(saBody.requiresOtp).toBe(false);
     expect(saBody.redirectTo).toBe('/super-admin');
     expect(saBody.token).toMatch(/^sa_/);
     expect(saBody.user.role).toBe('SUPER_ADMIN');
     expect(saBody.user.passwordHash).toBeUndefined();
-    expect(capturedEmails.length).toBe(emailsBeforeAdminLogin); // No OTP email sent for Super Admin
   });
 
   it('enforces upload eligibility, Razorpay HMAC verification, webhook idempotency, and full release CRUD + AI compliance', async () => {
@@ -1812,8 +1845,8 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     );
     expect(blockedOtpResend.status).toBe(403);
 
-    // 4. Separate Admin Login portal (external origin e.g. https://admin.rudraatmamusicdistribution.online) logs in ONLY genuine DB 'super_admin' role without OTP
-    const directSaRes = await req(
+    // 4. Separate Admin Login portal (external origin e.g. https://admin.rudraatmamusicdistribution.online) completes Step 1 + mandatory 6-digit email OTP Step 2
+    const directSaStep1 = await req(
       workerB,
       '/api/super-admin/login',
       {
@@ -1824,6 +1857,28 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
           'x-forwarded-for': '203.0.113.122'
         },
         body: JSON.stringify({ email: 'owner@rudraatma.com', password: plainPass })
+      },
+      adminEnv
+    );
+    expect(directSaStep1.status).toBe(200);
+    expect(directSaStep1.headers.get('access-control-allow-origin')).toBe('https://admin.rudraatmamusicdistribution.online');
+    const step1Payload = (await directSaStep1.json()) as any;
+    expect(step1Payload.requiresOtp).toBe(true);
+    expect(step1Payload.token).toBeUndefined();
+    const adminLoginOtp = capturedEmails[capturedEmails.length - 1]?.otp;
+    expect(adminLoginOtp).toMatch(/^\d{6}$/);
+
+    const directSaRes = await req(
+      workerA,
+      '/api/super-admin/verify-login-otp',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'https://admin.rudraatmamusicdistribution.online',
+          'x-forwarded-for': '203.0.113.122'
+        },
+        body: JSON.stringify({ email: 'owner@rudraatma.com', code: adminLoginOtp })
       },
       adminEnv
     );
@@ -2139,7 +2194,7 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     expect(unauthJson.error).toContain('Unauthorized');
   });
 
-  it('delivers branded RUDRAATMAA Music Distribution OTP emails via Brevo with top-centered HTTPS logo and enforces rudraatmaa@gmail.com Super Admin OTP-free login vs mandatory Artist OTP', async () => {
+  it('delivers branded RUDRAATMAA Music Distribution OTP emails via Brevo with top-centered HTTPS logo and enforces mandatory 6-digit OTP for both Super Admin and Artist login', async () => {
     const brevoPayloads: any[] = [];
     const brevoFetch: typeof fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
@@ -2204,12 +2259,33 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
       brevoEnv
     );
     expect(saLogin.status).toBe(200);
-    const saData = (await saLogin.json()) as any;
+    const saStep1Data = (await saLogin.json()) as any;
+    expect(saStep1Data.requiresOtp).toBe(true);
+    expect(saStep1Data.token).toBeUndefined();
+    expect(brevoPayloads.length).toBe(1);
+    const saBrevoMail = brevoPayloads[0];
+    expect(saBrevoMail.sender.name).toBe('RUDRAATMAA Music Distribution');
+    expect(saBrevoMail.sender.email).toBe('no-reply@rudraatmamusicdistribution.online');
+    expect(saBrevoMail.replyTo.email).toBe('rudraatmaa@gmail.com');
+    const saOtpMatch = saBrevoMail.textContent.match(/\b(\d{6})\b/);
+    expect(saOtpMatch).not.toBeNull();
+
+    const saVerify = await req(
+      brevoWorker,
+      '/api/super-admin/verify-login-otp',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.210' },
+        body: JSON.stringify({ email: 'rudraatmaa@gmail.com', code: saOtpMatch![1] })
+      },
+      brevoEnv
+    );
+    expect(saVerify.status).toBe(200);
+    const saData = (await saVerify.json()) as any;
     expect(saData.requiresOtp).toBe(false);
     expect(saData.redirectTo).toBe('/super-admin');
     expect(saData.user.email).toBe('rudraatmaa@gmail.com');
     expect(saData.user.role).toBe('SUPER_ADMIN');
-    expect(brevoPayloads.length).toBe(0);
 
     // 3. Artist registration & login send OTP via Brevo with centered logo + exact RUDRAATMAA Music Distribution branding
     const artistEmail = 'brevo.artist@example.com';
@@ -2224,8 +2300,8 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
       brevoEnv
     );
     expect(regRes.status).toBe(200);
-    expect(brevoPayloads.length).toBe(1);
-    const mail = brevoPayloads[0];
+    expect(brevoPayloads.length).toBe(2);
+    const mail = brevoPayloads[1];
     expect(mail.sender.name).toBe('RUDRAATMAA Music Distribution');
     expect(mail.sender.email).toBe('no-reply@rudraatmamusicdistribution.online');
     expect(mail.replyTo.email).toBe('rudraatmaa@gmail.com');
@@ -2267,9 +2343,9 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     const artistLoginJson = (await artistLogin.json()) as any;
     expect(artistLoginJson.requiresOtp).toBe(true);
     expect(artistLoginJson.token).toBeUndefined();
-    expect(brevoPayloads.length).toBe(2);
+    expect(brevoPayloads.length).toBe(3);
 
-    const loginOtp = brevoPayloads[1].textContent.match(/\b(\d{6})\b/)![1];
+    const loginOtp = brevoPayloads[2].textContent.match(/\b(\d{6})\b/)![1];
     const verifyArtistLogin = await req(
       brevoWorker,
       '/api/auth/verify-login-otp',
@@ -2302,6 +2378,177 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     expect(previewJson.replyTo).toBe('rudraatmaa@gmail.com');
     expect(previewJson.htmlBody).toContain('739104');
     expect(previewJson.htmlBody).toContain('https://rudraatmamusicdistribution.online/assets/aistudio/1797715536149_029539ef.png');
+  });
+
+  it('enforces 4-part anti-escalation gates on gated Super Admin signup and prevents Artist role escalation', async () => {
+    const emptySaDb = createMockPgDriver();
+    const gatedEnv: WorkerEnv = {
+      ...env,
+      SUPER_ADMIN_EMAIL: 'rudraatmaa@gmail.com',
+      SUPER_ADMIN_INVITE_KEY: 'RUDRA-INVITE-998877'
+    };
+    const regWorker = createApp({
+      sqlDriverFactory: () => emptySaDb,
+      fetchImpl: stubFetch
+    });
+
+    // 1. Artist signup attempting to supply role: 'SUPER_ADMIN' always gets forced to 'artist'
+    const spoofRes = await req(
+      regWorker,
+      '/api/auth/register',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.220' },
+        body: JSON.stringify({
+          fullName: 'Malicious Artist',
+          email: 'spoof.artist@example.com',
+          country: 'India',
+          password: 'ArtistPass123!',
+          role: 'SUPER_ADMIN'
+        })
+      },
+      gatedEnv
+    );
+    expect(spoofRes.status).toBe(200);
+    const spoofOtp = capturedEmails[capturedEmails.length - 1]?.otp;
+    const verifySpoof = await req(
+      regWorker,
+      '/api/auth/verify-otp',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.220' },
+        body: JSON.stringify({ email: 'spoof.artist@example.com', otp: spoofOtp })
+      },
+      gatedEnv
+    );
+    expect(verifySpoof.status).toBe(200);
+    const verifiedSpoofBody = (await verifySpoof.json()) as any;
+    expect(verifiedSpoofBody.user.role).toBe('artist');
+    expect(verifiedSpoofBody.token).toBeTruthy();
+
+    // Logging in as that Artist must require OTP and redirect to /dashboard (never /super-admin)
+    const spoofLogin1 = await req(
+      regWorker,
+      '/api/auth/login',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.220' },
+        body: JSON.stringify({ email: 'spoof.artist@example.com', password: 'ArtistPass123!' })
+      },
+      gatedEnv
+    );
+    expect(spoofLogin1.status).toBe(200);
+    const spoofLoginOtp = capturedEmails[capturedEmails.length - 1]?.otp;
+    const spoofLogin2 = await req(
+      regWorker,
+      '/api/auth/verify-login-otp',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.220' },
+        body: JSON.stringify({ email: 'spoof.artist@example.com', code: spoofLoginOtp })
+      },
+      gatedEnv
+    );
+    expect(spoofLogin2.status).toBe(200);
+    const spoofLoginBody = (await spoofLogin2.json()) as any;
+    expect(spoofLoginBody.user.role).toBe('artist');
+    expect(spoofLoginBody.redirectTo).toBe('/dashboard');
+
+    // 2. Super Admin signup rejects wrong email (403) and wrong inviteKey (403)
+    const wrongEmailRes = await req(
+      regWorker,
+      '/api/super-admin/register',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.221' },
+        body: JSON.stringify({
+          fullName: 'Fake Admin',
+          email: 'attacker@example.com',
+          country: 'India',
+          inviteKey: 'RUDRA-INVITE-998877',
+          password: 'StrongAdminPass2026!'
+        })
+      },
+      gatedEnv
+    );
+    expect(wrongEmailRes.status).toBe(403);
+
+    const wrongKeyRes = await req(
+      regWorker,
+      '/api/super-admin/register',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.221' },
+        body: JSON.stringify({
+          fullName: 'Real Email Wrong Key',
+          email: 'rudraatmaa@gmail.com',
+          country: 'India',
+          inviteKey: 'WRONG-INVITE-KEY',
+          password: 'StrongAdminPass2026!'
+        })
+      },
+      gatedEnv
+    );
+    expect(wrongKeyRes.status).toBe(403);
+
+    // 3. Initial Super Admin registration succeeds with valid allowlisted email + inviteKey + OTP verification
+    const validReg = await req(
+      regWorker,
+      '/api/super-admin/register',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.222' },
+        body: JSON.stringify({
+          fullName: 'RUDRAATMAA Owner',
+          email: 'rudraatmaa@gmail.com',
+          country: 'India',
+          inviteKey: 'RUDRA-INVITE-998877',
+          password: 'StrongAdminPass2026!'
+        })
+      },
+      gatedEnv
+    );
+    expect(validReg.status).toBe(200);
+    const validRegBody = (await validReg.json()) as any;
+    expect(validRegBody.requiresOtp).toBe(true);
+    const saRegOtp = capturedEmails[capturedEmails.length - 1]?.otp;
+    expect(saRegOtp).toMatch(/^\d{6}$/);
+
+    const verifySaReg = await req(
+      regWorker,
+      '/api/super-admin/verify-signup-otp',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.222' },
+        body: JSON.stringify({ email: 'rudraatmaa@gmail.com', code: saRegOtp })
+      },
+      gatedEnv
+    );
+    expect(verifySaReg.status).toBe(200);
+    const activatedSa = (await verifySaReg.json()) as any;
+    expect(activatedSa.redirectTo).toBe('/super-admin');
+    expect(activatedSa.user.role).toBe('SUPER_ADMIN');
+    expect(activatedSa.token).toMatch(/^sa_/);
+    expect(activatedSa.handoffCode).toMatch(/^[a-f0-9]{64}$/);
+
+    // 4. Once active SUPER_ADMIN exists, any further Super Admin signup attempt is permanently locked (403)
+    const secondRegAttempt = await req(
+      regWorker,
+      '/api/super-admin/register',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.223' },
+        body: JSON.stringify({
+          fullName: 'Duplicate Admin Attempt',
+          email: 'rudraatmaa@gmail.com',
+          country: 'India',
+          inviteKey: 'RUDRA-INVITE-998877',
+          password: 'StrongAdminPass2026!'
+        })
+      },
+      gatedEnv
+    );
+    expect(secondRegAttempt.status).toBe(403);
   });
 });
 
