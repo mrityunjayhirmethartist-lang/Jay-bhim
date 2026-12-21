@@ -24,7 +24,9 @@ import {
 } from '../db/neon';
 import {
   computeArtistProfileCompletion,
+  evaluateArtistAccessState,
   evaluateReleaseUploadEligibility,
+  normalizeArtistProfileStatus,
   sanitizeUserForClient
 } from '../lib/catalog';
 import { randomHex } from '../lib/crypto';
@@ -33,7 +35,12 @@ import { filterMonthlyRoyalties, generateRoyaltyCsv, generateRoyaltyPdfBytes } f
 import { parseJsonBody } from '../lib/requestBody';
 import { getStoredMedia, saveUploadedMedia, validateImageMagicBytes } from '../lib/storage';
 import { runAiCompliancePipeline } from '../lib/aiEngine';
-import { getAuthenticatedUser } from '../middleware/auth';
+import {
+  buildApprovalBlockedResponse,
+  getArtistAccessForUser,
+  getAuthenticatedUser,
+  requireApprovedArtist
+} from '../middleware/auth';
 
 export const dashboardRoutes = new Hono<AppHonoEnv>();
 
@@ -61,12 +68,14 @@ dashboardRoutes.get('/api/dashboard/data', async (c) => {
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
   const sql = c.get('sql');
-  const [dashboard, orders, realFinance] = await Promise.all([
+  const [dashboard, orders, realFinance, submission] = await Promise.all([
     dbGetDashboard(sql, user),
     dbListOrders(sql, user.id),
-    computeRealFinancialSummary(sql, user.id)
+    computeRealFinancialSummary(sql, user.id),
+    dbGetArtistProfileSubmission(sql, user.id)
   ]);
 
+  const access = evaluateArtistAccessState(user, submission);
   if (!realFinance.dataUnavailable) {
     dashboard.balance = realFinance.clearedBalance;
     dashboard.lastPayout = realFinance.lastPayout;
@@ -76,19 +85,21 @@ dashboardRoutes.get('/api/dashboard/data', async (c) => {
   }
 
   const hasPaidOrder = orders.some((o) => o.status === 'paid');
-  const uploadEligibility = evaluateReleaseUploadEligibility(user, dashboard, hasPaidOrder);
+  const uploadEligibility = evaluateReleaseUploadEligibility(user, dashboard, hasPaidOrder, submission);
 
   return c.json({
     success: true,
-    user: sanitizeUserForClient(user),
-    dashboard,
+    user: sanitizeUserForClient(user, access),
+    artistAccess: access,
+    accessState: access.state,
+    dashboard: access.isApproved ? dashboard : { ...dashboard, balance: 0, lastPayout: 0, releases: [], smartLinks: [], labels: [], transactions: [], monthlyRoyalties: [], dspBreakdown: [], topTracks: [] },
     uploadEligibility,
-    financialSummary: realFinance
+    financialSummary: access.isApproved ? realFinance : { dataUnavailable: false, clearedBalance: 0, lastPayout: 0, monthlyRoyalties: [], dspBreakdown: [], transactions: [] }
   });
 });
 
-// 2. Upload Audio Master (WAV / FLAC / MP3)
-dashboardRoutes.post('/api/dashboard/upload/audio', async (c) => {
+// 2. Upload Audio Master (WAV / FLAC / MP3) — Strictly locked until Artist Profile Approval
+dashboardRoutes.post('/api/dashboard/upload/audio', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -193,7 +204,8 @@ async function handleImageUpload(c: any) {
   });
 }
 
-dashboardRoutes.post('/api/dashboard/upload/artwork', handleImageUpload);
+// Cover artwork upload requires approved artist profile; artist profile photo stays open for onboarding
+dashboardRoutes.post('/api/dashboard/upload/artwork', requireApprovedArtist, handleImageUpload);
 dashboardRoutes.post('/api/dashboard/upload/artist-image', handleImageUpload);
 
 // 4. Public Media Serving (Strict Privacy Gate for KYC & Evidence)
@@ -233,7 +245,7 @@ dashboardRoutes.get('/api/dashboard/releases/:id', async (c) => {
   return c.json({ success: true, release: rel });
 });
 
-dashboardRoutes.post('/api/dashboard/releases', async (c) => {
+dashboardRoutes.post('/api/dashboard/releases', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -242,7 +254,11 @@ dashboardRoutes.post('/api/dashboard/releases', async (c) => {
   const statusInput = body.saveAsDraft ? 'Draft' : body.status || 'Under Review';
   const isDraft = statusInput === 'Draft';
 
-  const [dashboard, orders] = await Promise.all([dbGetDashboard(sql, user), dbListOrders(sql, user.id)]);
+  const [dashboard, orders, submission] = await Promise.all([
+    dbGetDashboard(sql, user),
+    dbListOrders(sql, user.id),
+    dbGetArtistProfileSubmission(sql, user.id)
+  ]);
 
   // Idempotent submission deduplication
   if (body.clientSubmissionToken) {
@@ -254,7 +270,7 @@ dashboardRoutes.post('/api/dashboard/releases', async (c) => {
 
   if (!isDraft) {
     const hasPaidOrder = orders.some((o) => o.status === 'paid');
-    const eligibility = evaluateReleaseUploadEligibility(user, dashboard, hasPaidOrder);
+    const eligibility = evaluateReleaseUploadEligibility(user, dashboard, hasPaidOrder, submission);
     if (!eligibility.eligible) {
       return c.json({ error: eligibility.reason || 'Active plan required to submit releases.', code: eligibility.code }, 403);
     }
@@ -336,12 +352,15 @@ dashboardRoutes.post('/api/dashboard/releases', async (c) => {
   return c.json({ success: true, release: newRelease });
 });
 
-dashboardRoutes.put('/api/dashboard/releases/:id', async (c) => {
+dashboardRoutes.put('/api/dashboard/releases/:id', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
   const sql = c.get('sql');
-  const dashboard = await dbGetDashboard(sql, user);
+  const [dashboard, submission] = await Promise.all([
+    dbGetDashboard(sql, user),
+    dbGetArtistProfileSubmission(sql, user.id)
+  ]);
   const idx = dashboard.releases.findIndex((r) => r.id === c.req.param('id'));
   if (idx < 0) return c.json({ error: 'Release not found.' }, 404);
 
@@ -354,7 +373,8 @@ dashboardRoutes.put('/api/dashboard/releases/:id', async (c) => {
     const eligibility = evaluateReleaseUploadEligibility(
       user,
       dashboard,
-      orders.some((o) => o.status === 'paid')
+      orders.some((o) => o.status === 'paid'),
+      submission
     );
     if (!eligibility.eligible) {
       return c.json({ error: eligibility.reason || 'Active plan required to submit releases.', code: eligibility.code }, 403);
@@ -382,7 +402,7 @@ dashboardRoutes.put('/api/dashboard/releases/:id', async (c) => {
   return c.json({ success: true, release: updated });
 });
 
-dashboardRoutes.delete('/api/dashboard/releases/:id', async (c) => {
+dashboardRoutes.delete('/api/dashboard/releases/:id', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -400,7 +420,7 @@ dashboardRoutes.delete('/api/dashboard/releases/:id', async (c) => {
 });
 
 // 6. Labels, Artists, Support Tickets, Smart Links
-dashboardRoutes.post('/api/dashboard/labels', async (c) => {
+dashboardRoutes.post('/api/dashboard/labels', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -422,7 +442,7 @@ dashboardRoutes.post('/api/dashboard/labels', async (c) => {
   return c.json({ success: true, label: newLabel });
 });
 
-dashboardRoutes.post('/api/dashboard/artists', async (c) => {
+dashboardRoutes.post('/api/dashboard/artists', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -485,7 +505,7 @@ dashboardRoutes.get('/api/dashboard/smart-links', async (c) => {
   return c.json({ success: true, smartLinks: dashboard.smartLinks || [] });
 });
 
-dashboardRoutes.post('/api/dashboard/smart-links', async (c) => {
+dashboardRoutes.post('/api/dashboard/smart-links', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -515,7 +535,7 @@ dashboardRoutes.post('/api/dashboard/smart-links', async (c) => {
   return c.json({ success: true, smartLink: newLink });
 });
 
-dashboardRoutes.put('/api/dashboard/smart-links/:id', async (c) => {
+dashboardRoutes.put('/api/dashboard/smart-links/:id', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -529,7 +549,7 @@ dashboardRoutes.put('/api/dashboard/smart-links/:id', async (c) => {
   return c.json({ success: true, smartLink: dashboard.smartLinks[idx] });
 });
 
-dashboardRoutes.delete('/api/dashboard/smart-links/:id', async (c) => {
+dashboardRoutes.delete('/api/dashboard/smart-links/:id', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -569,7 +589,7 @@ dashboardRoutes.post('/api/public/smart-link/:slug/click', async (c) => {
 });
 
 // 7. Other Requests & Payouts
-dashboardRoutes.post('/api/dashboard/other-requests', async (c) => {
+dashboardRoutes.post('/api/dashboard/other-requests', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -590,7 +610,7 @@ dashboardRoutes.post('/api/dashboard/other-requests', async (c) => {
   return c.json({ success: true, request: newReq });
 });
 
-dashboardRoutes.post('/api/dashboard/payout', async (c) => {
+dashboardRoutes.post('/api/dashboard/payout', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -661,7 +681,7 @@ dashboardRoutes.post('/api/dashboard/payout', async (c) => {
 });
 
 // 8. Royalties Export & ML Forecast
-dashboardRoutes.get('/api/dashboard/royalties/export', async (c) => {
+dashboardRoutes.get('/api/dashboard/royalties/export', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -721,7 +741,7 @@ dashboardRoutes.get('/api/dashboard/royalties/export', async (c) => {
   });
 });
 
-dashboardRoutes.get('/api/dashboard/royalties/forecast', async (c) => {
+dashboardRoutes.get('/api/dashboard/royalties/forecast', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -750,7 +770,7 @@ dashboardRoutes.get('/api/dashboard/royalties/forecast', async (c) => {
   return c.json({ success: true, forecast });
 });
 
-dashboardRoutes.get('/api/dashboard/royalties/forecast/export', async (c) => {
+dashboardRoutes.get('/api/dashboard/royalties/forecast/export', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -794,7 +814,7 @@ dashboardRoutes.get('/api/dashboard/royalties/forecast/export', async (c) => {
 });
 
 // 9. Team Members
-dashboardRoutes.post('/api/dashboard/users', async (c) => {
+dashboardRoutes.post('/api/dashboard/users', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
@@ -909,23 +929,39 @@ dashboardRoutes.get('/api/artist-profile', async (c) => {
 
   const profileData = submission?.profileData || user.artistProfile || {};
   const completion = computeArtistProfileCompletion(profileData);
+  const access = evaluateArtistAccessState(user, submission);
   const promo = promotions.find((p) => p.userId === user.id);
 
   return c.json({
     success: true,
-    status: submission?.status || user.artistProfileStatus || 'DRAFT',
+    status: access.rawStatus,
+    displayStatus: access.displayStatus,
+    accessState: access.state,
+    isApproved: access.isApproved,
+    artistAccess: access,
     completionPercent: completion.percent,
     missingFields: completion.missingFields,
+    completion: {
+      completionPercent: completion.percent,
+      completedCount: completion.completedCount,
+      totalRequired: completion.totalRequired,
+      missingFields: completion.missingFields,
+      isComplete: completion.isComplete
+    },
     profile: profileData,
-    reviewNotes: submission?.reviewNotes,
-    rejectionReason: submission?.rejectionReason,
+    artistProfile: profileData,
+    reviewNotes: access.reviewNotes,
+    rejectionReason: access.rejectionReason,
     submittedAt: submission?.submittedAt,
     reviewedAt: submission?.reviewedAt,
+    isResubmission: access.isResubmission,
+    resubmissionCount: access.resubmissionCount,
     promoAllocation: promo || null,
     uploadEligibility: evaluateReleaseUploadEligibility(
       user,
       dashboard,
-      orders.some((o) => o.status === 'paid')
+      orders.some((o) => o.status === 'paid'),
+      submission
     )
   });
 });
@@ -937,11 +973,31 @@ async function handleArtistProfileDraft(c: any) {
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
   const sql = c.get('sql');
-  const body = await parseJsonBody<Record<string, any>>(c);
   const existing = await dbGetArtistProfileSubmission(sql, user.id);
+  const existingStatus = normalizeArtistProfileStatus(existing?.status || user.artistProfileStatus);
+
+  // Prevent editing while profile is locked for review
+  if (existingStatus === 'PENDING_REVIEW' || existingStatus === 'UNDER_REVIEW') {
+    return c.json(
+      {
+        error: 'Your Artist Profile is currently awaiting Super Admin approval and cannot be modified until review is complete.',
+        code: 'PENDING_APPROVAL',
+        accessState: 'PENDING_APPROVAL'
+      },
+      409
+    );
+  }
+
+  const body = await parseJsonBody<Record<string, any>>(c);
   const merged = { ...(existing?.profileData || user.artistProfile || {}), ...body, updatedAt: new Date().toISOString() };
   const completion = computeArtistProfileCompletion(merged);
-  const nextStatus = existing?.status === 'APPROVED' ? 'APPROVED' : 'DRAFT';
+  // Preserve APPROVED and REJECTED / CHANGES_REQUIRED statuses on draft save
+  const nextStatus =
+    existingStatus === 'APPROVED'
+      ? 'APPROVED'
+      : existingStatus === 'REJECTED' || existingStatus === 'CHANGES_REQUIRED'
+        ? existingStatus
+        : 'DRAFT';
 
   user.artistProfile = merged;
   user.artistProfileStatus = nextStatus;
@@ -952,14 +1008,37 @@ async function handleArtistProfileDraft(c: any) {
     userEmail: user.email,
     status: nextStatus,
     completionPercent: completion.percent,
-    profileData: merged
+    profileData: merged,
+    rejectionReason: existing?.rejectionReason,
+    reviewNotes: existing?.reviewNotes,
+    submittedAt: existing?.submittedAt,
+    reviewedAt: existing?.reviewedAt
+  });
+
+  const access = evaluateArtistAccessState(user, {
+    status: nextStatus,
+    profileData: merged,
+    rejectionReason: existing?.rejectionReason,
+    reviewNotes: existing?.reviewNotes,
+    submittedAt: existing?.submittedAt,
+    reviewedAt: existing?.reviewedAt
   });
 
   return c.json({
     success: true,
     status: nextStatus,
+    displayStatus: access.displayStatus,
+    accessState: access.state,
+    artistAccess: access,
     completionPercent: completion.percent,
     missingFields: completion.missingFields,
+    completion: {
+      completionPercent: completion.percent,
+      completedCount: completion.completedCount,
+      totalRequired: completion.totalRequired,
+      missingFields: completion.missingFields,
+      isComplete: completion.isComplete
+    },
     profile: merged
   });
 }
@@ -972,21 +1051,59 @@ dashboardRoutes.post('/api/artist-profile/submit', async (c) => {
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
   const sql = c.get('sql');
-  const body = await parseJsonBody<Record<string, any>>(c);
   const existing = await dbGetArtistProfileSubmission(sql, user.id);
-  const merged = { ...(existing?.profileData || user.artistProfile || {}), ...body, updatedAt: new Date().toISOString() };
-  const completion = computeArtistProfileCompletion(merged);
-  if (completion.percent < 70) {
+  const existingStatus = normalizeArtistProfileStatus(existing?.status || user.artistProfileStatus);
+
+  if (existingStatus === 'PENDING_REVIEW' || existingStatus === 'UNDER_REVIEW') {
     return c.json(
       {
-        error: `Please complete required artist profile fields before submitting (${completion.percent}% completed). Missing: ${completion.missingFields.join(', ')}`,
-        missingFields: completion.missingFields
+        error: 'Your Artist Profile is already submitted and awaiting Super Admin approval.',
+        code: 'PENDING_APPROVAL',
+        accessState: 'PENDING_APPROVAL'
+      },
+      409
+    );
+  }
+
+  const body = await parseJsonBody<Record<string, any>>(c);
+  const prevProfile = (existing?.profileData || user.artistProfile || {}) as Record<string, any>;
+  const nowIso = new Date().toISOString();
+  const isResubmission = existingStatus === 'REJECTED' || existingStatus === 'CHANGES_REQUIRED';
+  const prevResubCount = Number(prevProfile.resubmissionCount || 0);
+
+  const merged = {
+    ...prevProfile,
+    ...body,
+    ...(isResubmission
+      ? {
+          isResubmission: true,
+          resubmissionCount: prevResubCount + 1,
+          resubmittedAt: nowIso,
+          lastRejectionReason: existing?.rejectionReason || prevProfile.lastRejectionReason
+        }
+      : {}),
+    updatedAt: nowIso
+  };
+  const completion = computeArtistProfileCompletion(merged);
+  if (!completion.isComplete || completion.percent < 100) {
+    return c.json(
+      {
+        error: `Please complete ALL mandatory Artist Profile fields before submitting (${completion.percent}% completed). Missing: ${completion.missingFields.join(', ')}`,
+        code: 'PROFILE_INCOMPLETE',
+        accessState: 'PROFILE_INCOMPLETE',
+        missingFields: completion.missingFields,
+        completion: {
+          completionPercent: completion.percent,
+          completedCount: completion.completedCount,
+          totalRequired: completion.totalRequired,
+          missingFields: completion.missingFields,
+          isComplete: false
+        }
       },
       400
     );
   }
 
-  const nowIso = new Date().toISOString();
   user.artistProfile = merged;
   user.artistProfileStatus = 'PENDING_REVIEW';
   await dbUpsertUser(sql, user);
@@ -995,29 +1112,47 @@ dashboardRoutes.post('/api/artist-profile/submit', async (c) => {
     userId: user.id,
     userEmail: user.email,
     status: 'PENDING_REVIEW',
-    completionPercent: completion.percent,
+    completionPercent: 100,
     profileData: merged,
-    submittedAt: nowIso
+    reviewNotes: undefined,
+    rejectionReason: undefined,
+    submittedAt: nowIso,
+    reviewedAt: undefined
   });
 
   const audit: AuditLog = {
     id: 'aud_' + Date.now(),
     actorEmail: user.email,
     actorRole: user.role,
-    action: 'ARTIST_PROFILE_SUBMITTED',
+    action: isResubmission ? 'ARTIST_PROFILE_RESUBMITTED' : 'ARTIST_PROFILE_SUBMITTED',
     entityType: 'ArtistProfile',
     entityId: user.id,
-    details: `Artist ${user.email} submitted profile (${completion.percent}% complete) for Super Admin verification.`,
+    details: isResubmission
+      ? `Artist ${user.email} resubmitted corrected profile (#${prevResubCount + 1}, 100% complete) for Super Admin verification.`
+      : `Artist ${user.email} submitted profile (100% complete) for Super Admin verification.`,
     timestamp: nowIso
   };
   await dbSaveAuditLog(sql, audit);
 
+  const access = evaluateArtistAccessState(user, {
+    status: 'PENDING_REVIEW',
+    profileData: merged,
+    submittedAt: nowIso
+  });
+
   return c.json({
     success: true,
     status: 'PENDING_REVIEW',
-    completionPercent: completion.percent,
+    displayStatus: 'Submitted',
+    accessState: 'PENDING_APPROVAL',
+    artistAccess: access,
+    isResubmission,
+    resubmissionCount: isResubmission ? prevResubCount + 1 : prevResubCount,
+    completionPercent: 100,
     profile: merged,
-    message: 'Artist profile submitted for Super Admin review.'
+    message: isResubmission
+      ? 'Updated Artist Profile resubmitted for Super Admin approval.'
+      : 'Artist profile submitted for Super Admin review.'
   });
 });
 
@@ -1026,13 +1161,21 @@ dashboardRoutes.get('/api/dashboard/upload-eligibility', async (c) => {
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
   const sql = c.get('sql');
-  const [dashboard, orders] = await Promise.all([dbGetDashboard(sql, user), dbListOrders(sql, user.id)]);
+  const [dashboard, orders, submission] = await Promise.all([
+    dbGetDashboard(sql, user),
+    dbListOrders(sql, user.id),
+    dbGetArtistProfileSubmission(sql, user.id)
+  ]);
+  const access = evaluateArtistAccessState(user, submission);
   return c.json({
     success: true,
+    accessState: access.state,
+    artistAccess: access,
     eligibility: evaluateReleaseUploadEligibility(
       user,
       dashboard,
-      orders.some((o) => o.status === 'paid')
+      orders.some((o) => o.status === 'paid'),
+      submission
     )
   });
 });
@@ -1040,6 +1183,11 @@ dashboardRoutes.get('/api/dashboard/upload-eligibility', async (c) => {
 dashboardRoutes.get('/api/dashboard/financial', async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
+
+  const access = await getArtistAccessForUser(c, user);
+  if (!access.isApproved) {
+    return buildApprovalBlockedResponse(c, access, 'financial dashboard reports');
+  }
 
   const summary = await computeRealFinancialSummary(c.get('sql'), user.id);
   if (summary.dataUnavailable) {

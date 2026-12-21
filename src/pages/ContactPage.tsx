@@ -53,7 +53,7 @@ export const ContactPage: React.FC = () => {
               Contact Us
             </span>
             <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white font-display">
-              Contact Us
+              Contact RUDRAATMAA Music Distribution
             </h1>
             <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
               Thank you for visiting RUDRAATMAA Music Distribution.
@@ -84,7 +84,7 @@ export const ContactPage: React.FC = () => {
                     <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
                       <CheckCircle2 className="w-6 h-6" />
                     </div>
-                    <h3 className="text-xl font-bold text-white font-display">Inquiry Received</h3>
+                    <h2 className="text-xl font-bold text-white font-display">Inquiry Received</h2>
                     <div className="p-3 bg-slate-900 rounded-lg inline-block text-xs font-mono text-blue-400 border border-slate-800">
                       Tracking Reference: {result.ticketNumber}
                     </div>
@@ -213,9 +213,9 @@ export const ContactPage: React.FC = () => {
               </div>
 
               <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
-                <h3 className="text-xs font-bold font-mono uppercase tracking-wider text-slate-300">
+                <h2 className="text-xs font-bold font-mono uppercase tracking-wider text-slate-300">
                   Official Contact Details
-                </h3>
+                </h2>
 
                 <div className="space-y-3.5 text-xs text-slate-300">
                   <div className="flex items-start gap-3">

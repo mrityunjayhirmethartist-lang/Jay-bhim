@@ -635,17 +635,6 @@ export const SuperAdminLoginPage: React.FC = () => {
               </div>
             </form>
           )}
-
-          <div className="pt-4 border-t border-white/[0.06] flex items-center justify-between text-xs text-slate-400">
-            <span>Initial Admin Setup</span>
-            <button
-              type="button"
-              onClick={() => navigate('/super-admin/signup')}
-              className="text-[#d4af37] hover:text-[#e5c354] font-medium transition-colors"
-            >
-              Super Admin Signup
-            </button>
-          </div>
         </div>
       </div>
 

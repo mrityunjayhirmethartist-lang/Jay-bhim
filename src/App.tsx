@@ -38,11 +38,17 @@ import { GoogleDrivePage } from './pages/dashboard/GoogleDrivePage';
 import { GoogleSheetsPage } from './pages/dashboard/GoogleSheetsPage';
 import { GmailPage } from './pages/dashboard/GmailPage';
 import { SuperAdminLoginPage } from './pages/SuperAdminLoginPage';
-import { SuperAdminSignUpPage } from './pages/SuperAdminSignUpPage';
 import { SuperAdminDashboardPage } from './pages/SuperAdminDashboardPage';
 import { SeoHead } from './components/common/SeoHead';
 import { SeoLandingPage } from './pages/SeoLandingPage';
 import { SEO_LANDING_PAGES } from './data/seoLandingPagesData';
+import { ApprovalPendingPage } from './pages/dashboard/ApprovalPendingPage';
+import {
+  deriveArtistAccessState,
+  getPostLoginRedirectPath,
+  isArtistApproved,
+  isPrivilegedUser
+} from './utils/artistAccess';
 
 const Redirect: React.FC<{ to: string }> = ({ to }) => {
   const { navigate } = useRouter();
@@ -69,18 +75,40 @@ const RouteRenderer: React.FC = () => {
   }
 
   // Protected Dashboard Routes - Strictly redirect unauthenticated users to /login
+  // and enforce mandatory Artist Profile completion & Super Admin approval gate
   if (path === '/dashboard' || path.startsWith('/dashboard/')) {
     if (!user || !token) {
       return <Redirect to={`/login?redirect=${encodeURIComponent(path)}`} />;
     }
 
-    if (path === '/dashboard/labels') return <MyLabelsPage />;
+    const approved = isArtistApproved(user);
+    const accessState = deriveArtistAccessState(user);
+
+    // Always allow profile, approval-pending, and support routes
     if (path === '/dashboard/profile') return <ProfilePage />;
+    if (path === '/dashboard/approval-pending') {
+      if (approved) return <Redirect to="/dashboard" />;
+      if (accessState === 'PROFILE_INCOMPLETE' || accessState === 'REJECTED') {
+        return <Redirect to="/dashboard/profile" />;
+      }
+      return <ApprovalPendingPage />;
+    }
+    if (path === '/dashboard/support') return <SupportPage />;
+
+    // Block ALL other dashboard routes until BOTH profile completion AND Super Admin approval
+    if (!approved && !isPrivilegedUser(user)) {
+      return (
+        <Redirect
+          to={accessState === 'PENDING_APPROVAL' ? '/dashboard/approval-pending' : '/dashboard/profile'}
+        />
+      );
+    }
+
+    if (path === '/dashboard/labels') return <MyLabelsPage />;
     if (path.startsWith('/dashboard/releases')) return <ReleasesPage />;
     if (path === '/dashboard/reports') return <ReportsPage />;
     if (path === '/dashboard/financial') return <FinancialPage />;
     if (path === '/dashboard/users') return <UserManagementPage />;
-    if (path === '/dashboard/support') return <SupportPage />;
     if (path === '/dashboard/subscription') return <SubscriptionPlanPage />;
     if (path === '/dashboard/wallet-transactions') return <WalletTransactionsPage />;
     if (path === '/dashboard/others') return <OthersPage />;
@@ -94,7 +122,7 @@ const RouteRenderer: React.FC = () => {
     return <DashboardOverviewPage />;
   }
 
-  // Dedicated Super Admin Login & Gated Signup Portals (strictly separated from Artist /login & /signup)
+  // Dedicated Super Admin Login Portal (strictly separated from Artist /login & /signup)
   if (path === '/super-admin/login' || path === '/admin/login') {
     if (user && token && String(user.role || '').toUpperCase() === 'SUPER_ADMIN') {
       return <Redirect to="/super-admin" />;
@@ -103,16 +131,6 @@ const RouteRenderer: React.FC = () => {
       return <Redirect to="/dashboard" />;
     }
     return <SuperAdminLoginPage />;
-  }
-
-  if (path === '/super-admin/signup' || path === '/admin/signup') {
-    if (user && token && String(user.role || '').toUpperCase() === 'SUPER_ADMIN') {
-      return <Redirect to="/super-admin" />;
-    }
-    if (user && token && String(user.role || '').toUpperCase() !== 'SUPER_ADMIN') {
-      return <Redirect to="/dashboard" />;
-    }
-    return <SuperAdminSignUpPage />;
   }
 
   if (path === '/super-admin' || path.startsWith('/super-admin/')) {
@@ -153,13 +171,23 @@ const RouteRenderer: React.FC = () => {
   // Public Routes
   if (path === '/services') return <ServicesPage />;
   if (path === '/pricing') return <PricingPage />;
-  if (path === '/checkout' || path === '/checkout/success' || path === '/checkout/failure') return <CheckoutPage />;
+  if (path === '/checkout' || path === '/checkout/success' || path === '/checkout/failure') {
+    if (user && token && !isArtistApproved(user) && !isPrivilegedUser(user)) {
+      const accessState = deriveArtistAccessState(user);
+      return (
+        <Redirect
+          to={accessState === 'PENDING_APPROVAL' ? '/dashboard/approval-pending' : '/dashboard/profile'}
+        />
+      );
+    }
+    return <CheckoutPage />;
+  }
   if (path === '/blogs') return <BlogsPage />;
   if (path === '/about') return <AboutPage />;
   if (path === '/contact') return <ContactPage />;
   if (path === '/login') {
     if (user && token) {
-      return <Redirect to={user.role === 'SUPER_ADMIN' ? '/super-admin' : '/dashboard'} />;
+      return <Redirect to={getPostLoginRedirectPath(user)} />;
     }
     return <LoginPage />;
   }

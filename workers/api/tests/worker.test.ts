@@ -1220,7 +1220,7 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     expect(verifyArtistLogin.status).toBe(200);
     const verifyBody = (await verifyArtistLogin.json()) as any;
     expect(verifyBody.success).toBe(true);
-    expect(verifyBody.redirectTo).toBe('/dashboard');
+    expect(verifyBody.redirectTo).toBe('/dashboard/profile');
     expect(verifyBody.token).toBeTruthy();
     expect(verifyBody.user.passwordHash).toBeUndefined();
     const loginCookie = verifyArtistLogin.headers.get('set-cookie') || '';
@@ -1361,7 +1361,7 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
       body: JSON.stringify({ email: 'priya@example.com', code: priyaLoginCode })
     });
     expect(verifyPriyaLogin.status).toBe(200);
-    expect(((await verifyPriyaLogin.json()) as any).redirectTo).toBe('/dashboard');
+    expect(((await verifyPriyaLogin.json()) as any).redirectTo).toBe('/dashboard/profile');
 
     // 3. Forgot password + reset-password using `code` field
     const forgotRes = await req(workerA, '/api/auth/forgot-password', {
@@ -1415,22 +1415,39 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
   });
 
   it('enforces upload eligibility, Razorpay HMAC verification, webhook idempotency, and full release CRUD + AI compliance', async () => {
-    const { token } = await registerAndVerifyArtist('release-artist@example.com');
+    const { token, user: releaseUser } = await registerAndVerifyArtist('release-artist@example.com');
+    const saToken = await loginSuperAdmin();
 
-    // Without active plan, final release submission is denied (403)
-    const deniedSubmit = await req(workerA, '/api/dashboard/releases', {
+    // Unapproved artist cannot create draft, submit release, or initiate checkout
+    const unapprovedDraft = await req(workerA, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ saveAsDraft: true, title: 'Blocked Draft' })
+    });
+    expect(unapprovedDraft.status).toBe(403);
+
+    // Complete & Super Admin approve Artist Profile before testing plan eligibility & Razorpay flow
+    await req(workerA, '/api/artist-profile/submit', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        title: 'Midnight Raga',
-        artist: 'Aarav Sharma',
+        stageName: 'Aarav Live',
+        legalName: 'Aarav Sharma',
+        bio: 'Independent Indian classical and ambient fusion artist.',
         primaryGenre: 'Indian Classical',
-        tracks: [{ trackNumber: 1, title: 'Midnight Raga', primaryArtist: 'Aarav Sharma', composer: 'Aarav', lyricist: 'Aarav', explicit: false }]
+        country: 'India',
+        city: 'Mumbai',
+        language: 'Hindi',
+        profileImageUrl: '/api/media/aarav.png'
       })
     });
-    expect(deniedSubmit.status).toBe(403);
+    await req(workerB, `/api/super-admin/artist-profiles/${releaseUser.id}/review`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve', notes: 'Approved for release flow test' })
+    });
 
-    // Draft save succeeds even before payment
+    // Draft save succeeds after approval even before paid plan
     const draftRes = await req(workerA, '/api/dashboard/releases', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -1545,8 +1562,38 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     const artist2 = await registerAndVerifyArtist('media2@example.com');
     const saToken = await loginSuperAdmin();
 
-    // Valid PNG magic bytes upload for public artwork
+    // Valid PNG magic bytes upload for public artwork (blocked until artist approved)
     const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
+    const blockedArtForm = new FormData();
+    blockedArtForm.append('artwork', new File([pngBytes], 'cover.png', { type: 'image/png' }));
+    const blockedArtRes = await req(workerA, '/api/dashboard/upload/artwork', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artist1.token}` },
+      body: blockedArtForm
+    });
+    expect(blockedArtRes.status).toBe(403);
+
+    // Complete & approve artist1 profile -> artwork upload succeeds
+    await req(workerA, '/api/artist-profile/submit', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artist1.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        stageName: 'Media Artist',
+        legalName: 'Media Test User',
+        bio: 'Independent musician testing verified media upload flow.',
+        primaryGenre: 'Pop',
+        country: 'India',
+        city: 'Pune',
+        language: 'Hindi',
+        profileImageUrl: '/api/media/media1_avatar.png'
+      })
+    });
+    await req(workerB, `/api/super-admin/artist-profiles/${artist1.user.id}/review`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve', notes: 'Verified for media upload test' })
+    });
+
     const artForm = new FormData();
     artForm.append('artwork', new File([pngBytes], 'cover.png', { type: 'image/png' }));
 
@@ -2358,7 +2405,7 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     );
     expect(verifyArtistLogin.status).toBe(200);
     const verifiedArtistJson = (await verifyArtistLogin.json()) as any;
-    expect(verifiedArtistJson.redirectTo).toBe('/dashboard');
+    expect(verifiedArtistJson.redirectTo).toBe('/dashboard/profile');
     expect(verifiedArtistJson.token).toBeTruthy();
 
     // Verify OTP email preview endpoint supports dummyOtp & returns Brevo sender info
@@ -2452,7 +2499,7 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
     expect(spoofLogin2.status).toBe(200);
     const spoofLoginBody = (await spoofLogin2.json()) as any;
     expect(spoofLoginBody.user.role).toBe('artist');
-    expect(spoofLoginBody.redirectTo).toBe('/dashboard');
+    expect(spoofLoginBody.redirectTo).toBe('/dashboard/profile');
 
     // 2. Super Admin signup rejects wrong email (403) and wrong inviteKey (403)
     const wrongEmailRes = await req(
@@ -2549,6 +2596,234 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
       gatedEnv
     );
     expect(secondRegAttempt.status).toBe(403);
+  });
+
+  it('enforces Mandatory Artist Profile Completion & Super Admin Approval Gate across all lifecycle states and direct API bypass attempts', async () => {
+    const artist = await registerAndVerifyArtist('gate-lifecycle@rudraatma-test.in');
+    const saToken = await loginSuperAdmin();
+    const authHeaders = {
+      Authorization: `Bearer ${artist.token}`,
+      'Content-Type': 'application/json'
+    };
+
+    // 1. New Artist with incomplete profile -> session directs to /dashboard/profile
+    const sessionIncomplete = await req(workerA, '/api/auth/session', {
+      headers: { Authorization: `Bearer ${artist.token}` }
+    });
+    expect(sessionIncomplete.status).toBe(200);
+    const sessIncJson = (await sessionIncomplete.json()) as any;
+    expect(sessIncJson.accessState).toBe('PROFILE_INCOMPLETE');
+    expect(sessIncJson.artistAccess.redirectTo).toBe('/dashboard/profile');
+    expect(sessIncJson.user.isProfileApproved).toBe(false);
+
+    // 6. Direct API bypass attempts while incomplete must return 403 PROFILE_INCOMPLETE
+    const blockedCreateOrder = await req(workerA, '/api/razorpay/create-order', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ planId: 'starter-monthly', autoRenewConsent: true })
+    });
+    expect(blockedCreateOrder.status).toBe(403);
+    expect(((await blockedCreateOrder.json()) as any).code).toBe('PROFILE_INCOMPLETE');
+
+    const blockedReleaseDraft = await req(workerA, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ title: 'Unauthorized Draft', saveAsDraft: true })
+    });
+    expect(blockedReleaseDraft.status).toBe(403);
+    expect(((await blockedReleaseDraft.json()) as any).code).toBe('PROFILE_INCOMPLETE');
+
+    const blockedAudioUpload = await req(workerA, '/api/dashboard/upload/audio', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artist.token}` }
+    });
+    expect(blockedAudioUpload.status).toBe(403);
+
+    const blockedArtworkUpload = await req(workerA, '/api/dashboard/upload/artwork', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artist.token}` }
+    });
+    expect(blockedArtworkUpload.status).toBe(403);
+
+    const blockedPayout = await req(workerA, '/api/dashboard/payout', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ amount: 500, method: 'UPI', details: 'test@upi' })
+    });
+    expect(blockedPayout.status).toBe(403);
+
+    const blockedSmartLink = await req(workerA, '/api/dashboard/smart-links', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ title: 'Bypass Link', slug: 'bypass-link' })
+    });
+    expect(blockedSmartLink.status).toBe(403);
+
+    const blockedLabel = await req(workerA, '/api/dashboard/labels', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ name: 'Bypass Label' })
+    });
+    expect(blockedLabel.status).toBe(403);
+
+    const blockedFinancial = await req(workerA, '/api/dashboard/financial', {
+      headers: { Authorization: `Bearer ${artist.token}` }
+    });
+    expect(blockedFinancial.status).toBe(403);
+
+    const blockedExport = await req(workerA, '/api/dashboard/royalties/export?format=csv', {
+      headers: { Authorization: `Bearer ${artist.token}` }
+    });
+    expect(blockedExport.status).toBe(403);
+
+    // Partial profile submission (<100%) must fail with 400
+    const partialSubmit = await req(workerA, '/api/artist-profile/submit', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        legalName: 'Kavya Nair',
+        displayName: 'Kavya Music',
+        artistType: 'Individual Artist',
+        country: 'India',
+        city: 'Kochi',
+        musicGenre: 'Indie',
+        biography: 'Original independent singer-songwriter from Kerala.'
+      })
+    });
+    expect(partialSubmit.status).toBe(400);
+    expect(((await partialSubmit.json()) as any).code).toBe('PROFILE_INCOMPLETE');
+
+    // 2. Complete 11-field profile submission -> PENDING_APPROVAL, locked editing & locked APIs
+    const completeProfile = {
+      legalName: 'Kavya Nair',
+      displayName: 'Kavya Music',
+      artistType: 'Individual Artist',
+      country: 'India',
+      stateRegion: 'Kerala',
+      city: 'Kochi',
+      contactEmail: 'gate-lifecycle@rudraatma-test.in',
+      phoneNumber: '+91 9876543210',
+      musicGenre: 'Indie Folk',
+      biography: 'Original independent singer-songwriter from Kerala creating acoustic folk music.',
+      profileImageUrl: '/api/media/kavya_profile.png'
+    };
+
+    const submitOk = await req(workerA, '/api/artist-profile/submit', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify(completeProfile)
+    });
+    expect(submitOk.status).toBe(200);
+    const submitJson = (await submitOk.json()) as any;
+    expect(submitJson.accessState).toBe('PENDING_APPROVAL');
+    expect(submitJson.artistAccess.redirectTo).toBe('/dashboard/approval-pending');
+
+    // Cannot overwrite profile draft while PENDING_APPROVAL (409)
+    const editWhilePending = await req(workerB, '/api/artist-profile/draft', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({ city: 'Delhi' })
+    });
+    expect(editWhilePending.status).toBe(409);
+
+    // Direct API bypass still returns 403 PENDING_APPROVAL
+    const pendingOrderAttempt = await req(workerB, '/api/razorpay/create-order', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ planId: 'starter-monthly' })
+    });
+    expect(pendingOrderAttempt.status).toBe(403);
+    expect(((await pendingOrderAttempt.json()) as any).code).toBe('PENDING_APPROVAL');
+
+    // 3. Super Admin rejects profile with mandatory reason -> REJECTED state
+    const rejectRes = await req(workerB, `/api/super-admin/artist-profiles/${artist.user.id}/review`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'reject', reason: 'Please upload a clearer artist portrait.' })
+    });
+    expect(rejectRes.status).toBe(200);
+
+    const sessRejected = await req(workerA, '/api/auth/session', {
+      headers: { Authorization: `Bearer ${artist.token}` }
+    });
+    const rejJson = (await sessRejected.json()) as any;
+    expect(rejJson.accessState).toBe('REJECTED');
+    expect(rejJson.artistAccess.rejectionReason).toContain('clearer artist portrait');
+    expect(rejJson.artistAccess.redirectTo).toBe('/dashboard/profile');
+
+    // Draft save while REJECTED preserves REJECTED status (never silently resets to DRAFT)
+    const draftWhileRejected = await req(workerA, '/api/artist-profile/draft', {
+      method: 'PUT',
+      headers: authHeaders,
+      body: JSON.stringify({ profileImageUrl: '/api/media/kavya_hd.png' })
+    });
+    expect(draftWhileRejected.status).toBe(200);
+    expect(((await draftWhileRejected.json()) as any).accessState).toBe('REJECTED');
+
+    // Direct release/order bypass while REJECTED still blocked
+    const rejectedOrderAttempt = await req(workerA, '/api/razorpay/create-order', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ planId: 'starter-monthly' })
+    });
+    expect(rejectedOrderAttempt.status).toBe(403);
+    expect(((await rejectedOrderAttempt.json()) as any).code).toBe('REJECTED');
+
+    // 4. Resubmission tracks resubmission count & returns to PENDING_APPROVAL
+    const resubmitRes = await req(workerA, '/api/artist-profile/submit', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ ...completeProfile, profileImageUrl: '/api/media/kavya_hd.png' })
+    });
+    expect(resubmitRes.status).toBe(200);
+    const resubJson = (await resubmitRes.json()) as any;
+    expect(resubJson.accessState).toBe('PENDING_APPROVAL');
+    expect(resubJson.isResubmission).toBe(true);
+    expect(resubJson.resubmissionCount).toBe(1);
+
+    // Super Admin queue shows resubmission metadata & displayStatus
+    const saQueueRes = await req(workerB, '/api/super-admin/artist-profiles?includeTest=true', {
+      headers: { Authorization: `Bearer ${saToken}` }
+    });
+    expect(saQueueRes.status).toBe(200);
+    const saQueue = (await saQueueRes.json()) as any;
+    const queueEntry = saQueue.items.find((x: any) => x.userId === artist.user.id);
+    expect(queueEntry).toBeTruthy();
+    expect(queueEntry.displayStatus).toBe('Submitted');
+    expect(queueEntry.isResubmission).toBe(true);
+    expect(queueEntry.resubmissionCount).toBe(1);
+
+    // 5. Super Admin approves -> APPROVED state, reviewedAt set, unlocks dashboard/payments/releases
+    const approveRes = await req(workerB, `/api/super-admin/artist-profiles/${artist.user.id}/review`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve', notes: 'Portrait verified' })
+    });
+    expect(approveRes.status).toBe(200);
+
+    // 8. Existing / newly approved artist keeps full access
+    const sessApproved = await req(workerA, '/api/auth/session', {
+      headers: { Authorization: `Bearer ${artist.token}` }
+    });
+    const appJson = (await sessApproved.json()) as any;
+    expect(appJson.accessState).toBe('APPROVED');
+    expect(appJson.user.isProfileApproved).toBe(true);
+    expect(appJson.artistAccess.redirectTo).toBe('/dashboard');
+    expect(appJson.artistAccess.reviewedAt).toBeTruthy();
+
+    const allowedOrder = await req(workerA, '/api/razorpay/create-order', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ planId: 'starter-monthly', autoRenewConsent: false })
+    });
+    expect(allowedOrder.status).toBe(200);
+
+    const allowedDraftRelease = await req(workerA, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ title: 'Approved Debut Draft', saveAsDraft: true })
+    });
+    expect(allowedDraftRelease.status).toBe(200);
   });
 });
 

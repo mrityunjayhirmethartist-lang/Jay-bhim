@@ -883,6 +883,12 @@ export function registerArtistOnboardingAndFinanceRoutes(
 
   app.put('/api/artist-profile/draft', requireAuth, async (req, res) => {
     const user = (req as any).authUser;
+    if (user.artistProfileStatus === 'Submitted' || user.artistProfileStatus === 'Under Review') {
+      return res.status(409).json({
+        error: 'Your Artist Profile is currently awaiting Super Admin approval and cannot be modified until review is complete.',
+        code: 'PENDING_APPROVAL'
+      });
+    }
     const sanitized = sanitizeArtistProfileInput(req.body, user, user.artistProfile);
 
     if (!isValidOptionalUrl(sanitized.spotifyUrl) || !isValidOptionalUrl(sanitized.youtubeUrl) || !isValidOptionalUrl(sanitized.otherDspUrls)) {
@@ -916,6 +922,12 @@ export function registerArtistOnboardingAndFinanceRoutes(
     if (!user.isActive) {
       return res.status(403).json({ error: 'Verify your email address via OTP before submitting your Artist Profile.' });
     }
+    if (user.artistProfileStatus === 'Submitted' || user.artistProfileStatus === 'Under Review') {
+      return res.status(409).json({
+        error: 'Your Artist Profile is already submitted and awaiting Super Admin approval.',
+        code: 'PENDING_APPROVAL'
+      });
+    }
 
     const sanitized = sanitizeArtistProfileInput(req.body, user, user.artistProfile);
 
@@ -932,6 +944,14 @@ export function registerArtistOnboardingAndFinanceRoutes(
     }
 
     const nowIso = new Date().toISOString();
+    const isResubmission = user.artistProfileStatus === 'Rejected' || user.artistProfileStatus === 'Changes Requested';
+    const prevCount = Number((user.artistProfile as any)?.resubmissionCount || 0);
+    if (isResubmission) {
+      (sanitized as any).isResubmission = true;
+      (sanitized as any).resubmissionCount = prevCount + 1;
+      (sanitized as any).resubmittedAt = nowIso;
+      (sanitized as any).lastRejectionReason = user.artistProfile?.reviewNotes || (user.artistProfile as any)?.lastRejectionReason;
+    }
     sanitized.submittedAt = nowIso;
     sanitized.reviewNotes = undefined;
     user.artistProfile = sanitized;

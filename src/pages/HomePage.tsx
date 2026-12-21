@@ -66,7 +66,7 @@ export const HomePage: React.FC = () => {
   ];
 
   const howItWorksSteps = [
-    { number: '01', title: 'Create Your Account', desc: 'Register with your name, country, and email. Complete our 4-digit verification code to activate your artist workspace.' },
+    { number: '01', title: 'Create Your Account', desc: 'Register with your name, country, and email. Complete our 6-digit email verification code to activate your artist workspace.' },
     { number: '02', title: 'Upload Your Music', desc: 'Upload lossless uncompressed WAV or FLAC audio files and your high-resolution 3000×3000px square cover artwork.' },
     { number: '03', title: 'Review & Submit Release', desc: 'Input comprehensive metadata, artist credits, and confirm ownership declarations before submitting for quality inspection.' },
     { number: '04', title: 'Track Delivery & Earnings', desc: 'Monitor review status in your dashboard. After approval and DSP ingestion, view verified royalty reports and request payouts.' },
@@ -86,6 +86,7 @@ export const HomePage: React.FC = () => {
     <div className="min-h-screen bg-[#070b14] text-slate-100 flex flex-col font-sans selection:bg-blue-600 selection:text-white">
       <PublicHeader />
 
+      <main className="flex-1">
       {/* SECTION 2: HERO */}
       <section className="relative pt-12 pb-20 md:py-24 border-b border-slate-900 overflow-hidden">
         {/* Ambient subtle lighting */}
@@ -895,6 +896,8 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      </main>
 
       {/* SECTION 14: FOOTER */}
       <PublicFooter />

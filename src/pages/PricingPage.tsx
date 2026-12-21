@@ -195,9 +195,9 @@ export const PricingPage: React.FC = () => {
         {/* Comparison Notice & Fair Use Policy */}
         <section className="py-12 border-t border-slate-900 bg-[#060912]">
           <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 text-xs text-slate-400 leading-relaxed space-y-4">
-            <h3 className="text-sm font-bold text-white font-display">
-              Transparency & Subscription Terms
-            </h3>
+            <h2 className="text-sm font-bold text-white font-display">
+              Transparency &amp; Subscription Terms
+            </h2>
             <p>
               • <strong className="text-slate-300">One-Time Releases:</strong> ₹20 Single Track and ₹50 EP/Album (up to 15 tracks) are single-purchase distributions. They are never converted into recurring subscriptions or billed again without your explicit order.
             </p>

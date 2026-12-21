@@ -61,28 +61,77 @@ export interface OtpRecord {
 }
 
 export interface ArtistProfilePayload {
-  stageName: string;
-  legalName: string;
-  bio: string;
-  primaryGenre: string;
+  stageName?: string;
+  displayName?: string;
+  legalName?: string;
+  artistType?: 'Individual Artist' | 'Label' | '';
+  bio?: string;
+  biography?: string;
+  primaryGenre?: string;
+  musicGenre?: string;
   secondaryGenre?: string;
-  country: string;
-  city: string;
-  language: string;
-  profileImageUrl: string;
+  country?: string;
+  stateRegion?: string;
+  city?: string;
+  contactEmail?: string;
+  phoneNumber?: string;
+  language?: string;
+  profileImageUrl?: string;
+  profileImageFileId?: string;
   instagramUrl?: string;
   youtubeUrl?: string;
   spotifyUrl?: string;
   appleMusicUrl?: string;
+  otherDspUrls?: string;
   websiteUrl?: string;
   upiId?: string;
   bankAccountHolder?: string;
   bankAccountNumberMasked?: string;
   bankIfsc?: string;
+  reviewNotes?: string;
+  lastRejectionReason?: string;
+  isResubmission?: boolean;
+  resubmissionCount?: number;
+  resubmittedAt?: string;
   updatedAt?: string;
 }
 
-export type ArtistProfileStatus = 'DRAFT' | 'PENDING_REVIEW' | 'APPROVED' | 'CHANGES_REQUIRED' | 'REJECTED';
+export type ArtistProfileStatus =
+  | 'DRAFT'
+  | 'PENDING_REVIEW'
+  | 'UNDER_REVIEW'
+  | 'APPROVED'
+  | 'CHANGES_REQUIRED'
+  | 'REJECTED';
+
+export type ArtistAccessState =
+  | 'PROFILE_INCOMPLETE'
+  | 'PENDING_APPROVAL'
+  | 'REJECTED'
+  | 'APPROVED';
+
+export interface ArtistAccessSummary {
+  state: ArtistAccessState;
+  rawStatus: ArtistProfileStatus;
+  displayStatus: 'Incomplete' | 'Submitted' | 'Under Review' | 'Approved' | 'Changes Requested' | 'Rejected';
+  isApproved: boolean;
+  isProfileComplete: boolean;
+  canEditProfile: boolean;
+  canSubmitProfile: boolean;
+  canUploadMusic: boolean;
+  canPurchasePlan: boolean;
+  canAccessDashboard: boolean;
+  completionPercent: number;
+  missingFields: string[];
+  rejectionReason?: string;
+  reviewNotes?: string;
+  submittedAt?: string;
+  reviewedAt?: string;
+  isResubmission: boolean;
+  resubmissionCount: number;
+  resubmittedAt?: string;
+  redirectTo: string;
+}
 
 export interface StoredUser {
   id: string;

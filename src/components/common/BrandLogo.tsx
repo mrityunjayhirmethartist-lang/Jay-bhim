@@ -39,7 +39,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       <div className={`relative ${iconSizes[size]} shrink-0 rounded-xl overflow-hidden bg-white border border-amber-400/40 shadow-md group-hover:border-amber-300 transition-all flex items-center justify-center p-0.5`}>
         {!imgError ? (
           <img
-            src="/assets/aistudio/1797715536149_029539ef.png"
+            src="/icon-192.png"
             alt="RUDRAATMAA Music Distribution Logo"
             width={64}
             height={64}

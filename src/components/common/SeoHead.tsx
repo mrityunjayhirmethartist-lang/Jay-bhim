@@ -5,10 +5,12 @@ import { BLOGS_DATA } from '../../data/blogsData';
 import { FAQS_DATA } from '../../data/faqsData';
 
 const CANONICAL_BASE_URL = 'https://rudraatmamusicdistribution.online';
+const OFFICIAL_LOGO_URL = `${CANONICAL_BASE_URL}/logo.png`;
 
 interface RouteSeoConfig {
   title: string;
   description: string;
+  canonicalPath?: string;
   noindex?: boolean;
   structuredData?: Record<string, unknown> | null;
 }
@@ -21,6 +23,8 @@ const PRIVATE_PREFIXES = [
 ];
 
 const PRIVATE_EXACT_PATHS = new Set([
+  '/login',
+  '/signup',
   '/verify-otp',
   '/forgot-password',
 ]);
@@ -45,8 +49,34 @@ function buildBreadcrumbSchema(items: { name: string; path: string }[]) {
   };
 }
 
+function buildWebPageSchema(params: {
+  path: string;
+  title: string;
+  description: string;
+  type?: 'WebPage' | 'AboutPage' | 'ContactPage' | 'CollectionPage';
+}) {
+  const url = `${CANONICAL_BASE_URL}${params.path === '/' ? '/' : params.path}`;
+  return {
+    '@type': params.type || 'WebPage',
+    '@id': `${url}#webpage`,
+    url,
+    name: params.title,
+    description: params.description,
+    inLanguage: 'en-IN',
+    isPartOf: {
+      '@id': `${CANONICAL_BASE_URL}/#website`,
+    },
+    about: {
+      '@id': `${CANONICAL_BASE_URL}/#organization`,
+    },
+  };
+}
+
 function getSeoForPath(cleanPath: string): RouteSeoConfig {
-  if (PRIVATE_EXACT_PATHS.has(cleanPath) || PRIVATE_PREFIXES.some((prefix) => cleanPath.startsWith(prefix))) {
+  if (
+    PRIVATE_EXACT_PATHS.has(cleanPath) ||
+    PRIVATE_PREFIXES.some((prefix) => cleanPath === prefix || cleanPath.startsWith(`${prefix}/`))
+  ) {
     if (cleanPath.startsWith('/super-admin')) {
       return {
         title: 'Super Admin Portal | RUDRAATMAA Music Distribution',
@@ -66,7 +96,23 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
     if (cleanPath.startsWith('/dashboard')) {
       return {
         title: 'Artist Dashboard | RUDRAATMAA Music Distribution',
-        description: 'Manage music releases, royalties, smart links, and artist payouts in RUDRAATMAA Music Distribution.',
+        description: 'Private workspace for managing releases, royalties, smart links, and payouts.',
+        noindex: true,
+        structuredData: null,
+      };
+    }
+    if (cleanPath === '/login') {
+      return {
+        title: 'Artist Login | RUDRAATMAA Music Distribution',
+        description: 'Sign in to your RUDRAATMAA Music Distribution artist or label dashboard.',
+        noindex: true,
+        structuredData: null,
+      };
+    }
+    if (cleanPath === '/signup') {
+      return {
+        title: 'Artist Registration | RUDRAATMAA Music Distribution',
+        description: 'Create your RUDRAATMAA Music Distribution artist or independent label account.',
         noindex: true,
         structuredData: null,
       };
@@ -79,15 +125,21 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
     };
   }
 
-  // Dedicated SEO Landing Pages (Service + BreadcrumbList + FAQPage Schema)
+  // Dedicated SEO Landing Pages (WebPage + Service + BreadcrumbList + FAQPage Schema)
   const landing = SEO_LANDING_PAGES[cleanPath];
   if (landing) {
     return {
       title: landing.seoTitle,
       description: landing.metaDescription,
+      canonicalPath: landing.slug,
       structuredData: {
         '@context': 'https://schema.org',
         '@graph': [
+          buildWebPageSchema({
+            path: landing.slug,
+            title: landing.seoTitle,
+            description: landing.metaDescription,
+          }),
           {
             '@type': 'Service',
             name: landing.serviceName,
@@ -131,12 +183,21 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
     const slug = cleanPath.replace(/^\/blogs\//, '').split('/')[0];
     const article = BLOGS_DATA.find((a) => a.slug === slug);
     if (article) {
+      const articlePath = `/blogs/${article.slug}`;
+      const title = `${article.title.slice(0, 48)} | RUDRAATMAA`;
+      const description = article.excerpt.slice(0, 158);
       return {
-        title: `${article.title.slice(0, 48)} | RUDRAATMAA`,
-        description: article.excerpt.slice(0, 158),
+        title,
+        description,
+        canonicalPath: articlePath,
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
+            buildWebPageSchema({
+              path: articlePath,
+              title,
+              description,
+            }),
             {
               '@type': 'Article',
               headline: article.title,
@@ -151,15 +212,17 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
                 name: 'RUDRAATMAA Music Distribution',
                 logo: {
                   '@type': 'ImageObject',
-                  url: `${CANONICAL_BASE_URL}/assets/aistudio/1797715536149_029539ef.png`,
+                  url: OFFICIAL_LOGO_URL,
+                  width: 512,
+                  height: 512,
                 },
               },
-              mainEntityOfPage: `${CANONICAL_BASE_URL}/blogs/${article.slug}`,
+              mainEntityOfPage: `${CANONICAL_BASE_URL}${articlePath}`,
             },
             buildBreadcrumbSchema([
               { name: 'Home', path: '/' },
               { name: 'Blogs', path: '/blogs' },
-              { name: article.title, path: `/blogs/${article.slug}` },
+              { name: article.title, path: articlePath },
             ]),
           ],
         },
@@ -169,24 +232,29 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
 
   if (cleanPath.startsWith('/link/')) {
     return {
-      title: 'Listen Now – Smart Link | RUDRAATMAA Music Distribution',
+      title: 'Listen Now | RUDRAATMAA Music Distribution',
       description: 'Stream official releases distributed by RUDRAATMAA Music Distribution across Spotify, Apple Music, YouTube Music, and more.',
+      canonicalPath: cleanPath,
       structuredData: null,
     };
   }
 
   switch (cleanPath) {
-    case '/services':
+    case '/services': {
+      const title = 'Music Distribution Services | RUDRAATMAA';
+      const description = 'Global streaming delivery, free ISRC & UPC codes, catalog management, and transparent INR royalty reporting by RUDRAATMAA Music Distribution.';
       return {
-        title: 'Distribution Services | RUDRAATMAA Music Distribution',
-        description: 'Explore global streaming delivery, RUDRAATMAA Music Distribution label tools, free ISRC & UPC codes, and royalty reporting.',
+        title,
+        description,
+        canonicalPath: '/services',
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
+            buildWebPageSchema({ path: '/services', title, description }),
             {
               '@type': 'Service',
               name: 'RUDRAATMAA Music Distribution Services',
-              serviceType: 'Music Distribution & Label Administration',
+              serviceType: 'Digital Music Distribution & Label Administration',
               areaServed: 'Worldwide',
               provider: {
                 '@type': 'Organization',
@@ -202,13 +270,18 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
           ],
         },
       };
-    case '/pricing':
+    }
+    case '/pricing': {
+      const title = 'Pricing Plans (INR) | RUDRAATMAA Music Distribution';
+      const description = 'Compare ₹20 single, ₹50 EP/album, monthly, and annual music distribution plans with direct INR payouts on RUDRAATMAA Music Distribution.';
       return {
-        title: 'Pricing Plans (INR) | RUDRAATMAA Music Distribution',
-        description: 'Compare transparent ₹20 single, ₹50 EP/album, monthly, and annual plans with direct INR payouts on RUDRAATMAA Music Distribution.',
+        title,
+        description,
+        canonicalPath: '/pricing',
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
+            buildWebPageSchema({ path: '/pricing', title, description }),
             {
               '@type': 'Service',
               name: 'RUDRAATMAA Music Distribution Pricing Plans',
@@ -227,18 +300,23 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
           ],
         },
       };
-    case '/blogs':
+    }
+    case '/blogs': {
+      const title = 'Music Distribution Guides | RUDRAATMAA';
+      const description = 'Original guides on Spotify & YouTube distribution, Indian royalty payouts, mastering QC, and ISRC/UPC codes from RUDRAATMAA Music Distribution.';
       return {
-        title: 'Music Distribution Guides | RUDRAATMAA Music Distribution',
-        description: 'Read original guides on Spotify & YouTube distribution, Indian royalty payouts, mastering QC, and ISRC/UPC codes from RUDRAATMAA Music Distribution.',
+        title,
+        description,
+        canonicalPath: '/blogs',
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
-            {
-              '@type': 'CollectionPage',
-              name: 'RUDRAATMAA Music Distribution Knowledge Base',
-              url: `${CANONICAL_BASE_URL}/blogs`,
-            },
+            buildWebPageSchema({
+              path: '/blogs',
+              title,
+              description,
+              type: 'CollectionPage',
+            }),
             buildBreadcrumbSchema([
               { name: 'Home', path: '/' },
               { name: 'Blogs', path: '/blogs' },
@@ -246,13 +324,23 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
           ],
         },
       };
-    case '/about':
+    }
+    case '/about': {
+      const title = 'About RUDRAATMAA Music Distribution';
+      const description = 'Learn how RUDRAATMAA Music Distribution empowers independent Indian artists and labels with 100% copyright retention and clear INR payouts.';
       return {
-        title: 'About RUDRAATMAA Music Distribution',
-        description: 'Learn how RUDRAATMAA Music Distribution empowers Indian artists and independent record labels with 100% copyright retention and clear payouts.',
+        title,
+        description,
+        canonicalPath: '/about',
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
+            buildWebPageSchema({
+              path: '/about',
+              title,
+              description,
+              type: 'AboutPage',
+            }),
             buildBreadcrumbSchema([
               { name: 'Home', path: '/' },
               { name: 'About', path: '/about' },
@@ -260,13 +348,23 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
           ],
         },
       };
-    case '/contact':
+    }
+    case '/contact': {
+      const title = 'Contact Us | RUDRAATMAA Music Distribution';
+      const description = 'Contact RUDRAATMAA Music Distribution at rudraatmaa@gmail.com for release support, label onboarding, royalty questions, and copyright inquiries.';
       return {
-        title: 'Contact Artist Desk | RUDRAATMAA Music Distribution',
-        description: 'Reach the RUDRAATMAA Music Distribution desk for release support, Indian label onboarding, royalty inquiries, and metadata assistance.',
+        title,
+        description,
+        canonicalPath: '/contact',
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
+            buildWebPageSchema({
+              path: '/contact',
+              title,
+              description,
+              type: 'ContactPage',
+            }),
             buildBreadcrumbSchema([
               { name: 'Home', path: '/' },
               { name: 'Contact', path: '/contact' },
@@ -274,103 +372,116 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
           ],
         },
       };
-    case '/signup':
+    }
+    case '/terms': {
+      const title = 'Terms & Conditions | RUDRAATMAA Music Distribution';
+      const description = 'Review the Terms and Conditions for music distribution and artist accounts on RUDRAATMAA Music Distribution.';
       return {
-        title: 'Artist Registration | RUDRAATMAA Music Distribution',
-        description: 'Create your RUDRAATMAA Music Distribution artist or independent label account to release music to Spotify, Apple Music, YouTube Music, and more.',
+        title,
+        description,
+        canonicalPath: '/terms',
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
+            buildWebPageSchema({ path: '/terms', title, description }),
             buildBreadcrumbSchema([
               { name: 'Home', path: '/' },
-              { name: 'Artist Registration', path: '/signup' },
+              { name: 'Terms & Conditions', path: '/terms' },
             ]),
           ],
         },
       };
-    case '/login':
-      return {
-        title: 'Artist Login | RUDRAATMAA Music Distribution',
-        description: 'Sign in to your RUDRAATMAA Music Distribution artist or label dashboard to manage releases, analytics, and royalty payouts.',
-        structuredData: {
-          '@context': 'https://schema.org',
-          '@graph': [
-            buildBreadcrumbSchema([
-              { name: 'Home', path: '/' },
-              { name: 'Artist Login', path: '/login' },
-            ]),
-          ],
-        },
-      };
-    case '/terms':
-      return {
-        title: 'Terms & Conditions | RUDRAATMAA Music Distribution',
-        description: 'Review the Terms and Conditions for music distribution and artist accounts on RUDRAATMAA Music Distribution.',
-        structuredData: {
-          '@context': 'https://schema.org',
-          '@graph': [buildBreadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'Terms & Conditions', path: '/terms' }])],
-        },
-      };
+    }
     case '/privacy-policy':
-    case '/privacy':
+    case '/privacy': {
+      const title = 'Privacy Policy | RUDRAATMAA Music Distribution';
+      const description = 'Read the official Privacy Policy explaining how RUDRAATMAA Music Distribution collects, uses, and protects user information.';
       return {
-        title: 'Privacy Policy | RUDRAATMAA Music Distribution',
-        description: 'RUDRAATMAA Music Distribution Privacy Policy effective September 2026.',
-        structuredData: {
-          '@context': 'https://schema.org',
-          '@graph': [buildBreadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'Privacy Policy', path: '/privacy-policy' }])],
-        },
-      };
-    case '/refund-policy':
-      return {
-        title: 'Refund Policy | RUDRAATMAA Music Distribution',
-        description: 'Understand release fee and subscription refund policies for RUDRAATMAA Music Distribution plans.',
-        structuredData: {
-          '@context': 'https://schema.org',
-          '@graph': [buildBreadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'Refund Policy', path: '/refund-policy' }])],
-        },
-      };
-    case '/cancellation-policy':
-      return {
-        title: 'Cancellation Policy | RUDRAATMAA Music Distribution',
-        description: 'Learn how subscription cancellations and catalog retention work at RUDRAATMAA Music Distribution.',
-        structuredData: {
-          '@context': 'https://schema.org',
-          '@graph': [buildBreadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'Cancellation Policy', path: '/cancellation-policy' }])],
-        },
-      };
-    case '/distribution-agreement':
-      return {
-        title: 'Distribution Agreement | RUDRAATMAA Music Distribution',
-        description: 'Read the non-exclusive RUDRAATMAA Music Distribution agreement confirming 100% artist master copyright ownership.',
-        structuredData: {
-          '@context': 'https://schema.org',
-          '@graph': [buildBreadcrumbSchema([{ name: 'Home', path: '/' }, { name: 'Distribution Agreement', path: '/distribution-agreement' }])],
-        },
-      };
-    case '/':
-    default:
-      return {
-        title: 'RUDRAATMAA Music Distribution – Official Music Distribution & Artist Platform',
-        description: 'Distribute music globally from India with RUDRAATMAA Music Distribution. Affordable INR plans from ₹20, free ISRC & UPC codes, and IMPS/UPI royalty payouts.',
+        title,
+        description,
+        // Consolidate duplicate /privacy alias to canonical /privacy-policy
+        canonicalPath: '/privacy-policy',
         structuredData: {
           '@context': 'https://schema.org',
           '@graph': [
-            {
-              '@type': 'Service',
-              name: 'RUDRAATMAA Music Distribution',
-              serviceType: 'Online Music Distribution Platform',
-              areaServed: {
-                '@type': 'Country',
-                name: 'India',
-              },
-              provider: {
-                '@type': 'Organization',
-                '@id': `${CANONICAL_BASE_URL}/#organization`,
-                name: 'RUDRAATMAA Music Distribution',
-              },
-              url: `${CANONICAL_BASE_URL}/`,
-            },
+            buildWebPageSchema({ path: '/privacy-policy', title, description }),
+            buildBreadcrumbSchema([
+              { name: 'Home', path: '/' },
+              { name: 'Privacy Policy', path: '/privacy-policy' },
+            ]),
+          ],
+        },
+      };
+    }
+    case '/refund-policy': {
+      const title = 'Refund Policy | RUDRAATMAA Music Distribution';
+      const description = 'Understand release fee and subscription refund policies for RUDRAATMAA Music Distribution plans.';
+      return {
+        title,
+        description,
+        canonicalPath: '/refund-policy',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            buildWebPageSchema({ path: '/refund-policy', title, description }),
+            buildBreadcrumbSchema([
+              { name: 'Home', path: '/' },
+              { name: 'Refund Policy', path: '/refund-policy' },
+            ]),
+          ],
+        },
+      };
+    }
+    case '/cancellation-policy': {
+      const title = 'Cancellation Policy | RUDRAATMAA Music Distribution';
+      const description = 'Learn how subscription cancellations and catalog retention work at RUDRAATMAA Music Distribution.';
+      return {
+        title,
+        description,
+        canonicalPath: '/cancellation-policy',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            buildWebPageSchema({ path: '/cancellation-policy', title, description }),
+            buildBreadcrumbSchema([
+              { name: 'Home', path: '/' },
+              { name: 'Cancellation Policy', path: '/cancellation-policy' },
+            ]),
+          ],
+        },
+      };
+    }
+    case '/distribution-agreement': {
+      const title = 'Distribution Agreement | RUDRAATMAA';
+      const description = 'Read the non-exclusive RUDRAATMAA Music Distribution agreement confirming 100% artist master copyright ownership.';
+      return {
+        title,
+        description,
+        canonicalPath: '/distribution-agreement',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            buildWebPageSchema({ path: '/distribution-agreement', title, description }),
+            buildBreadcrumbSchema([
+              { name: 'Home', path: '/' },
+              { name: 'Distribution Agreement', path: '/distribution-agreement' },
+            ]),
+          ],
+        },
+      };
+    }
+    case '/':
+    default: {
+      const title = 'RUDRAATMAA Music Distribution – Digital Music Distribution';
+      const description = 'Distribute music globally from India with RUDRAATMAA Music Distribution. INR plans from ₹20, free ISRC & UPC codes, and IMPS/UPI royalty payouts.';
+      return {
+        title,
+        description,
+        canonicalPath: '/',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            buildWebPageSchema({ path: '/', title, description }),
             {
               '@type': 'FAQPage',
               mainEntity: FAQS_DATA.slice(0, 6).map((faq) => ({
@@ -385,6 +496,7 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
           ],
         },
       };
+    }
   }
 }
 
@@ -435,9 +547,10 @@ export const SeoHead: React.FC = () => {
   useEffect(() => {
     const cleanPath = normalizePath(path);
     const seo = getSeoForPath(cleanPath);
+    const targetPath = seo.canonicalPath || cleanPath;
     const canonicalUrl = seo.noindex
       ? null
-      : `${CANONICAL_BASE_URL}${cleanPath === '/' ? '/' : cleanPath}`;
+      : `${CANONICAL_BASE_URL}${targetPath === '/' ? '/' : targetPath}`;
 
     document.title = seo.title;
     upsertMetaTag('name', 'description', seo.description);
@@ -445,12 +558,18 @@ export const SeoHead: React.FC = () => {
     upsertMetaTag('name', 'googlebot', seo.noindex ? 'noindex, nofollow' : 'index, follow');
 
     upsertMetaTag('property', 'og:site_name', 'RUDRAATMAA Music Distribution');
+    upsertMetaTag('property', 'og:locale', 'en_IN');
     upsertMetaTag('property', 'og:title', seo.title);
     upsertMetaTag('property', 'og:description', seo.description);
     upsertMetaTag('property', 'og:url', canonicalUrl || `${CANONICAL_BASE_URL}/`);
+    upsertMetaTag('property', 'og:image', OFFICIAL_LOGO_URL);
+    upsertMetaTag('property', 'og:image:alt', 'RUDRAATMAA Music Distribution Official Logo');
 
+    upsertMetaTag('name', 'twitter:url', canonicalUrl || `${CANONICAL_BASE_URL}/`);
     upsertMetaTag('name', 'twitter:title', seo.title);
     upsertMetaTag('name', 'twitter:description', seo.description);
+    upsertMetaTag('name', 'twitter:image', OFFICIAL_LOGO_URL);
+    upsertMetaTag('name', 'twitter:image:alt', 'RUDRAATMAA Music Distribution Official Logo');
 
     setCanonicalLink(canonicalUrl);
     setRouteStructuredData(seo.structuredData);

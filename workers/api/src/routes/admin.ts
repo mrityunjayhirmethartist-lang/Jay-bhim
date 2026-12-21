@@ -155,7 +155,7 @@ adminRoutes.post('/api/admin/releases/:id/review', requireAdmin, async (c) => {
 
 adminRoutes.get('/api/admin/users', requireAdmin, async (c) => {
   const users = await dbListUsers(c.get('sql'));
-  return c.json({ users: users.map(sanitizeUserForClient) });
+  return c.json({ users: users.map((u) => sanitizeUserForClient(u)) });
 });
 
 adminRoutes.get('/api/admin/plans', requireAdmin, async (c) => {

@@ -7,6 +7,7 @@ import { Eye, EyeOff, Lock, Mail, ArrowRight, AlertCircle, CheckCircle2, ShieldC
 import { BrandLogo } from '../components/common/BrandLogo';
 import { OtpInput } from '../components/auth/OtpInput';
 import { apiUrl, parseJsonSafe, formatNetworkError } from '../utils/api';
+import { getPostLoginRedirectPath } from '../utils/artistAccess';
 
 export const LoginPage: React.FC = () => {
   const { navigate, queryParam } = useRouter();
@@ -165,10 +166,11 @@ export const LoginPage: React.FC = () => {
           return;
         }
         login(data.token, data.user);
-        const safeUserTarget =
-          redirectTarget.startsWith('/') && !redirectTarget.startsWith('/super-admin')
-            ? redirectTarget
-            : '/dashboard';
+        const safeUserTarget = getPostLoginRedirectPath(
+          data.user,
+          redirectTarget,
+          data.accessState || data.artistAccess?.state
+        );
         navigate(safeUserTarget);
       } else {
         setError(data?.error || 'Invalid or expired verification code.');

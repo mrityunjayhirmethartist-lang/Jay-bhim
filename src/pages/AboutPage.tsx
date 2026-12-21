@@ -21,16 +21,13 @@ export const AboutPage: React.FC = () => {
                 About Us
               </span>
               <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white font-display">
-                Welcome to RUDRAATMAA Music Distribution
+                About RUDRAATMAA Music Distribution
               </h1>
               <p className="text-base text-slate-300 leading-relaxed">
-                RUDRAATMAA Music Distribution is an independent music-focused platform dedicated to music lovers and audiences who enjoy discovering and exploring music.
+                RUDRAATMAA Music Distribution is an independent Indian digital music distribution platform built for solo singers, composers, producers, and independent record labels.
               </p>
               <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-                Our goal is to provide visitors with a simple, informative, and user-friendly experience while sharing music-related content and updates.
-              </p>
-              <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-                We believe music connects people, emotions, and cultures. Through RUDRAATMAA Music Distribution, we aim to build a platform where visitors can explore music and stay connected with musical content.
+                Through our official website (<span className="text-white font-medium">rudraatmamusicdistribution.online</span>), artists can prepare releases, organize ISRC and UPC codes, manage label catalogs, and review verified INR royalty statements while keeping 100% of their master copyrights.
               </p>
             </div>
           </div>
@@ -46,16 +43,16 @@ export const AboutPage: React.FC = () => {
                     Our Mission
                   </h2>
                   <p>
-                    Our mission is to support music discovery, provide useful music-related information, and create a reliable online experience for our visitors.
+                    Our mission is to provide independent musicians and labels in India with a straightforward, transparent music distribution service—free from hidden royalty deductions, unclear pricing, or unverified claims.
                   </p>
                 </div>
 
                 <div>
                   <h2 className="text-xl font-bold text-white font-display mb-2">
-                    Music Distribution
+                    What RUDRAATMAA Music Distribution Offers
                   </h2>
                   <p>
-                    RUDRAATMAA Music Distribution manages its music distribution activities. Information about individual releases, artists, and distribution arrangements should be verified through the relevant release details.
+                    RUDRAATMAA Music Distribution handles technical release review, metadata and artwork verification, free ISRC &amp; UPC barcode generation, delivery preparation for major global and Indian streaming platforms (including Spotify, Apple Music, YouTube Music, and JioSaavn), and direct INR payouts via IMPS/NEFT or UPI once DSP royalty statements clear.
                   </p>
                 </div>
 
@@ -63,13 +60,13 @@ export const AboutPage: React.FC = () => {
                   <h2 className="text-xl font-bold text-white font-display">
                     Our Commitment
                   </h2>
-                  <p className="text-sm text-slate-300">We aim to:</p>
+                  <p className="text-sm text-slate-300">We commit to:</p>
                   <div className="space-y-2.5">
                     {[
-                      'Provide useful and relevant information.',
-                      'Respect intellectual property and copyright.',
-                      'Maintain transparent communication.',
-                      'Improve our website and visitor experience.'
+                      '100% artist master copyright retention under a non-exclusive license.',
+                      'Transparent INR pricing starting at ₹20 per single and ₹50 per EP/album.',
+                      'Respect for intellectual property, accurate credits, and clear licensing.',
+                      'Honest ledger accounting reflecting verified streaming platform reports.'
                     ].map((item, idx) => (
                       <div key={idx} className="flex items-center gap-2.5 text-sm text-slate-200">
                         <CheckCircle2 className="w-4 h-4 text-blue-400 shrink-0" />
@@ -81,10 +78,10 @@ export const AboutPage: React.FC = () => {
 
                 <div className="pt-4 border-t border-slate-800 space-y-2">
                   <h2 className="text-xl font-bold text-white font-display">
-                    Contact Us
+                    Official Contact
                   </h2>
                   <p>
-                    For general questions, feedback, business inquiries, or other assistance, contact us at:
+                    For release questions, independent label onboarding, copyright concerns, or business inquiries, reach RUDRAATMAA Music Distribution directly:
                   </p>
                   <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#090e1a] border border-slate-800 text-sm">
                     <Mail className="w-4 h-4 text-blue-400 shrink-0" />
@@ -96,7 +93,9 @@ export const AboutPage: React.FC = () => {
                       rudraatmaa@gmail.com
                     </a>
                   </div>
-                  <p className="pt-2 text-slate-300">Thank you for visiting RUDRAATMAA Music Distribution.</p>
+                  <p className="pt-2 text-xs text-slate-400">
+                    Support Desk Hours: Monday – Friday, 10:00 AM to 6:00 PM IST.
+                  </p>
                 </div>
               </div>
 

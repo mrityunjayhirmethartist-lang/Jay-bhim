@@ -1,6 +1,8 @@
 import {
   AiServiceSettings,
+  ArtistAccessSummary,
   ArtistProfilePayload,
+  ArtistProfileStatus,
   PlatformSettings,
   PlanDefinition,
   StoredUser,
@@ -293,35 +295,248 @@ export function createEmptyDashboard(user: StoredUser): UserDashboardData {
   };
 }
 
+export function normalizeArtistProfileStatus(status?: unknown): ArtistProfileStatus {
+  const s = String(status || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (s === 'APPROVED') return 'APPROVED';
+  if (s === 'REJECTED') return 'REJECTED';
+  if (s === 'CHANGES_REQUIRED' || s === 'CHANGES_REQUESTED') return 'CHANGES_REQUIRED';
+  if (s === 'UNDER_REVIEW') return 'UNDER_REVIEW';
+  if (s === 'PENDING_REVIEW' || s === 'SUBMITTED' || s === 'PENDING_APPROVAL') return 'PENDING_REVIEW';
+  return 'DRAFT';
+}
+
+export function toFrontendProfileStatus(
+  status?: unknown
+): 'Incomplete' | 'Submitted' | 'Under Review' | 'Approved' | 'Changes Requested' | 'Rejected' {
+  const norm = normalizeArtistProfileStatus(status);
+  switch (norm) {
+    case 'APPROVED':
+      return 'Approved';
+    case 'REJECTED':
+      return 'Rejected';
+    case 'CHANGES_REQUIRED':
+      return 'Changes Requested';
+    case 'UNDER_REVIEW':
+      return 'Under Review';
+    case 'PENDING_REVIEW':
+      return 'Submitted';
+    default:
+      return 'Incomplete';
+  }
+}
+
 export function computeArtistProfileCompletion(profile?: Partial<ArtistProfilePayload> | null): {
   percent: number;
+  completedCount: number;
+  totalRequired: number;
   missingFields: string[];
+  isComplete: boolean;
 } {
   const p = profile || {};
-  const checks: Array<{ key: keyof ArtistProfilePayload; label: string; weight: number }> = [
-    { key: 'stageName', label: 'Artist / Stage Name', weight: 18 },
-    { key: 'legalName', label: 'Legal Full Name', weight: 14 },
-    { key: 'bio', label: 'Artist Biography', weight: 14 },
-    { key: 'primaryGenre', label: 'Primary Genre', weight: 12 },
-    { key: 'country', label: 'Country', weight: 10 },
-    { key: 'city', label: 'City', weight: 8 },
-    { key: 'language', label: 'Primary Language', weight: 8 },
-    { key: 'profileImageUrl', label: 'Official Artist Photo', weight: 16 }
+  const str = (v: unknown) => String(v ?? '').trim();
+
+  const uses11FieldShape =
+    !str(p.language) &&
+    (p.displayName !== undefined ||
+      p.artistType !== undefined ||
+      p.stateRegion !== undefined ||
+      p.contactEmail !== undefined ||
+      p.phoneNumber !== undefined ||
+      p.musicGenre !== undefined ||
+      p.biography !== undefined);
+
+  const stageVal = str(p.displayName || p.stageName);
+  const legalVal = str(p.legalName);
+  const bioVal = str(p.biography || p.bio);
+  const genreVal = str(p.musicGenre || p.primaryGenre);
+  const countryVal = str(p.country);
+  const cityVal = str(p.city);
+  const photoVal = str(p.profileImageUrl || p.profileImageFileId);
+
+  const checks: Array<{ label: string; valid: boolean }> = [
+    { label: 'Full Legal Name', valid: legalVal.length >= 2 },
+    { label: 'Artist Display / Stage Name', valid: stageVal.length >= 2 },
+    { label: 'Primary Genre / Music Category', valid: genreVal.length >= 2 },
+    { label: 'Country', valid: countryVal.length >= 2 },
+    { label: 'City', valid: cityVal.length >= 2 },
+    { label: 'Bio / Artist Description', valid: bioVal.length >= 10 },
+    { label: 'Profile Image / Logo', valid: photoVal.length >= 2 }
   ];
 
-  let score = 0;
+  if (uses11FieldShape) {
+    const artistTypeVal = str(p.artistType);
+    const stateVal = str(p.stateRegion);
+    const emailVal = str(p.contactEmail);
+    const phoneDigits = str(p.phoneNumber).replace(/\D/g, '');
+    checks.push(
+      { label: 'Individual Artist or Label Selection', valid: artistTypeVal === 'Individual Artist' || artistTypeVal === 'Label' },
+      { label: 'State / Region', valid: stateVal.length >= 2 },
+      { label: 'Contact Email', valid: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailVal) },
+      { label: 'Phone Number', valid: phoneDigits.length >= 7 }
+    );
+  } else {
+    checks.push({ label: 'Primary Language', valid: str(p.language).length >= 2 });
+  }
+
+  let completedCount = 0;
   const missingFields: string[] = [];
   for (const c of checks) {
-    const val = String((p as any)[c.key] || '').trim();
-    if (val.length >= (c.key === 'bio' ? 20 : 2)) {
-      score += c.weight;
-    } else {
-      missingFields.push(c.label);
-    }
+    if (c.valid) completedCount += 1;
+    else missingFields.push(c.label);
   }
+
+  const totalRequired = checks.length;
+  const percent = totalRequired === 0 ? 0 : Math.round((completedCount / totalRequired) * 100);
   return {
-    percent: Math.min(100, Math.round(score)),
-    missingFields
+    percent: Math.min(100, percent),
+    completedCount,
+    totalRequired,
+    missingFields,
+    isComplete: completedCount === totalRequired
+  };
+}
+
+export function evaluateArtistAccessState(
+  user: StoredUser,
+  submission?: {
+    status?: string;
+    profileData?: Partial<ArtistProfilePayload> | null;
+    rejectionReason?: string;
+    reviewNotes?: string;
+    submittedAt?: string;
+    reviewedAt?: string;
+  } | null
+): ArtistAccessSummary {
+  const roleUpper = String(user.role || '').trim().toUpperCase();
+  const isPrivileged = roleUpper === 'SUPER_ADMIN' || roleUpper === 'ADMIN';
+  const profileData: Partial<ArtistProfilePayload> =
+    (submission?.profileData && typeof submission.profileData === 'object' ? submission.profileData : null) ||
+    user.artistProfile ||
+    {};
+  const completion = computeArtistProfileCompletion(profileData);
+  const rawStatus = normalizeArtistProfileStatus(submission?.status || user.artistProfileStatus);
+  const isResubmission = Boolean((profileData as any)?.isResubmission || Number((profileData as any)?.resubmissionCount || 0) > 0);
+  const resubmissionCount = Number((profileData as any)?.resubmissionCount || 0);
+  const resubmittedAt = (profileData as any)?.resubmittedAt;
+  const rejectionReason =
+    submission?.rejectionReason ||
+    (profileData as any)?.lastRejectionReason ||
+    (rawStatus === 'REJECTED' || rawStatus === 'CHANGES_REQUIRED' ? submission?.reviewNotes : undefined);
+  const reviewNotes = submission?.reviewNotes || (profileData as any)?.reviewNotes;
+
+  if (isPrivileged) {
+    return {
+      state: 'APPROVED',
+      rawStatus: 'APPROVED',
+      displayStatus: 'Approved',
+      isApproved: true,
+      isProfileComplete: true,
+      canEditProfile: true,
+      canSubmitProfile: false,
+      canUploadMusic: true,
+      canPurchasePlan: true,
+      canAccessDashboard: true,
+      completionPercent: 100,
+      missingFields: [],
+      isResubmission: false,
+      resubmissionCount: 0,
+      redirectTo: roleUpper === 'SUPER_ADMIN' ? '/super-admin' : '/admin'
+    };
+  }
+
+  if (rawStatus === 'APPROVED') {
+    return {
+      state: 'APPROVED',
+      rawStatus,
+      displayStatus: 'Approved',
+      isApproved: true,
+      isProfileComplete: completion.isComplete,
+      canEditProfile: true,
+      canSubmitProfile: false,
+      canUploadMusic: true,
+      canPurchasePlan: true,
+      canAccessDashboard: true,
+      completionPercent: completion.percent,
+      missingFields: completion.missingFields,
+      reviewNotes,
+      submittedAt: submission?.submittedAt,
+      reviewedAt: submission?.reviewedAt,
+      isResubmission,
+      resubmissionCount,
+      resubmittedAt,
+      redirectTo: '/dashboard'
+    };
+  }
+
+  if (rawStatus === 'PENDING_REVIEW' || rawStatus === 'UNDER_REVIEW') {
+    return {
+      state: 'PENDING_APPROVAL',
+      rawStatus,
+      displayStatus: rawStatus === 'UNDER_REVIEW' ? 'Under Review' : 'Submitted',
+      isApproved: false,
+      isProfileComplete: completion.isComplete,
+      canEditProfile: false,
+      canSubmitProfile: false,
+      canUploadMusic: false,
+      canPurchasePlan: false,
+      canAccessDashboard: false,
+      completionPercent: completion.percent,
+      missingFields: completion.missingFields,
+      reviewNotes,
+      submittedAt: submission?.submittedAt,
+      reviewedAt: submission?.reviewedAt,
+      isResubmission,
+      resubmissionCount,
+      resubmittedAt,
+      redirectTo: '/dashboard/approval-pending'
+    };
+  }
+
+  if (rawStatus === 'REJECTED' || rawStatus === 'CHANGES_REQUIRED') {
+    return {
+      state: 'REJECTED',
+      rawStatus,
+      displayStatus: rawStatus === 'CHANGES_REQUIRED' ? 'Changes Requested' : 'Rejected',
+      isApproved: false,
+      isProfileComplete: completion.isComplete,
+      canEditProfile: true,
+      canSubmitProfile: true,
+      canUploadMusic: false,
+      canPurchasePlan: false,
+      canAccessDashboard: false,
+      completionPercent: completion.percent,
+      missingFields: completion.missingFields,
+      rejectionReason: rejectionReason || 'Your Artist Profile requires updates before it can be approved.',
+      reviewNotes,
+      submittedAt: submission?.submittedAt,
+      reviewedAt: submission?.reviewedAt,
+      isResubmission,
+      resubmissionCount,
+      resubmittedAt,
+      redirectTo: '/dashboard/profile'
+    };
+  }
+
+  return {
+    state: 'PROFILE_INCOMPLETE',
+    rawStatus: 'DRAFT',
+    displayStatus: 'Incomplete',
+    isApproved: false,
+    isProfileComplete: completion.isComplete,
+    canEditProfile: true,
+    canSubmitProfile: true,
+    canUploadMusic: false,
+    canPurchasePlan: false,
+    canAccessDashboard: false,
+    completionPercent: completion.percent,
+    missingFields: completion.missingFields,
+    reviewNotes,
+    submittedAt: submission?.submittedAt,
+    reviewedAt: submission?.reviewedAt,
+    isResubmission,
+    resubmissionCount,
+    resubmittedAt,
+    redirectTo: '/dashboard/profile'
   };
 }
 
@@ -352,11 +567,20 @@ export function getPlanReleaseLimit(planId: string): { limit: number | null; sco
 export function evaluateReleaseUploadEligibility(
   user: StoredUser,
   dashboard: UserDashboardData,
-  hasPaidOrder: boolean = false
+  hasPaidOrder: boolean = false,
+  submission?: {
+    status?: string;
+    profileData?: Partial<ArtistProfilePayload> | null;
+    rejectionReason?: string;
+    reviewNotes?: string;
+    submittedAt?: string;
+    reviewedAt?: string;
+  } | null
 ): {
   eligible: boolean;
   reason?: string;
   code?: string;
+  accessState?: ArtistAccessSummary['state'];
   planId?: string;
   planName?: string;
   isPromotional?: boolean;
@@ -371,6 +595,7 @@ export function evaluateReleaseUploadEligibility(
   if (user.role === 'SUPER_ADMIN' || user.role === 'admin') {
     return {
       eligible: true,
+      accessState: 'APPROVED',
       planId: 'admin-bypass',
       planName: 'Administrative Access',
       releasesUsedInCycle: 0,
@@ -392,11 +617,32 @@ export function evaluateReleaseUploadEligibility(
     };
   }
 
+  const access = evaluateArtistAccessState(user, submission);
+  if (!access.isApproved) {
+    const reason =
+      access.state === 'PENDING_APPROVAL'
+        ? 'Your Artist Profile is currently awaiting Super Admin approval. Uploads and release submissions remain locked until approved.'
+        : access.state === 'REJECTED'
+          ? `Your Artist Profile requires updates before you can upload releases. Reason: ${access.rejectionReason || 'Updates required.'}`
+          : 'Please complete and submit your Artist Profile for Super Admin approval before uploading releases.';
+    return {
+      eligible: false,
+      code: access.state,
+      accessState: access.state,
+      reason,
+      releasesUsedInCycle: 0,
+      releasesLimit: 0,
+      remainingReleases: 0,
+      subscriptionStatus: dashboard.subscription?.status || 'none'
+    };
+  }
+
   const sub = dashboard.subscription;
   if (!sub) {
     return {
       eligible: false,
       code: 'NO_ACTIVE_PLAN',
+      accessState: 'APPROVED',
       reason: 'An active paid plan or Super Admin approved First-10 promotional allocation is required before uploading a release.',
       releasesUsedInCycle: 0,
       releasesLimit: 0,
@@ -505,10 +751,28 @@ export function evaluateReleaseUploadEligibility(
   };
 }
 
-export function sanitizeUserForClient(user: StoredUser): Omit<StoredUser, 'passwordHash'> {
+export function sanitizeUserForClient(
+  user: StoredUser,
+  access?: ArtistAccessSummary
+): Omit<StoredUser, 'passwordHash'> & {
+  accessState?: ArtistAccessSummary['state'];
+  isProfileApproved?: boolean;
+  profileCompletion?: number;
+  artistAccess?: ArtistAccessSummary;
+} {
   const { passwordHash: _ignored, ...rest } = user;
   if (String(rest.role || '').trim().toUpperCase() === 'SUPER_ADMIN') {
     rest.role = 'SUPER_ADMIN';
+  }
+  if (access) {
+    return {
+      ...rest,
+      artistProfileStatus: access.rawStatus,
+      accessState: access.state,
+      isProfileApproved: access.isApproved,
+      profileCompletion: access.completionPercent,
+      artistAccess: access
+    };
   }
   return rest;
 }

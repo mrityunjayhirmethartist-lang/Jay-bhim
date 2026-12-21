@@ -21,6 +21,20 @@ interface PanelCommonProps {
 }
 
 // ==================== 1. ARTIST ONBOARDING & PROFILE REVIEW PANEL ====================
+function normalizePanelStatus(item: any): 'Incomplete' | 'Submitted' | 'Under Review' | 'Approved' | 'Changes Requested' | 'Rejected' {
+  const raw = String(item?.displayStatus || item?.profileStatus || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (raw === 'APPROVED') return 'Approved';
+  if (raw === 'REJECTED') return 'Rejected';
+  if (raw === 'CHANGES_REQUIRED' || raw === 'CHANGES_REQUESTED') return 'Changes Requested';
+  if (raw === 'UNDER_REVIEW') return 'Under Review';
+  if (raw === 'PENDING_REVIEW' || raw === 'SUBMITTED') return 'Submitted';
+  return 'Incomplete';
+}
+
+function getPanelProfile(item: any): Record<string, any> {
+  return item?.artistProfile || item?.profileData || {};
+}
+
 export const ArtistOnboardingPanel: React.FC<
   PanelCommonProps & { activeSubmenu: string }
 > = ({ token, includeTest, activeSubmenu, showToast, onProposeOwnerApproval }) => {
@@ -167,37 +181,48 @@ export const ArtistOnboardingPanel: React.FC<
       <div className="rounded-2xl bg-[#111319] border border-white/[0.08] overflow-hidden">
         {/* Mobile Card View */}
         <div className="md:hidden divide-y divide-white/[0.06]">
-          {items.map(item => (
-            <div key={item.userId} className="p-4 space-y-2.5 text-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="font-semibold text-white truncate">
-                    {item.artistProfile?.displayName || item.fullName}
-                  </p>
-                  <p className="text-slate-400 truncate">{item.email}</p>
+          {items.map(item => {
+            const p = getPanelProfile(item);
+            const st = normalizePanelStatus(item);
+            const verified = item.emailVerified ?? item.isActive;
+            return (
+              <div key={item.userId} className="p-4 space-y-2.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-white truncate">
+                      {p.displayName || p.stageName || item.fullName}
+                    </p>
+                    <p className="text-slate-400 truncate">{item.email}</p>
+                  </div>
+                  <span className="font-semibold text-[#f0cf65] tabular-nums shrink-0">
+                    {item.completionPercent}%
+                  </span>
                 </div>
-                <span className="font-semibold text-[#f0cf65] tabular-nums shrink-0">
-                  {item.completionPercent}%
-                </span>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300">
+                  <span>Status: {st}</span>
+                  {item.isResubmission && (
+                    <span className="text-amber-300 font-medium">
+                      Resubmitted #{item.resubmissionCount || 1}
+                    </span>
+                  )}
+                  <span>Email: {verified ? 'Verified' : 'Unverified'}</span>
+                  {item.reviewedAt && st === 'Approved' && (
+                    <span className="text-emerald-300">Approved: {String(item.reviewedAt).slice(0, 10)}</span>
+                  )}
+                </div>
+                {item.rejectionReason && (st === 'Rejected' || st === 'Changes Requested') && (
+                  <p className="text-[11px] text-rose-300 line-clamp-2">Reason: {item.rejectionReason}</p>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setInspectedProfile(item)}
+                  className="w-full h-9 rounded-xl bg-[#d4af37]/15 border border-[#d4af37]/40 text-[#f0cf65] font-medium inline-flex items-center justify-center gap-1.5"
+                >
+                  <Eye className="w-3.5 h-3.5" /> Review Profile
+                </button>
               </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-300">
-                <span>Status: {item.profileStatus}</span>
-                <span>Email: {item.emailVerified ? 'Verified' : 'Unverified'}</span>
-                <span>
-                  {item.promoAllocation
-                    ? `Promo Slot #${item.promoAllocation.slotNumber}/10`
-                    : item.planName || 'No Plan'}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setInspectedProfile(item)}
-                className="w-full h-9 rounded-xl bg-[#d4af37]/15 border border-[#d4af37]/40 text-[#f0cf65] font-medium inline-flex items-center justify-center gap-1.5"
-              >
-                <Eye className="w-3.5 h-3.5" /> Review Profile
-              </button>
-            </div>
-          ))}
+            );
+          })}
           {items.length === 0 && (
             <p className="py-10 text-center text-xs text-slate-500">
               {dataUnavailable ? 'Data Unavailable.' : '0 artist profiles match your filter.'}
@@ -214,19 +239,23 @@ export const ArtistOnboardingPanel: React.FC<
                 <th className="py-3.5 px-4 font-medium">Completion</th>
                 <th className="py-3.5 px-4 font-medium">Profile Status</th>
                 <th className="py-3.5 px-4 font-medium">Email</th>
-                <th className="py-3.5 px-4 font-medium">Plan / Promo</th>
+                <th className="py-3.5 px-4 font-medium">Review / Approval Date</th>
                 <th className="py-3.5 px-4 font-medium text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
-              {items.map(item => (
+              {items.map(item => {
+                const p = getPanelProfile(item);
+                const st = normalizePanelStatus(item);
+                const verified = item.emailVerified ?? item.isActive;
+                return (
                 <tr key={item.userId} className="hover:bg-white/[0.02]">
                   <td className="py-3.5 px-4">
                     <div className="font-semibold text-white">
-                      {item.artistProfile?.displayName || item.fullName}
+                      {p.displayName || p.stageName || item.fullName}
                     </div>
                     <div className="text-xs text-slate-400">
-                      {item.email} · {item.artistProfile?.artistType || 'Individual Artist'}
+                      {item.email} · {p.artistType || 'Individual Artist'}
                     </div>
                   </td>
                   <td className="py-3.5 px-4 font-medium tabular-nums text-[#f0cf65]">
@@ -235,29 +264,38 @@ export const ArtistOnboardingPanel: React.FC<
                   <td className="py-3.5 px-4">
                     <span
                       className={`font-medium ${
-                        item.profileStatus === 'Approved'
+                        st === 'Approved'
                           ? 'text-emerald-300'
-                          : item.profileStatus === 'Rejected'
+                          : st === 'Rejected' || st === 'Changes Requested'
                             ? 'text-rose-300'
-                            : item.profileStatus === 'Submitted' || item.profileStatus === 'Under Review'
+                            : st === 'Submitted' || st === 'Under Review'
                               ? 'text-amber-300'
                               : 'text-slate-400'
                       }`}
                     >
-                      {item.profileStatus}
+                      {st}
                     </span>
+                    {item.isResubmission && (
+                      <div className="text-[10px] text-amber-300 mt-0.5">
+                        Resubmitted #{item.resubmissionCount || 1}
+                      </div>
+                    )}
                   </td>
                   <td className="py-3.5 px-4">
-                    {item.emailVerified ? (
+                    {verified ? (
                       <span className="text-emerald-300 font-medium">Verified</span>
                     ) : (
                       <span className="text-rose-300 font-medium">Unverified</span>
                     )}
                   </td>
                   <td className="py-3.5 px-4 text-slate-300">
-                    {item.promoAllocation
-                      ? `Promo Slot #${item.promoAllocation.slotNumber}/10 (${item.promoAllocation.status})`
-                      : item.planName || 'None'}
+                    {item.reviewedAt && st === 'Approved'
+                      ? `Approved ${String(item.reviewedAt).slice(0, 10)}`
+                      : item.rejectionReason && (st === 'Rejected' || st === 'Changes Requested')
+                        ? `Rejected: ${String(item.rejectionReason).slice(0, 38)}`
+                        : item.submittedAt
+                          ? `Submitted ${String(item.submittedAt).slice(0, 10)}`
+                          : '—'}
                   </td>
                   <td className="py-3.5 px-4 text-right whitespace-nowrap">
                     <button
@@ -269,7 +307,8 @@ export const ArtistOnboardingPanel: React.FC<
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
               {items.length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-10 text-center text-slate-500">
@@ -283,16 +322,21 @@ export const ArtistOnboardingPanel: React.FC<
       </div>
 
       {/* Profile Inspection Modal */}
-      {inspectedProfile && (
+      {inspectedProfile && (() => {
+        const mp = getPanelProfile(inspectedProfile);
+        const mst = normalizePanelStatus(inspectedProfile);
+        const mVerified = inspectedProfile.emailVerified ?? inspectedProfile.isActive;
+        return (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="max-w-3xl w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-[#111319] border border-white/[0.1] p-6 space-y-5 shadow-2xl">
             <div className="flex items-start justify-between border-b border-white/[0.08] pb-3.5">
               <div>
                 <h3 className="text-lg font-bold text-white">
-                  Artist Profile Review · {inspectedProfile.artistProfile?.displayName || inspectedProfile.fullName}
+                  Artist Profile Review · {mp.displayName || mp.stageName || inspectedProfile.fullName}
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
-                  {inspectedProfile.email} · {inspectedProfile.completionPercent}% Complete · {inspectedProfile.profileStatus}
+                  {inspectedProfile.email} · {inspectedProfile.completionPercent}% Complete · {mst}
+                  {inspectedProfile.isResubmission ? ` · Resubmitted #${inspectedProfile.resubmissionCount || 1}` : ''}
                 </p>
               </div>
               <button
@@ -304,20 +348,35 @@ export const ArtistOnboardingPanel: React.FC<
               </button>
             </div>
 
-            {inspectedProfile.artistProfile?.profileImageUrl && (
+            {inspectedProfile.reviewedAt && (
+              <div className="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong className="text-white">Last Reviewed:</strong> {String(inspectedProfile.reviewedAt).slice(0, 19).replace('T', ' ')}
+                  {inspectedProfile.reviewedBy ? ` by ${inspectedProfile.reviewedBy}` : ''}
+                </span>
+                {mst === 'Approved' && <span className="font-semibold text-emerald-300">Approved</span>}
+              </div>
+            )}
+
+            {inspectedProfile.rejectionReason && (
+              <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/35 text-xs text-rose-200">
+                <strong className="text-white">Rejection / Revision Reason:</strong> {inspectedProfile.rejectionReason}
+              </div>
+            )}
+
+            {mp.profileImageUrl && (
               <div className="flex items-center gap-4 p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06]">
                 <img
-                  src={apiUrl(inspectedProfile.artistProfile.profileImageUrl)}
+                  src={apiUrl(mp.profileImageUrl)}
                   alt="Artist Profile"
                   className="w-16 h-16 rounded-xl object-cover border border-white/[0.1]"
                 />
                 <div className="text-xs space-y-1">
                   <div className="font-semibold text-white">
-                    Legal Name: {inspectedProfile.artistProfile.legalName || '—'}
+                    Legal Name: {mp.legalName || '—'}
                   </div>
                   <div className="text-slate-400">
-                    {inspectedProfile.artistProfile.city}, {inspectedProfile.artistProfile.stateRegion},{' '}
-                    {inspectedProfile.artistProfile.country}
+                    {[mp.city, mp.stateRegion, mp.country].filter(Boolean).join(', ') || '—'}
                   </div>
                 </div>
               </div>
@@ -325,16 +384,18 @@ export const ArtistOnboardingPanel: React.FC<
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               {[
-                ['Legal Name', inspectedProfile.artistProfile?.legalName],
-                ['Display Name', inspectedProfile.artistProfile?.displayName],
-                ['Artist Type', inspectedProfile.artistProfile?.artistType],
-                ['Primary Genre', inspectedProfile.artistProfile?.musicGenre],
-                ['Country', inspectedProfile.artistProfile?.country],
-                ['State / Region', inspectedProfile.artistProfile?.stateRegion],
-                ['City', inspectedProfile.artistProfile?.city],
-                ['Contact Email', inspectedProfile.artistProfile?.contactEmail],
-                ['Phone Number', inspectedProfile.artistProfile?.phoneNumber],
-                ['Email OTP Verified', inspectedProfile.emailVerified ? 'Yes' : 'No']
+                ['Legal Name', mp.legalName],
+                ['Display / Stage Name', mp.displayName || mp.stageName],
+                ['Artist Type', mp.artistType],
+                ['Primary Genre', mp.musicGenre || mp.primaryGenre],
+                ['Country', mp.country],
+                ['State / Region', mp.stateRegion],
+                ['City', mp.city],
+                ['Contact Email', mp.contactEmail || inspectedProfile.email],
+                ['Phone Number', mp.phoneNumber],
+                ['Email OTP Verified', mVerified ? 'Yes' : 'No'],
+                ['Submitted Date', inspectedProfile.submittedAt ? String(inspectedProfile.submittedAt).slice(0, 10) : '—'],
+                ['Resubmission Status', inspectedProfile.isResubmission ? `Yes (#${inspectedProfile.resubmissionCount || 1})` : 'Initial Submission']
               ].map(([label, val]) => (
                 <div key={String(label)} className="p-3 rounded-xl bg-[#090a0e] border border-white/[0.06]">
                   <div className="text-xs text-slate-400">{label}</div>
@@ -346,17 +407,15 @@ export const ArtistOnboardingPanel: React.FC<
             <div className="p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06] text-xs space-y-1">
               <div className="text-xs text-slate-400">Artist Biography</div>
               <p className="text-slate-200 leading-relaxed whitespace-pre-wrap">
-                {inspectedProfile.artistProfile?.biography || '—'}
+                {mp.biography || mp.bio || '—'}
               </p>
             </div>
 
-            {(inspectedProfile.artistProfile?.spotifyUrl ||
-              inspectedProfile.artistProfile?.youtubeUrl ||
-              inspectedProfile.artistProfile?.otherDspUrls) && (
+            {(mp.spotifyUrl || mp.youtubeUrl || mp.otherDspUrls) && (
               <div className="flex flex-wrap gap-3 text-xs">
-                {inspectedProfile.artistProfile.spotifyUrl && (
+                {mp.spotifyUrl && (
                   <a
-                    href={inspectedProfile.artistProfile.spotifyUrl}
+                    href={mp.spotifyUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 text-emerald-300 hover:underline"
@@ -364,9 +423,9 @@ export const ArtistOnboardingPanel: React.FC<
                     Spotify Link <ExternalLink className="w-3 h-3" />
                   </a>
                 )}
-                {inspectedProfile.artistProfile.youtubeUrl && (
+                {mp.youtubeUrl && (
                   <a
-                    href={inspectedProfile.artistProfile.youtubeUrl}
+                    href={mp.youtubeUrl}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1 text-rose-300 hover:underline"
@@ -384,7 +443,7 @@ export const ArtistOnboardingPanel: React.FC<
             )}
 
             <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-white/[0.08]">
-              {inspectedProfile.profileStatus === 'Submitted' && (
+              {mst === 'Submitted' && (
                 <button
                   type="button"
                   onClick={() => {
@@ -466,7 +525,8 @@ export const ArtistOnboardingPanel: React.FC<
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

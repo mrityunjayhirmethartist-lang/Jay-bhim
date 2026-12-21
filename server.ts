@@ -2746,6 +2746,13 @@ app.post('/api/razorpay/create-order', (req, res) => {
   if (!user) {
     return res.status(401).json({ error: 'Authentication required to initiate checkout.' });
   }
+  const roleUpper = String(user.role || '').toUpperCase();
+  if (roleUpper !== 'SUPER_ADMIN' && roleUpper !== 'ADMIN' && String(user.artistProfileStatus || '').toUpperCase() !== 'APPROVED') {
+    return res.status(403).json({
+      error: 'Access locked: Your Artist Profile must be completed and approved by Super Admin before purchasing a distribution plan.',
+      code: user.artistProfileStatus === 'Submitted' || user.artistProfileStatus === 'Under Review' ? 'PENDING_APPROVAL' : user.artistProfileStatus === 'Rejected' || user.artistProfileStatus === 'Changes Requested' ? 'REJECTED' : 'PROFILE_INCOMPLETE'
+    });
+  }
 
   const { planId, autoRenewConsent } = req.body;
   const plan = PLAN_CATALOG[planId];
@@ -2829,6 +2836,13 @@ app.post('/api/razorpay/verify-payment', async (req, res) => {
   const user = getAuthenticatedUser(req);
   if (!user) {
     return res.status(401).json({ error: 'Authentication required to verify payment.' });
+  }
+  const roleUpper = String(user.role || '').toUpperCase();
+  if (roleUpper !== 'SUPER_ADMIN' && roleUpper !== 'ADMIN' && String(user.artistProfileStatus || '').toUpperCase() !== 'APPROVED') {
+    return res.status(403).json({
+      error: 'Access locked: Your Artist Profile must be completed and approved by Super Admin before completing payment.',
+      code: user.artistProfileStatus === 'Submitted' || user.artistProfileStatus === 'Under Review' ? 'PENDING_APPROVAL' : user.artistProfileStatus === 'Rejected' || user.artistProfileStatus === 'Changes Requested' ? 'REJECTED' : 'PROFILE_INCOMPLETE'
+    });
   }
 
   const { orderId, paymentId, signature, planId } = req.body;
@@ -3014,6 +3028,13 @@ app.post('/api/razorpay/record-cancellation', async (req, res) => {
 app.post('/api/razorpay/cancel-subscription', async (req, res) => {
   const user = getAuthenticatedUser(req);
   if (!user) return res.status(401).json({ error: 'Unauthorized.' });
+  const roleUpper = String(user.role || '').toUpperCase();
+  if (roleUpper !== 'SUPER_ADMIN' && roleUpper !== 'ADMIN' && String(user.artistProfileStatus || '').toUpperCase() !== 'APPROVED') {
+    return res.status(403).json({
+      error: 'Access locked: Your Artist Profile must be completed and approved by Super Admin before managing subscriptions.',
+      code: 'PROFILE_INCOMPLETE'
+    });
+  }
 
   const dashboard = getUserDashboard(user.id);
   if (dashboard.subscription) {
@@ -3597,6 +3618,14 @@ app.post('/api/dashboard/releases', async (req, res) => {
 
   const dashboard = getUserDashboard(user.id);
   const eligibility = evaluateReleaseUploadEligibility(user, dashboard, PLAN_CATALOG);
+  const roleUpper = String(user.role || '').toUpperCase();
+  if (roleUpper !== 'SUPER_ADMIN' && roleUpper !== 'ADMIN' && String(user.artistProfileStatus || '').toUpperCase() !== 'APPROVED') {
+    return res.status(403).json({
+      error: 'Access locked: Your Artist Profile must be completed and approved by Super Admin before creating or submitting releases.',
+      code: user.artistProfileStatus === 'Submitted' || user.artistProfileStatus === 'Under Review' ? 'PENDING_APPROVAL' : user.artistProfileStatus === 'Rejected' || user.artistProfileStatus === 'Changes Requested' ? 'REJECTED' : 'PROFILE_INCOMPLETE',
+      eligibility
+    });
+  }
 
   // Prevent duplicate submission if clientSubmissionToken already completed
   if (targetStatus === 'Under Review' && clientSubmissionToken) {

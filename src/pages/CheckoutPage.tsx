@@ -6,6 +6,7 @@ import { PublicFooter } from '../components/layout/PublicFooter';
 import { PRICING_PLANS } from '../data/pricingData';
 import { PricingPlan } from '../types';
 import { apiUrl } from '../utils/api';
+import { deriveArtistAccessState, isArtistApproved, isPrivilegedUser } from '../utils/artistAccess';
 import {
   CheckCircle2,
   ShieldCheck,
@@ -74,10 +75,15 @@ export const CheckoutPage: React.FC = () => {
   const [testModalOpen, setTestModalOpen] = useState<boolean>(false);
   const [pendingSimOrder, setPendingSimOrder] = useState<any>(null);
 
-  // Redirect if not logged in
+  // Redirect if not logged in, or if artist profile is not yet approved
   useEffect(() => {
     if (!user) {
       navigate(`/login?planId=${planIdFromQuery}&redirect=${encodeURIComponent(`/checkout?planId=${planIdFromQuery}`)}&notice=${encodeURIComponent('Please Login or Create an Account First to Continue.')}`);
+      return;
+    }
+    if (!isArtistApproved(user) && !isPrivilegedUser(user)) {
+      const state = deriveArtistAccessState(user);
+      navigate(state === 'PENDING_APPROVAL' ? '/dashboard/approval-pending' : '/dashboard/profile', { replace: true });
     }
   }, [user, planIdFromQuery]);
 

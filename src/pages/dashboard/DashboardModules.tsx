@@ -171,7 +171,7 @@ export const MyLabelsPage: React.FC = () => {
 
 // ======================== 2. ARTIST PROFILE & ONBOARDING PAGE ========================
 export const ProfilePage: React.FC = () => {
-  const { user, token } = useAuth();
+  const { user, token, refreshSession } = useAuth();
   const { navigate } = useRouter();
 
   // Artist Onboarding Profile State (11 required + 3 optional)
@@ -193,6 +193,9 @@ export const ProfilePage: React.FC = () => {
 
   const [profileStatus, setProfileStatus] = useState<string>('Incomplete');
   const [reviewNotes, setReviewNotes] = useState<string>('');
+  const [rejectionReason, setRejectionReason] = useState<string>('');
+  const [reviewedAt, setReviewedAt] = useState<string>('');
+  const [resubmissionCount, setResubmissionCount] = useState<number>(0);
   const [completionPercent, setCompletionPercent] = useState<number>(0);
   const [missingFields, setMissingFields] = useState<string[]>([]);
   const [history, setHistory] = useState<any[]>([]);
@@ -239,26 +242,38 @@ export const ProfilePage: React.FC = () => {
       ]);
       if (apRes.ok) {
         const d = await apRes.json();
-        const ap = d.artistProfile || {};
+        const ap = d.artistProfile || d.profile || {};
+        const rawStatus = String(d.displayStatus || d.status || 'Incomplete');
+        const normalizedDisplay =
+          rawStatus.toUpperCase() === 'APPROVED' ? 'Approved'
+            : rawStatus.toUpperCase() === 'REJECTED' ? 'Rejected'
+              : rawStatus.toUpperCase() === 'CHANGES_REQUIRED' || rawStatus === 'Changes Requested' ? 'Changes Requested'
+                : rawStatus.toUpperCase() === 'UNDER_REVIEW' ? 'Under Review'
+                  : rawStatus.toUpperCase() === 'PENDING_REVIEW' || rawStatus === 'Submitted' ? 'Submitted'
+                    : rawStatus.toUpperCase() === 'DRAFT' ? 'Incomplete'
+                      : rawStatus;
         setLegalName(ap.legalName || user?.fullName || '');
-        setDisplayName(ap.displayName || user?.fullName || '');
+        setDisplayName(ap.displayName || ap.stageName || user?.fullName || '');
         setArtistType(ap.artistType || '');
         setCountry(ap.country || user?.country || '');
         setStateRegion(ap.stateRegion || '');
         setCity(ap.city || '');
         setContactEmail(ap.contactEmail || user?.email || '');
         setPhoneNumber(ap.phoneNumber || '');
-        setMusicGenre(ap.musicGenre || '');
-        setBiography(ap.biography || '');
+        setMusicGenre(ap.musicGenre || ap.primaryGenre || '');
+        setBiography(ap.biography || ap.bio || '');
         setProfileImageUrl(ap.profileImageUrl || '');
         setProfileImageFileId(ap.profileImageFileId || '');
         setSpotifyUrl(ap.spotifyUrl || '');
         setYoutubeUrl(ap.youtubeUrl || '');
         setOtherDspUrls(ap.otherDspUrls || '');
-        setProfileStatus(d.status || 'Incomplete');
-        setReviewNotes(ap.reviewNotes || '');
-        setCompletionPercent(d.completion?.completionPercent ?? 0);
-        setMissingFields(d.completion?.missingFields || []);
+        setProfileStatus(normalizedDisplay);
+        setReviewNotes(d.reviewNotes || ap.reviewNotes || '');
+        setRejectionReason(d.rejectionReason || ap.lastRejectionReason || '');
+        setReviewedAt(d.reviewedAt || ap.reviewedAt || '');
+        setResubmissionCount(Number(d.resubmissionCount || ap.resubmissionCount || 0));
+        setCompletionPercent(d.completion?.completionPercent ?? d.completionPercent ?? 0);
+        setMissingFields(d.completion?.missingFields || d.missingFields || []);
         setHistory(d.history || []);
         setPromoProgram(d.promotionalProgram || null);
       }
@@ -416,15 +431,18 @@ export const ProfilePage: React.FC = () => {
         setProfileFeedback({ type: 'err', text: data.error || 'Profile submission failed.' });
         return;
       }
-      setProfileStatus(data.status || 'Submitted');
+      setProfileStatus('Submitted');
       setCompletionPercent(100);
       setMissingFields([]);
       setReviewNotes('');
+      setRejectionReason('');
       setProfileFeedback({
         type: 'ok',
         text: data.message || 'Artist Profile submitted for Super Admin review.'
       });
+      await refreshSession();
       await loadArtistOnboardingData();
+      navigate('/dashboard/approval-pending');
     } catch {
       setProfileFeedback({ type: 'err', text: 'Network error submitting Artist Profile.' });
     } finally {
@@ -578,12 +596,28 @@ export const ProfilePage: React.FC = () => {
           )}
 
           {(profileStatus === 'Submitted' || profileStatus === 'Under Review') && (
-            <div className="p-3.5 rounded-xl bg-blue-950/30 border border-blue-800/60 text-xs text-blue-200">
-              Your Artist Profile is currently under review. Release submission will become available after Super Admin approval.
+            <div className="p-3.5 rounded-xl bg-blue-950/30 border border-blue-800/60 text-xs text-blue-200 flex flex-wrap items-center justify-between gap-3">
+              <span>
+                Your Artist Profile is currently locked for Super Admin review{resubmissionCount > 0 ? ` (Resubmission #${resubmissionCount})` : ''}. Editing, uploads, plans, and payments remain paused until review is complete.
+              </span>
+              <button
+                type="button"
+                onClick={() => navigate('/dashboard/approval-pending')}
+                className="px-3 py-1.5 rounded-lg bg-blue-600/30 border border-blue-400/40 text-blue-100 font-semibold whitespace-nowrap"
+              >
+                View Approval Status
+              </button>
             </div>
           )}
 
-          {reviewNotes && (
+          {profileStatus === 'Approved' && reviewedAt && (
+            <div className="p-3.5 rounded-xl bg-emerald-950/30 border border-emerald-800/60 text-xs text-emerald-200">
+              <strong className="text-white">Approved on:</strong>{' '}
+              {new Date(reviewedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+            </div>
+          )}
+
+          {(rejectionReason || reviewNotes) && (
             <div
               className={`p-3.5 rounded-xl border text-xs ${
                 profileStatus === 'Rejected' || profileStatus === 'Changes Requested'
@@ -591,7 +625,10 @@ export const ProfilePage: React.FC = () => {
                   : 'bg-emerald-950/30 border-emerald-800/60 text-emerald-200'
               }`}
             >
-              <strong className="text-white">Super Admin Review Note:</strong> {reviewNotes}
+              <strong className="text-white">
+                {profileStatus === 'Rejected' || profileStatus === 'Changes Requested' ? 'Rejection Reason / Required Updates:' : 'Super Admin Review Note:'}
+              </strong>{' '}
+              {rejectionReason || reviewNotes}
             </div>
           )}
 
@@ -606,10 +643,14 @@ export const ProfilePage: React.FC = () => {
         <form onSubmit={handleSubmitProfile} className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-5">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
             <h2 className="text-sm font-bold text-white">Required Artist & Label Identity Details</h2>
-            <span className="text-[11px] text-slate-400">* Required for verification</span>
+            <span className="text-[11px] text-slate-400">
+              {profileStatus === 'Submitted' || profileStatus === 'Under Review'
+                ? 'Read-only while under review'
+                : '* Required for verification'}
+            </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <fieldset disabled={profileStatus === 'Submitted' || profileStatus === 'Under Review'} className="grid grid-cols-1 sm:grid-cols-2 gap-4 disabled:opacity-75">
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">Full Legal Name *</label>
               <input
@@ -734,7 +775,7 @@ export const ProfilePage: React.FC = () => {
                 className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
               />
             </div>
-          </div>
+          </fieldset>
 
           {/* Optional Social & DSP Links */}
           <div className="pt-3 border-t border-slate-800 space-y-3">
@@ -780,7 +821,7 @@ export const ProfilePage: React.FC = () => {
             <button
               type="button"
               onClick={handleSaveDraft}
-              disabled={savingDraft || loadingProfile}
+              disabled={savingDraft || loadingProfile || profileStatus === 'Submitted' || profileStatus === 'Under Review'}
               className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold disabled:opacity-50"
             >
               {savingDraft ? 'Saving Draft...' : 'Save Draft'}
@@ -798,7 +839,7 @@ export const ProfilePage: React.FC = () => {
               )}
               <button
                 type="submit"
-                disabled={submittingProfile || loadingProfile}
+                disabled={submittingProfile || loadingProfile || profileStatus === 'Submitted' || profileStatus === 'Under Review'}
                 className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold"
               >
                 {submittingProfile
@@ -806,7 +847,7 @@ export const ProfilePage: React.FC = () => {
                   : profileStatus === 'Rejected' || profileStatus === 'Changes Requested'
                     ? 'Resubmit Profile for Review'
                     : profileStatus === 'Submitted' || profileStatus === 'Under Review'
-                      ? 'Update & Resubmit Profile'
+                      ? 'Awaiting Super Admin Review'
                       : 'Submit Profile for Approval'}
               </button>
             </div>

@@ -15,6 +15,7 @@ interface AuthContextType {
   dismissPopup: (notifId: string) => Promise<void>;
   markNotificationRead: (notifId: string) => Promise<void>;
   refreshNotifications: () => Promise<void>;
+  refreshSession: () => Promise<User | null>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -247,6 +248,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(newUser);
   };
 
+  const refreshSession = async (): Promise<User | null> => {
+    const activeToken = readActiveSessionToken() || token;
+    try {
+      const res = await fetch(apiUrl('/api/auth/session'), {
+        credentials: 'include',
+        headers:
+          activeToken && activeToken !== 'cookie-session'
+            ? { Authorization: `Bearer ${activeToken}` }
+            : undefined,
+        cache: 'no-store'
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data?.authenticated && data?.user) {
+        setUser(data.user);
+        return data.user as User;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
   const logout = async () => {
     const activeToken = token || readActiveSessionToken();
     const isSuperAdmin = String(user?.role || '').toUpperCase() === 'SUPER_ADMIN';
@@ -311,7 +335,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activePopup,
         dismissPopup,
         markNotificationRead,
-        refreshNotifications
+        refreshNotifications,
+        refreshSession
       }}
     >
       {children}

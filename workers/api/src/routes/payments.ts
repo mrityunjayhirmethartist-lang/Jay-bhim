@@ -15,7 +15,7 @@ import {
 import { buildPlanCatalog } from '../lib/catalog';
 import { base64EncodeText, hmacSha256Hex, randomHex, timingSafeEqualHex } from '../lib/crypto';
 import { parseJsonBody } from '../lib/requestBody';
-import { getAuthenticatedUser } from '../middleware/auth';
+import { getAuthenticatedUser, requireApprovedArtist } from '../middleware/auth';
 
 export const paymentRoutes = new Hono<AppHonoEnv>();
 
@@ -150,7 +150,7 @@ paymentRoutes.get('/api/razorpay/config', (c) => {
   });
 });
 
-paymentRoutes.post('/api/razorpay/create-order', async (c) => {
+paymentRoutes.post('/api/razorpay/create-order', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Authentication required to initiate checkout.' }, 401);
 
@@ -223,7 +223,7 @@ paymentRoutes.post('/api/razorpay/create-order', async (c) => {
   });
 });
 
-paymentRoutes.post('/api/razorpay/verify-payment', async (c) => {
+paymentRoutes.post('/api/razorpay/verify-payment', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Authentication required to verify payment.' }, 401);
 
@@ -333,7 +333,7 @@ paymentRoutes.post('/api/razorpay/record-cancellation', async (c) => {
   return c.json({ success: true, message: 'Checkout cancellation recorded.' });
 });
 
-paymentRoutes.post('/api/razorpay/cancel-subscription', async (c) => {
+paymentRoutes.post('/api/razorpay/cancel-subscription', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Authentication required.' }, 401);
 

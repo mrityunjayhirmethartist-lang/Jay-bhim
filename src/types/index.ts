@@ -59,6 +59,29 @@ export interface UploadEligibilityReport {
   };
 }
 
+export interface ArtistAccessSummaryClient {
+  state: 'PROFILE_INCOMPLETE' | 'PENDING_APPROVAL' | 'REJECTED' | 'APPROVED';
+  rawStatus: string;
+  displayStatus: ArtistProfileStatus;
+  isApproved: boolean;
+  isProfileComplete: boolean;
+  canEditProfile: boolean;
+  canSubmitProfile: boolean;
+  canUploadMusic: boolean;
+  canPurchasePlan: boolean;
+  canAccessDashboard: boolean;
+  completionPercent: number;
+  missingFields: string[];
+  rejectionReason?: string;
+  reviewNotes?: string;
+  submittedAt?: string;
+  reviewedAt?: string;
+  isResubmission?: boolean;
+  resubmissionCount?: number;
+  resubmittedAt?: string;
+  redirectTo: string;
+}
+
 export interface User {
   id: string;
   fullName: string;
@@ -68,8 +91,11 @@ export interface User {
   isActive?: boolean;
   accountStatus?: 'active' | 'suspended' | 'terminated';
   selectedPlanId?: string;
-  artistProfileStatus?: ArtistProfileStatus;
+  artistProfileStatus?: ArtistProfileStatus | string;
   profileCompletion?: number;
+  accessState?: 'PROFILE_INCOMPLETE' | 'PENDING_APPROVAL' | 'REJECTED' | 'APPROVED';
+  isProfileApproved?: boolean;
+  artistAccess?: ArtistAccessSummaryClient;
   artistProfile?: ArtistProfileForm;
 }
 

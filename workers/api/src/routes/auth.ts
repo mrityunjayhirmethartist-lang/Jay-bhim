@@ -6,6 +6,7 @@ import {
   dbDeleteSession,
   dbDeleteUserByEmail,
   dbDeleteUserSessions,
+  dbGetArtistProfileSubmission,
   dbGetDashboard,
   dbGetLoginAttempt,
   dbGetOtp,
@@ -18,7 +19,7 @@ import {
   dbSaveSession,
   dbUpsertUser
 } from '../db/neon';
-import { createEmptyDashboard, sanitizeUserForClient } from '../lib/catalog';
+import { createEmptyDashboard, evaluateArtistAccessState, sanitizeUserForClient } from '../lib/catalog';
 import { hashPassword, randomHex, verifyAndUpgradePassword } from '../lib/crypto';
 import { getSafeEmailDiagnostics, sendAppsScriptOtpEmail } from '../lib/email';
 import {
@@ -457,12 +458,17 @@ authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
   await dbSaveSession(sql, session);
   c.header('Set-Cookie', buildSessionCookieHeader(c, token, Math.round(SESSION_IDLE_TIMEOUT_MS / 1000)));
 
+  const submission = await dbGetArtistProfileSubmission(sql, user.id);
+  const access = evaluateArtistAccessState(user, submission);
+
   return c.json({
     success: true,
-    redirectTo: '/dashboard',
+    redirectTo: access.redirectTo,
+    accessState: access.state,
+    artistAccess: access,
     token,
     expiresAt: session.expiresAt,
-    user: sanitizeUserForClient(user)
+    user: sanitizeUserForClient(user, access)
   });
 });
 
@@ -654,10 +660,14 @@ authRoutes.get('/api/auth/session', async (c) => {
   if (!resolved) {
     return c.json({ error: 'Unauthorized or session expired.' }, 401);
   }
+  const submission = await dbGetArtistProfileSubmission(c.get('sql'), resolved.user.id);
+  const access = evaluateArtistAccessState(resolved.user, submission);
   return c.json({
     authenticated: true,
     expiresAt: resolved.session.expiresAt,
-    user: sanitizeUserForClient(resolved.user)
+    accessState: access.state,
+    artistAccess: access,
+    user: sanitizeUserForClient(resolved.user, access)
   });
 });
 

@@ -30,7 +30,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
   '/india-music-distribution': {
     slug: '/india-music-distribution',
     badge: 'India Artist & Label Infrastructure',
-    seoTitle: 'Best Music Distribution India | RUDRAATMAA Music Distribution',
+    seoTitle: 'Digital Music Distribution India | RUDRAATMAA',
     metaDescription: 'Release songs globally with RUDRAATMAA Music Distribution in India. Transparent INR pricing, free ISRC & UPC codes, and direct IMPS/UPI royalty payouts.',
     h1: 'Digital Music Distribution Built for Indian Artists & Labels',
     intro: 'RUDRAATMAA Music Distribution gives independent singers, regional producers, and Indian record labels an online music distribution platform with clear INR pricing, 100% master copyright ownership, and verified IMPS/UPI royalty settlements.',
@@ -90,7 +90,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
   '/spotify-youtube-music-distribution': {
     slug: '/spotify-youtube-music-distribution',
     badge: 'Streaming Delivery & Quality Review',
-    seoTitle: 'Spotify & YouTube Music Distribution | RUDRAATMAA Music Distribution',
+    seoTitle: 'Distribute Music to Spotify & YouTube | RUDRAATMAA',
     metaDescription: 'Distribute lossless WAV & FLAC masters to Spotify and YouTube Music with RUDRAATMAA Music Distribution. Fast 24–72h QC review and free ISRC barcodes.',
     h1: 'Spotify & YouTube Music Distribution for Artists & Labels',
     intro: 'Deliver studio-grade singles, EPs, and albums to Spotify and YouTube Music without distorted audio transcoding, artist profile mix-ups, or metadata rejections.',
@@ -150,7 +150,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
   '/free-music-distribution-india': {
     slug: '/free-music-distribution-india',
     badge: 'Transparent Onboarding & Pricing Breakdown',
-    seoTitle: 'Free Account & Low-Cost Music Distribution India | RUDRAATMAA Music Distribution',
+    seoTitle: 'Free Setup & ₹20 Music Distribution India | RUDRAATMAA',
     metaDescription: 'Start with free account setup, free ISRC & UPC codes, First-10 approved artist 1-month offer, or ₹20 single releases at RUDRAATMAA Music Distribution.',
     h1: 'Free Account Setup, Promotional Access & Low-Cost Music Distribution in India',
     intro: 'Searching for free music distribution or music distribution without upfront subscription commitments? Here is a 100% transparent breakdown of what is genuinely free on RUDRAATMAA Music Distribution alongside our low-cost INR pay-per-release options.',
@@ -210,7 +210,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
   '/music-label-services': {
     slug: '/music-label-services',
     badge: 'Record Label & Multi-Artist Portal',
-    seoTitle: 'Music Label Services & Catalog Tools | RUDRAATMAA Music Distribution',
+    seoTitle: 'Music Label Distribution Services | RUDRAATMAA',
     metaDescription: 'Scale your record label with RUDRAATMAA Music Distribution label services. Multi-artist rosters, My Labels workspace, team access, and INR royalty ledger tracking.',
     h1: 'Music Label Services & Multi-Artist Catalog Infrastructure',
     intro: 'Built for independent record labels, production houses, and artist collectives in India. Manage multiple imprint names, separate artist rosters, contributor credits, and consolidated royalty ledgers from a single label command center.',
@@ -270,7 +270,7 @@ export const SEO_LANDING_PAGES: Record<string, SeoLandingConfig> = {
   '/music-distribution-for-independent-artists': {
     slug: '/music-distribution-for-independent-artists',
     badge: 'For Solo Singers, Composers & Beatmakers',
-    seoTitle: 'Music Distribution for Independent Artists | RUDRAATMAA Music Distribution',
+    seoTitle: 'Independent Music Distribution India | RUDRAATMAA',
     metaDescription: 'Independent music distribution built for Indian singers, producers, and composers. Keep 100% copyright ownership with transparent INR royalty payouts.',
     h1: 'Independent Music Distribution Without Giving Up Your Rights',
     intro: 'Release your original singles, EPs, and studio albums across major global and Indian streaming platforms while keeping 100% of your master copyrights and creative independence.',

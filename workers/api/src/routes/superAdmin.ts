@@ -2684,8 +2684,16 @@ async function executeArtistProfileDecision(params: {
   const nowIso = new Date().toISOString();
 
   let newStatus: 'APPROVED' | 'REJECTED' | 'CHANGES_REQUIRED' | 'UNDER_REVIEW' = 'UNDER_REVIEW';
-  if (decision === 'approve') newStatus = 'APPROVED';
-  else if (decision === 'reject') {
+  if (decision === 'approve') {
+    if (!completion.isComplete || completion.percent < 100) {
+      return {
+        ok: false,
+        status: 400,
+        error: `Cannot approve an incomplete Artist Profile (${completion.percent}% complete). Missing: ${completion.missingFields.join(', ')}.`
+      };
+    }
+    newStatus = 'APPROVED';
+  } else if (decision === 'reject') {
     if (!reason?.trim()) return { ok: false, status: 400, error: 'A rejection reason is required.' };
     newStatus = 'REJECTED';
   } else if (decision === 'request_changes') {
@@ -3779,26 +3787,47 @@ superAdminRoutes.get('/api/super-admin/artist-profiles', requireSuperAdmin, asyn
       const profileData: any = sub?.profileData || u.artistProfile || {};
       const completion = computeArtistProfileCompletion(profileData);
       const normStatus = normalizeProfileStatus(sub?.status || u.artistProfileStatus);
+      const displayStatus =
+        normStatus === 'APPROVED'
+          ? 'Approved'
+          : normStatus === 'REJECTED'
+            ? 'Rejected'
+            : normStatus === 'CHANGES_REQUIRED'
+              ? 'Changes Requested'
+              : normStatus === 'UNDER_REVIEW'
+                ? 'Under Review'
+                : normStatus === 'PENDING_REVIEW'
+                  ? 'Submitted'
+                  : 'Incomplete';
+      const isResubmission = Boolean(profileData.isResubmission || Number(profileData.resubmissionCount || 0) > 0);
+      const resubmissionCount = Number(profileData.resubmissionCount || 0);
       return {
         userId: u.id,
         fullName: u.fullName,
         email: u.email,
         country: u.country,
         isActive: u.isActive,
+        emailVerified: Boolean(u.isActive),
         accountStatus: u.accountStatus || 'active',
         createdAt: u.createdAt,
-        displayName: profileData.stageName || profileData.displayName || u.fullName,
+        displayName: profileData.displayName || profileData.stageName || u.fullName,
         legalName: profileData.legalName || u.fullName,
-        primaryGenre: profileData.primaryGenre || '—',
+        primaryGenre: profileData.musicGenre || profileData.primaryGenre || '—',
         city: profileData.city || '—',
         completionPercent: completion.percent,
         missingFields: completion.missingFields,
         profileStatus: normStatus,
+        displayStatus,
         profileData,
+        artistProfile: profileData,
         submittedAt: sub?.submittedAt,
         reviewedAt: sub?.reviewedAt,
         reviewedBy: sub?.reviewedBy,
-        rejectionReason: sub?.rejectionReason,
+        reviewNotes: sub?.reviewNotes,
+        rejectionReason: sub?.rejectionReason || profileData.lastRejectionReason,
+        isResubmission,
+        resubmissionCount,
+        resubmittedAt: profileData.resubmittedAt,
         promoAllocation: promoMap.get(u.id) || null
       };
     });
@@ -4119,7 +4148,7 @@ superAdminRoutes.get('/api/super-admin/infrastructure/backup', requireSuperAdmin
   const payload = {
     exportedAt: new Date().toISOString(),
     exportedBy: admin.email,
-    users: users.map(sanitizeUserForClient),
+    users: users.map((u) => sanitizeUserForClient(u)),
     dashboards,
     orders,
     statements,

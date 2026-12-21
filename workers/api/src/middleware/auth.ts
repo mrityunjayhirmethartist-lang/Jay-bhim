@@ -2,10 +2,13 @@ import { Context, MiddlewareHandler } from 'hono';
 import { AppHonoEnv, Session, StoredUser, WorkerEnv } from '../types';
 import {
   dbDeleteSession,
+  dbGetArtistProfileSubmission,
   dbGetSession,
   dbGetUserById,
   dbSaveSession
 } from '../db/neon';
+import { evaluateArtistAccessState } from '../lib/catalog';
+import { ArtistAccessSummary } from '../types';
 
 export const SESSION_COOKIE_NAME = 'rad_session';
 export const SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
@@ -169,6 +172,54 @@ export const requireSuperAdmin: MiddlewareHandler<AppHonoEnv> = async (c, next) 
   }
   if (!isConfiguredSuperAdmin(resolved.user, c.env)) {
     return c.json({ error: 'Forbidden: Super Admin privileges required.' }, 403);
+  }
+  await next();
+};
+
+export async function getArtistAccessForUser(
+  c: Context<AppHonoEnv>,
+  user: StoredUser
+): Promise<ArtistAccessSummary> {
+  const roleUpper = String(user.role || '').trim().toUpperCase();
+  if (roleUpper === 'SUPER_ADMIN' || roleUpper === 'ADMIN') {
+    return evaluateArtistAccessState(user, null);
+  }
+  const submission = await dbGetArtistProfileSubmission(c.get('sql'), user.id);
+  return evaluateArtistAccessState(user, submission);
+}
+
+export async function buildApprovalBlockedResponse(
+  c: Context<AppHonoEnv>,
+  access: ArtistAccessSummary,
+  actionLabel = 'this action'
+) {
+  const message =
+    access.state === 'PENDING_APPROVAL'
+      ? `Access locked: Your Artist Profile is awaiting Super Admin approval. You cannot perform ${actionLabel} until approved.`
+      : access.state === 'REJECTED'
+        ? `Access locked: Your Artist Profile was rejected (${access.rejectionReason || 'Updates required'}). Please correct and resubmit your profile to unlock ${actionLabel}.`
+        : `Access locked: Please complete and submit your Artist Profile for Super Admin approval before you can perform ${actionLabel}.`;
+
+  return c.json(
+    {
+      error: message,
+      code: access.state,
+      accessState: access.state,
+      redirectTo: access.redirectTo,
+      artistAccess: access
+    },
+    403
+  );
+}
+
+export const requireApprovedArtist: MiddlewareHandler<AppHonoEnv> = async (c, next) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) {
+    return c.json({ error: 'Authentication required. Please log in.' }, 401);
+  }
+  const access = await getArtistAccessForUser(c, user);
+  if (!access.isApproved) {
+    return buildApprovalBlockedResponse(c, access, 'restricted dashboard actions');
   }
   await next();
 };
