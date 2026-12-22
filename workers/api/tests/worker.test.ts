@@ -19,6 +19,7 @@ function createMockPgDriver(): SqlDriver {
   const webhookEvents = new Map<string, Record<string, any>>();
   const notifications = new Map<string, Record<string, any>>();
   const auditLogs: Array<Record<string, any>> = [];
+  const pricingAuditLogs: Array<Record<string, any>> = [];
   const platformSettings = new Map<string, any>();
   const uploadedFiles = new Map<string, Record<string, any>>();
   const artistProfileSubmissions = new Map<string, Record<string, any>>();
@@ -298,7 +299,17 @@ function createMockPgDriver(): SqlDriver {
           paid_at: params[17],
           is_test_mode: Boolean(params[18]),
           refunded_at: params[19],
-          refund_reason: params[20]
+          refund_reason: params[20],
+          gateway: params[21] || (String(params[9] || 'INR').toUpperCase() === 'USD' ? 'PAYPAL' : 'RAZORPAY'),
+          artist_country: params[22] || null,
+          expected_amount: params[23] !== undefined && params[23] !== null ? Number(params[23]) : Number(params[7]),
+          verified_amount: params[24] !== undefined && params[24] !== null ? Number(params[24]) : null,
+          verified_currency: params[25] || null,
+          verified_at: params[26] || null,
+          gateway_order_id: params[27] || params[0],
+          dispute_status: params[28] || null,
+          dispute_reason: params[29] || null,
+          disputed_at: params[30] || null
         });
         return ok([], 1);
       }
@@ -321,8 +332,28 @@ function createMockPgDriver(): SqlDriver {
       if (sqlLower.startsWith('insert into razorpay_webhook_events')) {
         const eventId = String(params[0]);
         if (webhookEvents.has(eventId)) return ok([], 0);
-        webhookEvents.set(eventId, { event_id: eventId, event_type: params[1] });
+        webhookEvents.set(eventId, { event_id: eventId, event_type: params[1], gateway: params[2] || 'RAZORPAY' });
         return ok([{ event_id: eventId } as T], 1);
+      }
+      if (sqlLower.startsWith('insert into pricing_audit_logs')) {
+        pricingAuditLogs.unshift({
+          id: params[0],
+          admin_id: params[1],
+          admin_email: params[2],
+          region: params[3],
+          plan_id: params[4],
+          currency: params[5],
+          previous_price: params[6],
+          new_price: params[7],
+          previous_enabled: params[8],
+          new_enabled: params[9],
+          reason: params[10],
+          created_at: params[11] || new Date().toISOString()
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from pricing_audit_logs order by created_at desc')) {
+        return ok(pricingAuditLogs.slice(0, Number(params[0] || 100)) as T[]);
       }
 
       // NOTIFICATIONS
@@ -873,6 +904,64 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
           currency: reqBody.currency || 'INR',
           status: 'created'
         }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.includes('api-m.sandbox.paypal.com/v1/oauth2/token') || url.includes('api-m.paypal.com/v1/oauth2/token')) {
+      return new Response(
+        JSON.stringify({ access_token: 'pp_mock_access_token_123', token_type: 'Bearer', expires_in: 3600 }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.endsWith('/v2/checkout/orders') && init?.method === 'POST') {
+      const reqBody = init?.body ? JSON.parse(String(init.body)) : {};
+      const pu = reqBody.purchase_units?.[0] || {};
+      const orderId = 'PP_ORDER_' + Math.random().toString(36).slice(2, 10).toUpperCase();
+      return new Response(
+        JSON.stringify({
+          id: orderId,
+          status: 'CREATED',
+          purchase_units: [pu],
+          links: [{ rel: 'approve', href: `https://www.sandbox.paypal.com/checkoutnow?token=${orderId}` }]
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.match(/\/v2\/checkout\/orders\/[^/]+\/capture$/)) {
+      const orderId = url.split('/v2/checkout/orders/')[1].split('/capture')[0];
+      const forcePending = orderId.includes('PENDING');
+      const forceWrongAmount = orderId.includes('TAMPER');
+      const amountVal = forceWrongAmount ? '0.01' : url.includes('399') ? '3.99' : '15.99';
+      return new Response(
+        JSON.stringify({
+          id: orderId,
+          status: forcePending ? 'PENDING' : 'COMPLETED',
+          purchase_units: [
+            {
+              payments: {
+                captures: [
+                  {
+                    id: 'CAP_' + orderId,
+                    status: forcePending ? 'PENDING' : 'COMPLETED',
+                    amount: { currency_code: 'USD', value: amountVal }
+                  }
+                ]
+              }
+            }
+          ]
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (url.endsWith('/v1/notifications/verify-webhook-signature')) {
+      const reqBody = init?.body ? JSON.parse(String(init.body)) : {};
+      const valid = reqBody.transmission_sig === 'valid-paypal-sig';
+      return new Response(
+        JSON.stringify({ verification_status: valid ? 'SUCCESS' : 'FAILURE' }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }
       );
     }
@@ -2824,6 +2913,381 @@ describe('Rudraatma Music Distribution Cloudflare Workers API', () => {
       body: JSON.stringify({ title: 'Approved Debut Draft', saveAsDraft: true })
     });
     expect(allowedDraftRelease.status).toBe(200);
+  });
+
+  // =========================================================================
+  // GLOBAL PRICING, ARTIST APPROVAL, RAZORPAY (INR) & PAYPAL (USD) — 25 SCENARIOS
+  // =========================================================================
+  it('enforces all 25 global pricing, approval gate, Razorpay INR, PayPal USD, webhook, refund, dispute, expiry, renewal, and audit log scenarios', async () => {
+    const ppEnv: WorkerEnv = {
+      ...env,
+      PAYPAL_CLIENT_ID: 'pp_sandbox_client_id',
+      PAYPAL_CLIENT_SECRET: 'pp_sandbox_client_secret',
+      PAYPAL_WEBHOOK_ID: 'WH_PAYPAL_SANDBOX_1',
+      PAYPAL_ENV: 'sandbox'
+    };
+    const saToken = await loginSuperAdmin(ppEnv);
+    const saHeaders = { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' };
+
+    const completeProfileBase = (email: string, country: string, stateRegion: string) => ({
+      legalName: country === 'India' ? 'Rohan Verma' : 'Elena Brooks',
+      displayName: country === 'India' ? 'Rohan Beats' : 'Elena Sound',
+      artistType: 'Individual Artist',
+      country,
+      stateRegion,
+      city: country === 'India' ? 'Mumbai' : 'Austin',
+      contactEmail: email,
+      phoneNumber: country === 'India' ? '+91 9988776655' : '+1 512 555 0199',
+      musicGenre: 'Electronic',
+      biography: 'Original independent recording artist publishing globally.',
+      profileImageUrl: '/api/media/artist_portrait.png'
+    });
+
+    const registerArtistWithCountry = async (email: string, country: string) => {
+      const reg = await req(workerA, '/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.55' },
+        body: JSON.stringify({ fullName: country === 'India' ? 'Rohan Verma' : 'Elena Brooks', email, country, password: 'Password123' })
+      }, ppEnv);
+      expect(reg.status).toBe(200);
+      const otp = capturedEmails[capturedEmails.length - 1]?.otp;
+      const ver = await req(workerB, '/api/auth/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.56' },
+        body: JSON.stringify({ email, otp })
+      }, ppEnv);
+      expect(ver.status).toBe(200);
+      const body = (await ver.json()) as any;
+      return { token: body.token as string, user: body.user };
+    };
+
+    const approveProfile = async (token: string, userId: string, email: string, country: string) => {
+      const sub = await req(workerA, '/api/artist-profile/submit', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(completeProfileBase(email, country, country === 'India' ? 'Maharashtra' : 'Texas'))
+      }, ppEnv);
+      expect(sub.status).toBe(200);
+      const rev = await req(workerB, `/api/super-admin/artist-profiles/${userId}/review`, {
+        method: 'POST',
+        headers: saHeaders,
+        body: JSON.stringify({ decision: 'approve', notes: 'Verified' })
+      }, ppEnv);
+      expect(rev.status).toBe(200);
+    };
+
+    // Scenario 1–6: Exact Indian INR and International USD pricing + approval gates
+    const publicPlansRes = await req(workerA, '/api/plans', {}, ppEnv);
+    expect(publicPlansRes.status).toBe(200);
+    const pubPlans = (await publicPlansRes.json()) as any;
+    const inrMap = Object.fromEntries((pubPlans.indianPlans as any[]).map((p: any) => [p.id, p.priceINR]));
+    expect(inrMap).toEqual({
+      'single-track': 20,
+      'ep-album': 50,
+      'starter-monthly': 149,
+      'growth-monthly': 200,
+      'unlimited-monthly': 300,
+      'starter-annual': 1688,
+      'growth-annual': 2300,
+      'unlimited-annual': 3500
+    });
+    const usdMap = Object.fromEntries((pubPlans.internationalPlans as any[]).map((p: any) => [p.id, p.priceUSD]));
+    expect(usdMap).toEqual({
+      'intl-one-time': 3.99,
+      'intl-basic-monthly': 7,
+      'intl-premium-monthly': 8.99,
+      'intl-premium-yearly': 15.99
+    });
+
+    // India & International artists: incomplete -> blocked, pending -> blocked, approved -> unlocked
+    const inArtist = await registerArtistWithCountry('india-gp@example.com', 'India');
+    const usArtist = await registerArtistWithCountry('us-gp@example.com', 'United States');
+
+    // Scenario 1: Incomplete Indian artist blocked from Razorpay
+    const inIncOrder = await req(workerA, '/api/razorpay/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${inArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'single-track' })
+    }, ppEnv);
+    expect(inIncOrder.status).toBe(403);
+    expect(((await inIncOrder.json()) as any).code).toBe('PROFILE_INCOMPLETE');
+
+    // Scenario 4: Incomplete International artist blocked from PayPal
+    const usIncOrder = await req(workerA, '/api/paypal/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${usArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'intl-one-time' })
+    }, ppEnv);
+    expect(usIncOrder.status).toBe(403);
+    expect(((await usIncOrder.json()) as any).code).toBe('PROFILE_INCOMPLETE');
+
+    // Submit both -> PENDING_APPROVAL blocked (Scenarios 2 & 5)
+    await req(workerA, '/api/artist-profile/submit', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${inArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(completeProfileBase('india-gp@example.com', 'India', 'Maharashtra'))
+    }, ppEnv);
+    await req(workerA, '/api/artist-profile/submit', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${usArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(completeProfileBase('us-gp@example.com', 'United States', 'Texas'))
+    }, ppEnv);
+
+    expect((await req(workerA, '/api/razorpay/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${inArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'single-track' })
+    }, ppEnv)).status).toBe(403);
+    expect((await req(workerA, '/api/paypal/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${usArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'intl-one-time' })
+    }, ppEnv)).status).toBe(403);
+
+    // Approve both (Scenarios 3 & 6)
+    await req(workerB, `/api/super-admin/artist-profiles/${inArtist.user.id}/review`, {
+      method: 'POST',
+      headers: saHeaders,
+      body: JSON.stringify({ decision: 'approve', notes: 'OK IN' })
+    }, ppEnv);
+    await req(workerB, `/api/super-admin/artist-profiles/${usArtist.user.id}/review`, {
+      method: 'POST',
+      headers: saHeaders,
+      body: JSON.stringify({ decision: 'approve', notes: 'OK US' })
+    }, ppEnv);
+
+    // Verify authoritative pricing context per artist
+    const inCtx = (await (await req(workerA, '/api/payments/context', { headers: { Authorization: `Bearer ${inArtist.token}` } }, ppEnv)).json()) as any;
+    expect(inCtx.pricingContext.region).toBe('INDIA');
+    expect(inCtx.pricingContext.currency).toBe('INR');
+    expect(inCtx.pricingContext.gateway).toBe('RAZORPAY');
+    expect(inCtx.accessState).toBe('APPROVED');
+
+    const usCtx = (await (await req(workerA, '/api/payments/context', { headers: { Authorization: `Bearer ${usArtist.token}` } }, ppEnv)).json()) as any;
+    expect(usCtx.pricingContext.region).toBe('INTERNATIONAL');
+    expect(usCtx.pricingContext.currency).toBe('USD');
+    expect(usCtx.pricingContext.gateway).toBe('PAYPAL');
+    expect(usCtx.accessState).toBe('APPROVED');
+    expect(usCtx.renewalDisclosure).toContain('manual renewal');
+
+    // Cross-gateway & manipulation checks (Scenarios 7–11)
+    const inTryingPayPal = await req(workerA, '/api/paypal/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${inArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'intl-one-time' })
+    }, ppEnv);
+    expect(inTryingPayPal.status).toBe(403);
+    expect(((await inTryingPayPal.json()) as any).code).toBe('WRONG_GATEWAY_FOR_COUNTRY');
+
+    const usTryingRazorpay = await req(workerA, '/api/razorpay/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${usArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'single-track' })
+    }, ppEnv);
+    expect(usTryingRazorpay.status).toBe(403);
+    expect(((await usTryingRazorpay.json()) as any).code).toBe('WRONG_GATEWAY_FOR_COUNTRY');
+
+    // Currency & amount tampering rejected
+    const badCurrencyRzp = await req(workerA, '/api/razorpay/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${inArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'single-track', currency: 'USD', country: 'United States' })
+    }, ppEnv);
+    expect(badCurrencyRzp.status).toBe(400);
+
+    const badAmountPp = await req(workerA, '/api/paypal/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${usArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'intl-premium-yearly', amount: 1.00 })
+    }, ppEnv);
+    expect(badAmountPp.status).toBe(400);
+
+    // PayPal config-pending check when credentials missing in production
+    const ppNoCreds = await req(workerA, '/api/paypal/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${usArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'intl-one-time' })
+    }, { ...env, PAYPAL_CLIENT_ID: '', PAYPAL_CLIENT_SECRET: '', PAYPAL_ENV: 'live' });
+    expect(ppNoCreds.status).toBe(503);
+    expect(((await ppNoCreds.json()) as any).code).toBe('PAYPAL_CONFIG_PENDING');
+
+    // Immediate rapid retry hits 3-second double-click protection (429)
+    const rapidRetry = await req(workerA, '/api/paypal/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${usArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'intl-premium-yearly' })
+    }, ppEnv);
+    expect(rapidRetry.status).toBe(429);
+    await mockSql.query(`DELETE FROM auth_rate_limits WHERE key = $1`, [`pp_click:${usArtist.user.id}`]);
+
+    // PayPal order creation, capture, failure, webhook verification, idempotency, refund & dispute (Scenarios 15–20)
+    const ppCreate = await req(workerA, '/api/paypal/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${usArtist.token}`, 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.71' },
+      body: JSON.stringify({ planId: 'intl-premium-yearly' })
+    }, ppEnv);
+    expect(ppCreate.status).toBe(200);
+    const ppCreateBody = (await ppCreate.json()) as any;
+    expect(ppCreateBody.amount).toBe(15.99);
+    expect(ppCreateBody.currency).toBe('USD');
+    expect(ppCreateBody.gateway).toBe('PAYPAL');
+
+    // Capture succeeds & activates manual-renewal subscription
+    const ppCapture = await req(workerB, '/api/paypal/capture-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${usArtist.token}`, 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.72' },
+      body: JSON.stringify({ orderId: ppCreateBody.orderId })
+    }, ppEnv);
+    expect(ppCapture.status).toBe(200);
+    const ppCapBody = (await ppCapture.json()) as any;
+    expect(ppCapBody.success).toBe(true);
+    expect(ppCapBody.subscription.currency).toBe('USD');
+    expect(ppCapBody.subscription.gateway).toBe('PAYPAL');
+    expect(ppCapBody.subscription.manualRenewalRequired).toBe(true);
+    expect(ppCapBody.subscription.autoRenew).toBe(false);
+
+    // Invalid PayPal webhook signature rejected
+    const badPpWh = await req(workerA, '/api/paypal/webhook', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'paypal-transmission-id': 'tx-bad-1',
+        'paypal-transmission-time': new Date().toISOString(),
+        'paypal-cert-url': 'https://api.sandbox.paypal.com/cert',
+        'paypal-auth-algo': 'SHA256withRSA',
+        'paypal-transmission-sig': 'invalid-sig'
+      },
+      body: JSON.stringify({ id: 'EVT_PP_BAD', event_type: 'PAYMENT.CAPTURE.COMPLETED', resource: { supplementary_data: { related_ids: { order_id: ppCreateBody.orderId } } } })
+    }, ppEnv);
+    expect(badPpWh.status).toBe(400);
+
+    // Valid PayPal dispute webhook marks order disputed + idempotent duplicate ignored
+    const disputePayload = JSON.stringify({
+      id: 'EVT_PP_DISPUTE_1',
+      event_type: 'CUSTOMER.DISPUTE.CREATED',
+      resource: {
+        reason: 'MERCHANDISE_OR_SERVICE_NOT_RECEIVED',
+        disputed_transactions: [{ seller_transaction_id: ppCapBody.order.paymentId }]
+      }
+    });
+    const ppWhHeaders = {
+      'Content-Type': 'application/json',
+      'paypal-transmission-id': 'tx-ok-1',
+      'paypal-transmission-time': new Date().toISOString(),
+      'paypal-cert-url': 'https://api.sandbox.paypal.com/cert',
+      'paypal-auth-algo': 'SHA256withRSA',
+      'paypal-transmission-sig': 'valid-paypal-sig'
+    };
+    const ppWh1 = await req(workerA, '/api/paypal/webhook', { method: 'POST', headers: ppWhHeaders, body: disputePayload }, ppEnv);
+    expect(ppWh1.status).toBe(200);
+    const ppWh2 = await req(workerB, '/api/paypal/webhook', { method: 'POST', headers: ppWhHeaders, body: disputePayload }, ppEnv);
+    expect(ppWh2.status).toBe(200);
+    expect(((await ppWh2.json()) as any).status).toBe('already_processed');
+
+    // Artist payment history isolation: US artist sees only own USD order
+    const usHistory = (await (await req(workerA, '/api/dashboard/payments', { headers: { Authorization: `Bearer ${usArtist.token}` } }, ppEnv)).json()) as any;
+    expect(usHistory.payments.length).toBe(1);
+    expect(usHistory.payments[0].orderId).toBe(ppCreateBody.orderId);
+    expect(usHistory.payments[0].currency).toBe('USD');
+
+    // Razorpay India flow + invalid/duplicate webhook + refund
+    await mockSql.query(`DELETE FROM auth_rate_limits WHERE key = $1`, [`rzp_click:${inArtist.user.id}`]);
+    const rzpOrderRes = await req(workerA, '/api/razorpay/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${inArtist.token}`, 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.73' },
+      body: JSON.stringify({ planId: 'single-track', autoRenewConsent: false })
+    }, ppEnv);
+    expect(rzpOrderRes.status).toBe(200);
+    const rzpOrder = (await rzpOrderRes.json()) as any;
+    expect(rzpOrder.amount).toBe(20);
+    expect(rzpOrder.currency).toBe('INR');
+    expect(rzpOrder.gateway).toBe('RAZORPAY');
+
+    const rzpSig = await hmacSha256Hex(ppEnv.RAZORPAY_KEY_SECRET!, `${rzpOrder.orderId}|pay_in_001`);
+    const rzpVer = await req(workerB, '/api/razorpay/verify-payment', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${inArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        orderId: rzpOrder.orderId,
+        paymentId: 'pay_in_001',
+        signature: rzpSig,
+        planId: 'single-track'
+      })
+    }, ppEnv);
+    expect(rzpVer.status).toBe(200);
+
+    // Invalid Razorpay webhook rejected
+    const badRzpWh = await req(workerA, '/api/razorpay/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-razorpay-signature': 'wrong' },
+      body: JSON.stringify({ event: 'payment.captured', payload: {} })
+    }, ppEnv);
+    expect(badRzpWh.status).toBe(400);
+
+    // Super Admin payments ledger separates INR and USD revenues
+    const saPay = (await (await req(workerA, '/api/super-admin/payments?includeTest=true', { headers: saHeaders }, ppEnv)).json()) as any;
+    expect(saPay.summary.totalRevenueINR).toBe(20);
+    expect(saPay.summary.totalRevenueUSD).toBe(15.99);
+
+    // Super Admin refund on paid order updates revenue and logs audit
+    const refundRes = await req(workerA, `/api/super-admin/payments/${rzpOrder.orderId}/refund`, {
+      method: 'POST',
+      headers: saHeaders,
+      body: JSON.stringify({ reason: 'Customer duplicate request' })
+    }, ppEnv);
+    expect(refundRes.status).toBe(200);
+
+    // Super Admin pricing edit writes to pricing_audit_logs (Scenario 25)
+    const pricingUpdate = await req(workerA, '/api/super-admin/settings', {
+      method: 'PUT',
+      headers: saHeaders,
+      body: JSON.stringify({ planUpdates: [{ id: 'single-track', priceINR: 25, enabled: true }] })
+    }, ppEnv);
+    expect(pricingUpdate.status).toBe(200);
+    const saPricing = (await (await req(workerA, '/api/super-admin/pricing', { headers: saHeaders }, ppEnv)).json()) as any;
+    expect(saPricing.pricingAuditLogs.length).toBeGreaterThanOrEqual(1);
+    expect(saPricing.pricingAuditLogs[0].planId).toBe('single-track');
+    expect(saPricing.pricingAuditLogs[0].previousPrice).toBe(20);
+    expect(saPricing.pricingAuditLogs[0].newPrice).toBe(25);
+    expect(saPricing.internationalPlans.some((p: any) => p.id === 'intl-premium-yearly' && p.priceUSD === 15.99)).toBe(true);
+
+    // Country change after approval resets artist to PENDING_APPROVAL and locks payments (Scenario 24 / security rule)
+    const countryChangeRes = await req(workerA, '/api/artist-profile/draft', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${inArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ country: 'United Kingdom' })
+    }, ppEnv);
+    expect(countryChangeRes.status).toBe(200);
+    expect(((await countryChangeRes.json()) as any).accessState).toBe('PENDING_APPROVAL');
+    const lockedAfterCountryChange = await req(workerA, '/api/paypal/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${inArtist.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'intl-one-time' })
+    }, ppEnv);
+    expect(lockedAfterCountryChange.status).toBe(403);
+    expect(((await lockedAfterCountryChange.json()) as any).code).toBe('PENDING_APPROVAL');
+
+    // Subscription expiry check & email notice (Scenarios 21–22)
+    const reApprove = await req(workerB, `/api/super-admin/artist-profiles/${inArtist.user.id}/review`, {
+      method: 'POST',
+      headers: saHeaders,
+      body: JSON.stringify({ decision: 'approve', notes: 'Country change verified' })
+    }, ppEnv);
+    expect(reApprove.status).toBe(200);
+    const pastIso = new Date(Date.now() - 86_400_000 * 2).toISOString();
+    const dashRow = await mockSql.query(`SELECT data FROM user_dashboards WHERE user_id = $1`, [usArtist.user.id]);
+    const expiredDash = {
+      ...(dashRow.rows[0]?.data || {}),
+      subscription: {
+        ...(dashRow.rows[0]?.data?.subscription || {}),
+        status: 'active',
+        expiresAt: pastIso
+      }
+    };
+    await mockSql.query(`INSERT INTO user_dashboards (user_id, data, updated_at) VALUES ($1, $2::jsonb, NOW())`, [usArtist.user.id, JSON.stringify(expiredDash)]);
+    const dashAfterExpiry = (await (await req(workerA, '/api/dashboard/data', { headers: { Authorization: `Bearer ${usArtist.token}` } }, ppEnv)).json()) as any;
+    expect(dashAfterExpiry.dashboard.subscription.status).toBe('expired');
+    expect(capturedEmails.some((e) => e.purpose === 'subscription_expired')).toBe(true);
   });
 });
 

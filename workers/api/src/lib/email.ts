@@ -459,7 +459,21 @@ export async function sendArtistNotificationEmail(
     subject: string;
     title: string;
     body: string;
-    purpose: 'profile_approved' | 'profile_rejected' | 'profile_changes_requested' | 'promo_activated' | 'payout_update';
+    purpose:
+      | 'profile_submitted'
+      | 'profile_resubmitted'
+      | 'profile_approved'
+      | 'profile_rejected'
+      | 'profile_changes_requested'
+      | 'promo_activated'
+      | 'payout_update'
+      | 'payment_successful'
+      | 'payment_failed'
+      | 'subscription_activated'
+      | 'subscription_renewed'
+      | 'subscription_expiring'
+      | 'subscription_expired'
+      | 'refund_processed';
   },
   fetcher: typeof fetch = fetch
 ): Promise<AppsScriptEmailResult> {

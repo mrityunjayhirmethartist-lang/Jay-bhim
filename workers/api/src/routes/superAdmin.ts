@@ -60,19 +60,28 @@ import {
   dbSaveOtp,
   dbSavePayoutRequest,
   dbSavePlatformSetting,
+  dbSavePricingAuditLog,
   dbSaveReviewHistory,
   dbSaveSession,
   dbSaveVerifiedRoyaltyStatement,
+  dbListPricingAuditLogs,
   dbUpsertUser,
   dbGetLedgerEntries,
   resolveDatabaseUrl
 } from '../db/neon';
 import {
+  buildCombinedPlanCatalog,
+  buildInternationalPlanCatalog,
   buildPlanCatalog,
   computeArtistProfileCompletion,
   createEmptyDashboard,
+  formatMoney,
+  isIndiaCountry,
+  resolvePaymentGateway,
+  resolvePricingRegion,
   sanitizeUserForClient
 } from '../lib/catalog';
+import { getPayPalSafeDiagnostics } from './payments';
 import {
   hashPassword,
   randomHex,
@@ -2130,43 +2139,101 @@ superAdminRoutes.post('/api/super-admin/releases/:id/review', requireSuperAdmin,
 
 superAdminRoutes.get('/api/super-admin/payments', requireSuperAdmin, async (c) => {
   const includeTest = c.req.query('includeTest') === 'true';
-  const snapshot = await loadLiveSnapshot(c.get('sql'), { includeTest });
+  const regionFilter = String(c.req.query('region') || '').trim().toUpperCase();
+  const gatewayFilter = String(c.req.query('gateway') || '').trim().toUpperCase();
+  const statusFilter = String(c.req.query('status') || '').trim().toLowerCase();
+  const sql = c.get('sql');
+  const snapshot = await loadLiveSnapshot(sql, { includeTest });
+  const userMap = new Map(snapshot.users.map((u: any) => [u.id, u]));
 
-  const orders = snapshot.orders
-    .map((o) => ({
-      orderId: o.orderId,
-      userId: o.userId,
-      userEmail: o.userEmail,
-      userName: o.userName,
-      planId: o.planId,
-      planName: o.planName,
-      planType: o.planType,
-      amount: o.amount,
-      currency: o.currency,
-      status: o.status,
-      paymentId: o.paymentId || '',
-      failureReason: o.failureReason || '',
-      createdAt: o.createdAt,
-      paidAt: o.paidAt || '',
-      refundedAt: o.refundedAt || '',
-      refundReason: o.refundReason || '',
-      isTestMode: Boolean(o.isTestMode || o.isTestRecord)
-    }))
+  const allOrders = snapshot.orders
+    .map((o) => {
+      const owner = userMap.get(o.userId);
+      const dash = snapshot.dashboards.get(o.userId);
+      const artistCountry = String(o.artistCountry || owner?.artistProfile?.country || owner?.country || '').trim() || 'Unknown';
+      const currency = String(o.currency || (o.gateway === 'PAYPAL' ? 'USD' : 'INR')).toUpperCase();
+      const gateway = o.gateway || (currency === 'USD' ? 'PAYPAL' : 'RAZORPAY');
+      const region = isIndiaCountry(artistCountry) && gateway !== 'PAYPAL' ? 'INDIA' : currency === 'USD' || gateway === 'PAYPAL' ? 'INTERNATIONAL' : 'INDIA';
+      const linkedSub = dash?.subscription?.orderId === o.orderId ? dash.subscription : undefined;
+
+      return {
+        orderId: o.orderId,
+        userId: o.userId,
+        userEmail: o.userEmail,
+        userName: o.userName,
+        artistCountry,
+        region,
+        artistApprovalStatus: normalizeProfileStatus(owner?.artistProfileStatus),
+        planId: o.planId,
+        planName: o.planName,
+        planType: o.planType,
+        amount: o.verifiedAmount ?? o.expectedAmount ?? o.amount,
+        expectedAmount: o.expectedAmount ?? o.amount,
+        verifiedAmount: o.verifiedAmount ?? null,
+        currency,
+        gateway,
+        status: o.status,
+        paymentId: o.paymentId || '',
+        failureReason: o.failureReason || '',
+        disputeStatus: o.disputeStatus || '',
+        disputeReason: o.disputeReason || '',
+        disputedAt: o.disputedAt || '',
+        createdAt: o.createdAt,
+        paidAt: o.paidAt || '',
+        verifiedAt: o.verifiedAt || '',
+        refundedAt: o.refundedAt || '',
+        refundReason: o.refundReason || '',
+        subscriptionStart: linkedSub?.startedAt || '',
+        subscriptionExpiry: linkedSub?.expiresAt || '',
+        subscriptionStatus: linkedSub?.status || '',
+        isTestMode: Boolean(o.isTestMode || o.isTestRecord)
+      };
+    })
+    .filter((o) => {
+      if (regionFilter && regionFilter !== 'ALL' && o.region !== regionFilter) return false;
+      if (gatewayFilter && gatewayFilter !== 'ALL' && o.gateway !== gatewayFilter) return false;
+      if (statusFilter && statusFilter !== 'all') {
+        if (statusFilter === 'pending' && o.status !== 'created' && o.status !== 'pending') return false;
+        if (statusFilter === 'failed' && o.status !== 'failed' && o.status !== 'cancelled') return false;
+        if (statusFilter !== 'pending' && statusFilter !== 'failed' && o.status !== statusFilter) return false;
+      }
+      return true;
+    })
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
-  const paidOrders = orders.filter((o) => o.status === 'paid');
-  const totalRevenue = paidOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
+  const paidOrders = allOrders.filter((o) => o.status === 'paid');
+  const totalRevenueINR = paidOrders
+    .filter((o) => o.currency === 'INR')
+    .reduce((s, o) => s + Number(o.amount || 0), 0);
+  const totalRevenueUSD = Math.round(
+    paidOrders
+      .filter((o) => o.currency === 'USD')
+      .reduce((s, o) => s + Number(o.amount || 0), 0) * 100
+  ) / 100;
 
   return c.json({
-    orders,
+    orders: allOrders,
     subscriptions: snapshot.subscriptions,
     summary: {
-      totalOrders: orders.length,
+      totalOrders: allOrders.length,
       paidOrders: paidOrders.length,
-      pendingOrders: orders.filter((o) => o.status === 'created').length,
-      failedOrders: orders.filter((o) => o.status === 'failed' || o.status === 'cancelled').length,
-      refundedOrders: orders.filter((o) => o.status === 'refunded').length,
-      totalRevenue
+      pendingOrders: allOrders.filter((o) => o.status === 'created' || o.status === 'pending').length,
+      failedOrders: allOrders.filter((o) => o.status === 'failed' || o.status === 'cancelled').length,
+      refundedOrders: allOrders.filter((o) => o.status === 'refunded').length,
+      disputedOrders: allOrders.filter((o) => o.status === 'disputed' || o.disputeStatus === 'OPEN').length,
+      razorpayOrders: allOrders.filter((o) => o.gateway === 'RAZORPAY').length,
+      paypalOrders: allOrders.filter((o) => o.gateway === 'PAYPAL').length,
+      totalRevenue: totalRevenueINR,
+      totalRevenueINR,
+      totalRevenueUSD
+    },
+    gateways: {
+      razorpay: {
+        configured: Boolean(c.env.RAZORPAY_KEY_ID?.trim() && c.env.RAZORPAY_KEY_SECRET?.trim()),
+        webhookConfigured: Boolean(c.env.RAZORPAY_WEBHOOK_SECRET?.trim()),
+        mode: c.env.RAZORPAY_KEY_ID?.startsWith('rzp_live_') ? 'live' : 'test'
+      },
+      paypal: getPayPalSafeDiagnostics(c.env)
     },
     _integrity: {
       dataSource: snapshot.dataSource,
@@ -2182,12 +2249,15 @@ superAdminRoutes.post('/api/super-admin/payments/:orderId/refund', requireSuperA
   const sql = c.get('sql');
   const order = await dbGetOrderById(sql, c.req.param('orderId'));
   if (!order) return c.json({ error: 'Payment order not found.' }, 404);
-  if (order.status !== 'paid') {
-    return c.json({ error: 'Only paid orders can be marked for refund.' }, 400);
+  if (order.status !== 'paid' && order.status !== 'disputed') {
+    return c.json({ error: 'Only paid or disputed orders can be marked for refund.' }, 400);
   }
 
   const { reason, revokeSubscription } = await parseJsonBody<{ reason?: string; revokeSubscription?: boolean }>(c);
   const cleanReason = String(reason || 'Refunded by Super Admin').trim();
+  const cur = String(order.currency || (order.gateway === 'PAYPAL' ? 'USD' : 'INR')).toUpperCase();
+  const formattedAmt = formatMoney(order.amount, cur);
+
   order.status = 'refunded';
   order.refundedAt = new Date().toISOString();
   order.refundReason = cleanReason;
@@ -2201,7 +2271,7 @@ superAdminRoutes.post('/api/super-admin/payments/:orderId/refund', requireSuperA
       id: 'tx-ref-' + Date.now().toString().slice(-6),
       type: 'Refund',
       amount: order.amount,
-      description: `Refund for ${order.planName} (${order.orderId})`,
+      description: `Refund (${cur}) for ${order.planName} (${order.orderId})`,
       status: 'Completed',
       reference: order.paymentId || order.orderId,
       date: new Date().toISOString().split('T')[0]
@@ -2209,8 +2279,22 @@ superAdminRoutes.post('/api/super-admin/payments/:orderId/refund', requireSuperA
     if (revokeSubscription && dash.subscription?.orderId === order.orderId) {
       dash.subscription.status = 'revoked';
       dash.subscription.autoRenew = false;
+      dash.subscription.revocationReason = cleanReason;
     }
     await dbSaveDashboard(sql, owner.id, dash);
+
+    await sendArtistNotificationEmail(
+      c.env,
+      sql,
+      {
+        email: owner.email,
+        subject: `RUDRAATMAA Refund Processed: ${order.planName} (${formattedAmt})`,
+        title: 'Refund Processed',
+        body: `Your refund of ${formattedAmt} (${cur}) for order ${order.orderId} has been marked as processed.\nReason: ${cleanReason}`,
+        purpose: 'refund_processed'
+      },
+      c.get('fetcher')
+    ).catch(() => {});
   }
 
   await dbSaveAuditLog(sql, {
@@ -2220,11 +2304,39 @@ superAdminRoutes.post('/api/super-admin/payments/:orderId/refund', requireSuperA
     action: 'PAYMENT_REFUNDED',
     entityType: 'payment',
     entityId: order.orderId,
-    details: `Marked order ${order.orderId} (₹${order.amount}) for ${order.userEmail} as refunded. Reason: ${cleanReason}`,
+    details: `Marked order ${order.orderId} (${formattedAmt} ${cur}) for ${order.userEmail} as refunded. Reason: ${cleanReason}`,
     timestamp: new Date().toISOString()
   });
 
   return c.json({ success: true, order });
+});
+
+// ==================== GLOBAL PRICING MANAGEMENT & AUDIT LOGS ====================
+
+superAdminRoutes.get('/api/super-admin/pricing', requireSuperAdmin, async (c) => {
+  const sql = c.get('sql');
+  const [overrides, auditLogs] = await Promise.all([
+    dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides'),
+    dbListPricingAuditLogs(sql, 100)
+  ]);
+
+  const indianPlans = Object.values(buildPlanCatalog(overrides || undefined));
+  const internationalPlans = Object.values(buildInternationalPlanCatalog(overrides || undefined));
+
+  return c.json({
+    success: true,
+    indianPlans,
+    internationalPlans,
+    pricingAuditLogs: auditLogs,
+    gateways: {
+      razorpay: {
+        configured: Boolean(c.env.RAZORPAY_KEY_ID?.trim() && c.env.RAZORPAY_KEY_SECRET?.trim()),
+        webhookConfigured: Boolean(c.env.RAZORPAY_WEBHOOK_SECRET?.trim()),
+        mode: c.env.RAZORPAY_KEY_ID?.startsWith('rzp_live_') ? 'live' : 'test'
+      },
+      paypal: getPayPalSafeDiagnostics(c.env)
+    }
+  });
 });
 
 // ==================== 6. SUPPORT & COMMUNICATION ====================
@@ -2521,11 +2633,13 @@ superAdminRoutes.get('/api/super-admin/settings', requireSuperAdmin, async (c) =
   return c.json({
     settings: { ...safeSettings, twoFactorConfigured },
     plans: Object.values(buildPlanCatalog(overrides || undefined)),
+    internationalPlans: Object.values(buildInternationalPlanCatalog(overrides || undefined)),
     emailConfig: getSafeEmailDiagnostics(c.env),
     gatewayConfig: {
       razorpayConfigured: Boolean(c.env.RAZORPAY_KEY_ID?.trim() && c.env.RAZORPAY_KEY_SECRET?.trim()),
       webhookConfigured: Boolean(c.env.RAZORPAY_WEBHOOK_SECRET?.trim()),
-      mode: c.env.RAZORPAY_KEY_ID?.startsWith('rzp_live_') ? 'live' : 'test'
+      mode: c.env.RAZORPAY_KEY_ID?.startsWith('rzp_live_') ? 'live' : 'test',
+      paypal: getPayPalSafeDiagnostics(c.env)
     }
   });
 });
@@ -2548,10 +2662,56 @@ superAdminRoutes.put('/api/super-admin/settings', requireSuperAdmin, async (c) =
 
   await dbSavePlatformSetting(sql, 'platform_settings', updated);
 
-  if (body.planOverrides && typeof body.planOverrides === 'object') {
+  const normalizedOverrides: Record<string, any> =
+    body.planOverrides && typeof body.planOverrides === 'object' ? { ...body.planOverrides } : {};
+  if (Array.isArray(body.planUpdates)) {
+    for (const item of body.planUpdates) {
+      if (item && typeof item.id === 'string' && item.id.trim()) {
+        const entry: Record<string, any> = { ...(normalizedOverrides[item.id] || {}) };
+        if (typeof item.priceINR === 'number' && Number.isFinite(item.priceINR) && item.priceINR >= 0) entry.priceINR = item.priceINR;
+        if (typeof item.priceUSD === 'number' && Number.isFinite(item.priceUSD) && item.priceUSD >= 0) entry.priceUSD = item.priceUSD;
+        if (typeof item.enabled === 'boolean') entry.enabled = item.enabled;
+        if (typeof item.validityDays === 'number' && Number.isFinite(item.validityDays) && item.validityDays > 0) entry.validityDays = item.validityDays;
+        if (typeof item.name === 'string' && item.name.trim()) entry.name = item.name.trim();
+        normalizedOverrides[item.id] = entry;
+      }
+    }
+  }
+
+  if (Object.keys(normalizedOverrides).length > 0) {
     const existingOverrides = (await dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides')) || {};
-    const mergedOverrides = mergeDeep(existingOverrides, body.planOverrides);
+    const beforeCatalog = buildCombinedPlanCatalog(existingOverrides);
+    const mergedOverrides = mergeDeep(existingOverrides, normalizedOverrides);
     await dbSavePlatformSetting(sql, 'plan_catalog_overrides', mergedOverrides);
+
+    // Log every administrative pricing change immutably with admin ID & timestamp
+    const nowIso = new Date().toISOString();
+    for (const [planId, ov] of Object.entries(normalizedOverrides)) {
+      const prev = beforeCatalog[planId];
+      if (!prev || !ov || typeof ov !== 'object') continue;
+      const isIntl = prev.region === 'INTERNATIONAL';
+      const prevPrice = isIntl ? Number(prev.priceUSD ?? 0) : Number(prev.priceINR ?? 0);
+      const nextPrice = isIntl
+        ? (typeof ov.priceUSD === 'number' ? ov.priceUSD : prevPrice)
+        : (typeof ov.priceINR === 'number' ? ov.priceINR : prevPrice);
+      const nextEnabled = typeof ov.enabled === 'boolean' ? ov.enabled : prev.enabled;
+      if (prevPrice !== nextPrice || prev.enabled !== nextEnabled) {
+        await dbSavePricingAuditLog(sql, {
+          id: `paud_${Date.now()}_${randomHex(3)}`,
+          adminId: admin.id,
+          adminEmail: admin.email,
+          region: isIntl ? 'INTERNATIONAL' : 'INDIA',
+          planId,
+          currency: isIntl ? 'USD' : 'INR',
+          previousPrice: prevPrice,
+          newPrice: nextPrice,
+          previousEnabled: prev.enabled,
+          newEnabled: nextEnabled,
+          reason: String(body.reason || 'Updated via Super Admin Settings'),
+          createdAt: nowIso
+        }).catch(() => {});
+      }
+    }
   }
 
   await dbSaveAuditLog(sql, {
@@ -2573,7 +2733,8 @@ superAdminRoutes.put('/api/super-admin/settings', requireSuperAdmin, async (c) =
   return c.json({
     success: true,
     settings: { ...safeUpdated, twoFactorConfigured },
-    plans: Object.values(buildPlanCatalog(overrides || undefined))
+    plans: Object.values(buildPlanCatalog(overrides || undefined)),
+    internationalPlans: Object.values(buildInternationalPlanCatalog(overrides || undefined))
   });
 });
 
@@ -2703,6 +2864,9 @@ async function executeArtistProfileDecision(params: {
 
   user.artistProfile = profileData as any;
   user.artistProfileStatus = newStatus as any;
+  if (newStatus === 'APPROVED' && typeof (profileData as any)?.country === 'string' && (profileData as any).country.trim()) {
+    user.country = (profileData as any).country.trim();
+  }
   await dbUpsertUser(sql, user);
 
   await dbSaveArtistProfileSubmission(sql, {
@@ -3801,11 +3965,14 @@ superAdminRoutes.get('/api/super-admin/artist-profiles', requireSuperAdmin, asyn
                   : 'Incomplete';
       const isResubmission = Boolean(profileData.isResubmission || Number(profileData.resubmissionCount || 0) > 0);
       const resubmissionCount = Number(profileData.resubmissionCount || 0);
+      const profileCountry = String(profileData.country || u.country || '').trim();
       return {
         userId: u.id,
         fullName: u.fullName,
         email: u.email,
-        country: u.country,
+        country: profileCountry || u.country,
+        region: resolvePricingRegion(profileCountry || u.country),
+        paymentGateway: resolvePaymentGateway(profileCountry || u.country),
         isActive: u.isActive,
         emailVerified: Boolean(u.isActive),
         accountStatus: u.accountStatus || 'active',

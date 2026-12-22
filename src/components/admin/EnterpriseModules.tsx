@@ -18,6 +18,7 @@ import {
   FileWarning
 } from 'lucide-react';
 import { apiUrl } from '../../utils/api';
+import { formatCurrencyAmount, INTERNATIONAL_PRICING_PLANS } from '../../data/pricingData';
 import type { AdminTab, OwnerApprovalProposalInput } from './adminTypes';
 import { OwnerApprovalsQueue } from './CommandCenterViews';
 import { InfrastructurePanel, PromotionalProgramPanel } from './OnboardingFinancePanels';
@@ -414,12 +415,31 @@ export const SubscriptionManagementPanel: React.FC<{
   const [manageTarget, setManageTarget] = useState<any | null>(null);
   const [manageAction, setManageAction] = useState<'activate' | 'upgrade' | 'downgrade' | 'cancel'>('activate');
   const [managePlanId, setManagePlanId] = useState<string>('');
+  const [intlPlans, setIntlPlans] = useState<any[]>(INTERNATIONAL_PRICING_PLANS);
+  const [gatewayDiag, setGatewayDiag] = useState<any>(null);
+  const [pricingAuditLogs, setPricingAuditLogs] = useState<any[]>([]);
 
   useEffect(() => {
     if (plans.length > 0 && !managePlanId) {
       setManagePlanId(plans[0].id);
     }
   }, [plans, managePlanId]);
+
+  useEffect(() => {
+    if (activeSubmenu !== 'plan-pricing' || !token) return;
+    fetch(apiUrl('/api/super-admin/pricing'), { headers: { Authorization: `Bearer ${token}` } })
+      .then(async r => {
+        if (!r.ok) return;
+        const d = await r.json().catch(() => ({}));
+        if (Array.isArray(d.internationalPlans) && d.internationalPlans.length > 0) {
+          setIntlPlans(d.internationalPlans);
+        }
+        if (d.gateways) setGatewayDiag(d.gateways);
+        if (Array.isArray(d.pricingAuditLogs)) setPricingAuditLogs(d.pricingAuditLogs);
+        else if (Array.isArray(d.auditLogs)) setPricingAuditLogs(d.auditLogs);
+      })
+      .catch(() => {});
+  }, [activeSubmenu, token]);
 
   if (activeSubmenu === 'promotional-program') {
     return (
@@ -464,94 +484,211 @@ export const SubscriptionManagementPanel: React.FC<{
 
       {/* Plan Configuration & Pricing Editor */}
       {activeSubmenu === 'plan-pricing' ? (
-        <div className="rounded-2xl bg-[#111319] border border-white/[0.08] p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3.5">
-            <div>
-              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                <Crown className="w-4 h-4 text-[#d4af37]" /> Subscription Plan Catalog & Pricing (INR)
-              </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Changes persist to PostgreSQL and update checkout & pricing pages upon Owner Approval.
-              </p>
+        <div className="space-y-6">
+          {/* Gateway Readiness Status */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-xs">
+            <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] flex items-center justify-between gap-3">
+              <div>
+                <p className="font-semibold text-white">Razorpay (India · INR)</p>
+                <p className="text-slate-400 mt-0.5">
+                  Mode: {gatewayDiag?.razorpay?.mode || 'configured check'}
+                </p>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-lg font-medium ${
+                  gatewayDiag?.razorpay?.configured
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-amber-500/15 text-amber-300'
+                }`}
+              >
+                {gatewayDiag?.razorpay?.configured ? 'Ready' : 'Keys Pending'}
+              </span>
             </div>
-            <button
-              onClick={() =>
-                onProposeOwnerApproval({
-                  actionType: 'SETTINGS_UPDATE',
-                  targetType: 'plans',
-                  targetId: 'plan_catalog',
-                  title: 'Update Subscription Plan Pricing & Status',
-                  explanation: 'Updates plan prices, validity days, and availability flags across storefront & Razorpay checkout.',
-                  consequences: 'New orders will be verified against updated server plan prices.',
-                  proposedChanges: {
-                    planUpdates: plans.map(p => ({
-                      id: p.id,
-                      priceINR: Number(p.priceINR),
-                      enabled: p.enabled !== false,
-                      validityDays: p.validityDays
-                    }))
-                  },
-                  payload: {
-                    planUpdates: plans.map(p => ({
-                      id: p.id,
-                      name: p.name,
-                      priceINR: Number(p.priceINR),
-                      enabled: p.enabled !== false,
-                      validityDays: p.validityDays ? Number(p.validityDays) : undefined
-                    }))
-                  }
-                })
-              }
-              className="h-10 px-4 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] font-semibold text-xs whitespace-nowrap"
-            >
-              Save Plan Catalog
-            </button>
+            <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] flex items-center justify-between gap-3">
+              <div>
+                <p className="font-semibold text-white">PayPal (International · USD)</p>
+                <p className="text-slate-400 mt-0.5">
+                  {gatewayDiag?.paypal?.status || gatewayDiag?.paypal?.statusLabel || 'configuration_pending'} · {gatewayDiag?.paypal?.mode || gatewayDiag?.paypal?.env || 'sandbox'}
+                </p>
+              </div>
+              <span
+                className={`px-2.5 py-1 rounded-lg font-medium ${
+                  gatewayDiag?.paypal?.isConfigured || gatewayDiag?.paypal?.configured
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-amber-500/15 text-amber-300'
+                }`}
+              >
+                {gatewayDiag?.paypal?.isConfigured || gatewayDiag?.paypal?.configured
+                  ? ((gatewayDiag?.paypal?.mode || gatewayDiag?.paypal?.env) === 'live' ? 'Live Ready' : 'Sandbox Ready')
+                  : 'Config Pending'}
+              </span>
+            </div>
           </div>
 
-          <div className="space-y-2.5">
-            {plans.map((p, idx) => (
-              <div
-                key={p.id}
-                className="p-4 rounded-xl bg-[#090a0e] border border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs"
+          {/* Indian INR Pricing Editor */}
+          <div className="rounded-2xl bg-[#111319] border border-white/[0.08] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3.5">
+              <div>
+                <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <Crown className="w-4 h-4 text-[#d4af37]" /> Indian Plan Catalog & Pricing (INR · Razorpay)
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Existing Indian prices remain untouched unless explicitly updated with Owner Approval. Every change is logged.
+                </p>
+              </div>
+              <button
+                onClick={() =>
+                  onProposeOwnerApproval({
+                    actionType: 'SETTINGS_UPDATE',
+                    targetType: 'plans',
+                    targetId: 'plan_catalog',
+                    title: 'Update Subscription Plan Pricing & Status',
+                    explanation: 'Updates Indian INR plan prices, validity days, and availability flags across storefront & Razorpay checkout.',
+                    consequences: 'New orders will be verified against updated server plan prices and written to the pricing audit log.',
+                    proposedChanges: {
+                      planUpdates: plans.map(p => ({
+                        id: p.id,
+                        priceINR: Number(p.priceINR),
+                        enabled: p.enabled !== false,
+                        validityDays: p.validityDays
+                      }))
+                    },
+                    payload: {
+                      planUpdates: plans.map(p => ({
+                        id: p.id,
+                        name: p.name,
+                        priceINR: Number(p.priceINR),
+                        enabled: p.enabled !== false,
+                        validityDays: p.validityDays ? Number(p.validityDays) : undefined
+                      }))
+                    }
+                  })
+                }
+                className="h-10 px-4 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] font-semibold text-xs whitespace-nowrap"
               >
-                <div className="min-w-0 flex-1">
-                  <p className="font-semibold text-white truncate">{p.name}</p>
-                  <p className="text-xs text-slate-400">
-                    {p.id} · {p.type}
-                  </p>
-                </div>
+                Save Indian Catalog
+              </button>
+            </div>
 
-                <div className="flex flex-wrap items-center gap-4">
-                  <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={p.enabled !== false}
-                      onChange={e => {
-                        const next = [...plans];
-                        next[idx] = { ...p, enabled: e.target.checked };
-                        onUpdatePlansState(next);
-                      }}
-                      className="accent-[#d4af37]"
-                    />
-                    <span>Enabled</span>
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-slate-400">₹</span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={p.priceINR}
-                      onChange={e => {
-                        const next = [...plans];
-                        next[idx] = { ...p, priceINR: Number(e.target.value) };
-                        onUpdatePlansState(next);
-                      }}
-                      className="w-24 h-9 px-2.5 rounded-lg bg-[#111319] border border-white/[0.1] text-xs font-semibold text-[#f0cf65] tabular-nums text-right"
-                    />
+            <div className="space-y-2.5">
+              {plans.map((p, idx) => (
+                <div
+                  key={p.id}
+                  className="p-4 rounded-xl bg-[#090a0e] border border-white/[0.06] flex flex-wrap items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold text-white truncate">{p.name}</p>
+                    <p className="text-xs text-slate-400">
+                      {p.id} · {p.type} · Razorpay (INR)
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={p.enabled !== false}
+                        onChange={e => {
+                          const next = [...plans];
+                          next[idx] = { ...p, enabled: e.target.checked };
+                          onUpdatePlansState(next);
+                        }}
+                        className="accent-[#d4af37]"
+                      />
+                      <span>Enabled</span>
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-slate-400">₹</span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={p.priceINR}
+                        onChange={e => {
+                          const next = [...plans];
+                          next[idx] = { ...p, priceINR: Number(e.target.value) };
+                          onUpdatePlansState(next);
+                        }}
+                        className="w-24 h-9 px-2.5 rounded-lg bg-[#111319] border border-white/[0.1] text-xs font-semibold text-[#f0cf65] tabular-nums text-right"
+                      />
+                    </div>
                   </div>
                 </div>
+              ))}
+            </div>
+          </div>
+
+          {/* International USD Pricing Catalog (PayPal) */}
+          <div className="rounded-2xl bg-[#111319] border border-white/[0.08] p-5 space-y-4">
+            <div className="border-b border-white/[0.07] pb-3.5">
+              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <Globe className="w-4 h-4 text-cyan-400" /> International Plan Catalog (USD · PayPal)
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Authoritative USD pricing for approved artists outside India. Subscriptions use manual renewal upon expiry.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              {intlPlans.map((p: any) => (
+                <div
+                  key={p.id}
+                  className="p-4 rounded-xl bg-[#090a0e] border border-white/[0.06] flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <p className="font-semibold text-white">{p.name}</p>
+                    <p className="text-slate-400 mt-0.5">
+                      {p.id} · {p.type} · {p.billingText}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">{p.allowance}</p>
+                  </div>
+                  <div className="text-right tabular-nums shrink-0">
+                    <p className="text-base font-bold text-cyan-300">
+                      ${Number(p.priceUSD ?? 0).toFixed(2)}
+                    </p>
+                    <p className="text-[10px] text-slate-400">USD · PayPal</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Pricing Change Audit Log */}
+          <div className="rounded-2xl bg-[#111319] border border-white/[0.08] p-5 space-y-3">
+            <h3 className="text-sm font-semibold text-white">Pricing Change Audit Log</h3>
+            {pricingAuditLogs.length === 0 ? (
+              <p className="text-xs text-slate-500">No pricing edits recorded yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-white/[0.07] text-slate-400">
+                      <th className="py-2.5 pr-3 font-medium">When</th>
+                      <th className="py-2.5 pr-3 font-medium">Plan</th>
+                      <th className="py-2.5 pr-3 font-medium">Region / Currency</th>
+                      <th className="py-2.5 pr-3 font-medium">Change</th>
+                      <th className="py-2.5 font-medium">Admin</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.05] text-slate-300">
+                    {pricingAuditLogs.map((log: any) => (
+                      <tr key={log.id}>
+                        <td className="py-2.5 pr-3 tabular-nums text-slate-400 whitespace-nowrap">
+                          {new Date(log.createdAt).toLocaleString()}
+                        </td>
+                        <td className="py-2.5 pr-3 font-medium text-white">{log.planName || log.planId}</td>
+                        <td className="py-2.5 pr-3 font-mono text-[11px]">{log.region} · {log.currency}</td>
+                        <td className="py-2.5 pr-3 tabular-nums">
+                          {formatCurrencyAmount(Number(log.previousPrice ?? log.oldPrice ?? 0), (log.currency || 'INR') as 'INR' | 'USD')} →{' '}
+                          <span className="text-[#f0cf65] font-semibold">
+                            {formatCurrencyAmount(Number(log.newPrice ?? 0), (log.currency || 'INR') as 'INR' | 'USD')}
+                          </span>
+                        </td>
+                        <td className="py-2.5 text-slate-400">{log.adminEmail || log.actorEmail || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            ))}
+            )}
           </div>
         </div>
       ) : activeSubmenu === 'pending-payments' ? (
@@ -565,27 +702,32 @@ export const SubscriptionManagementPanel: React.FC<{
                 <th className="py-3 px-4 font-medium">Order ID</th>
                 <th className="py-3 px-4 font-medium">Artist</th>
                 <th className="py-3 px-4 font-medium">Plan</th>
+                <th className="py-3 px-4 font-medium">Gateway</th>
                 <th className="py-3 px-4 font-medium">Amount</th>
                 <th className="py-3 px-4 font-medium">Status</th>
                 <th className="py-3 px-4 font-medium">Created</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/[0.06]">
-              {pendingOrders.map(o => (
-                <tr key={o.orderId}>
-                  <td className="py-3 px-4 font-medium text-white tabular-nums">{o.orderId}</td>
-                  <td className="py-3 px-4 text-slate-300">{o.userEmail}</td>
-                  <td className="py-3 px-4 text-slate-200">{o.planName}</td>
-                  <td className="py-3 px-4 font-medium tabular-nums text-[#f0cf65]">₹{o.amount}</td>
-                  <td className="py-3 px-4 capitalize font-medium text-amber-300">{o.status}</td>
-                  <td className="py-3 px-4 text-slate-400 tabular-nums whitespace-nowrap">
-                    {new Date(o.createdAt).toLocaleDateString()}
-                  </td>
-                </tr>
-              ))}
+              {pendingOrders.map(o => {
+                const cur = (o.currency || 'INR') as 'INR' | 'USD';
+                return (
+                  <tr key={o.orderId}>
+                    <td className="py-3 px-4 font-medium text-white tabular-nums">{o.orderId}</td>
+                    <td className="py-3 px-4 text-slate-300">{o.userEmail}</td>
+                    <td className="py-3 px-4 text-slate-200">{o.planName}</td>
+                    <td className="py-3 px-4 font-mono text-[11px] text-cyan-300">{o.gateway || (cur === 'USD' ? 'PAYPAL' : 'RAZORPAY')}</td>
+                    <td className="py-3 px-4 font-medium tabular-nums text-[#f0cf65]">{formatCurrencyAmount(Number(o.amount || 0), cur)} {cur}</td>
+                    <td className="py-3 px-4 capitalize font-medium text-amber-300">{o.status}</td>
+                    <td className="py-3 px-4 text-slate-400 tabular-nums whitespace-nowrap">
+                      {new Date(o.createdAt).toLocaleDateString()}
+                    </td>
+                  </tr>
+                );
+              })}
               {pendingOrders.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-500">
+                  <td colSpan={7} className="py-10 text-center text-slate-500">
                     0 pending or unpaid orders recorded.
                   </td>
                 </tr>
@@ -623,7 +765,7 @@ export const SubscriptionManagementPanel: React.FC<{
                   </td>
                   <td className="py-3 px-4 text-slate-200">{s.planName}</td>
                   <td className="py-3 px-4 tabular-nums text-slate-300">
-                    ₹{s.amount} · {s.billingFrequency}
+                    {formatCurrencyAmount(Number(s.amount || 0), (s.currency || 'INR') as 'INR' | 'USD')} · {s.gateway || 'RAZORPAY'} · {s.billingFrequency}
                   </td>
                   <td className="py-3 px-4 capitalize font-medium">
                     <span

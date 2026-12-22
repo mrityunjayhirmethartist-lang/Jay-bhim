@@ -1,23 +1,103 @@
 import { Hono } from 'hono';
-import { AppHonoEnv, AuditLog, RazorpayOrderRecord, SqlDriver, WorkerEnv } from '../types';
+import {
+  AppHonoEnv,
+  AuditLog,
+  PaymentCurrency,
+  PaymentGateway,
+  RazorpayOrderRecord,
+  SqlDriver,
+  StoredUser,
+  WorkerEnv
+} from '../types';
 import {
   dbCheckIpRateLimit,
+  dbGetArtistProfileSubmission,
   dbGetDashboard,
   dbGetOrderById,
   dbGetPlatformSetting,
   dbGetUserById,
+  dbListOrders,
   dbSaveAuditLog,
   dbSaveDashboard,
   dbSaveOrder,
   dbTryRecordWebhookEvent,
   dbUpsertUser
 } from '../db/neon';
-import { buildPlanCatalog } from '../lib/catalog';
+import {
+  buildCombinedPlanCatalog,
+  buildInternationalPlanCatalog,
+  buildPlanCatalog,
+  buildPlansForRegion,
+  evaluateArtistAccessState,
+  formatMoney,
+  resolveArtistPricingContext
+} from '../lib/catalog';
 import { base64EncodeText, hmacSha256Hex, randomHex, timingSafeEqualHex } from '../lib/crypto';
+import { sendArtistNotificationEmail } from '../lib/email';
 import { parseJsonBody } from '../lib/requestBody';
 import { getAuthenticatedUser, requireApprovedArtist } from '../middleware/auth';
 
 export const paymentRoutes = new Hono<AppHonoEnv>();
+
+function isPayPalLiveMode(env: WorkerEnv): boolean {
+  return String(env.PAYPAL_ENV || '').trim().toLowerCase() === 'live';
+}
+
+function getPayPalApiBase(env: WorkerEnv): string {
+  return isPayPalLiveMode(env) ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
+}
+
+export function getPayPalSafeDiagnostics(env: WorkerEnv) {
+  const clientId = env.PAYPAL_CLIENT_ID?.trim() || '';
+  const clientSecret = env.PAYPAL_CLIENT_SECRET?.trim() || '';
+  const webhookId = env.PAYPAL_WEBHOOK_ID?.trim() || '';
+  const isConfigured = Boolean(clientId && clientSecret);
+  const isLive = isConfigured && isPayPalLiveMode(env);
+  return {
+    clientId: isConfigured ? clientId : '',
+    isConfigured,
+    isLive,
+    mode: isConfigured ? (isLive ? 'live' : 'sandbox') : 'unconfigured',
+    webhookConfigured: Boolean(webhookId),
+    merchantEligibilityStatus: isLive ? 'live' : isConfigured ? 'sandbox_ready' : 'configuration_pending',
+    recurringBillingSupported: false,
+    renewalMode: 'manual_renewal' as const,
+    eligibilityNotice: isConfigured
+      ? isLive
+        ? 'PayPal Checkout is configured for live international USD payments.'
+        : 'PayPal Checkout is running in Sandbox mode. Confirm merchant account eligibility for international USD commercial payments before switching PAYPAL_ENV to live.'
+      : 'PayPal integration is in configuration-pending state (PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET not configured). Live international payments are not enabled yet.'
+  };
+}
+
+async function getPayPalAccessToken(
+  env: WorkerEnv,
+  fetcher: typeof fetch
+): Promise<{ ok: boolean; token?: string; error?: string }> {
+  const clientId = env.PAYPAL_CLIENT_ID?.trim() || '';
+  const clientSecret = env.PAYPAL_CLIENT_SECRET?.trim() || '';
+  if (!clientId || !clientSecret) {
+    return { ok: false, error: 'PayPal credentials are not configured.' };
+  }
+  try {
+    const basicAuth = base64EncodeText(`${clientId}:${clientSecret}`);
+    const res = await fetcher(`${getPayPalApiBase(env)}/v1/oauth2/token`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${basicAuth}`,
+        'Content-Type': 'application/x-www-form-urlencoded'
+      },
+      body: 'grant_type=client_credentials'
+    });
+    const data = (await res.json().catch(() => ({}))) as any;
+    if (res.ok && data?.access_token) {
+      return { ok: true, token: String(data.access_token) };
+    }
+    return { ok: false, error: data?.error_description || `PayPal OAuth returned HTTP ${res.status}` };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'PayPal authentication network error' };
+  }
+}
 
 async function createRazorpayOrderOnGateway(
   env: WorkerEnv,
@@ -83,70 +163,304 @@ async function verifyRazorpayPaymentSignature(env: WorkerEnv, orderId: string, p
   return false;
 }
 
-async function activatePlanForOrder(sql: SqlDriver, order: RazorpayOrderRecord, paymentId: string, signature?: string) {
+async function activatePlanForOrder(
+  sql: SqlDriver,
+  env: WorkerEnv,
+  fetcher: typeof fetch,
+  order: RazorpayOrderRecord,
+  paymentId: string,
+  options?: {
+    signature?: string;
+    verifiedAmount?: number;
+    verifiedCurrency?: string;
+    gateway?: PaymentGateway;
+  }
+) {
   const user = await dbGetUserById(sql, order.userId);
   if (!user) return;
   const overrides = await dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides');
-  const catalog = buildPlanCatalog(overrides || undefined);
+  const catalog = buildCombinedPlanCatalog(overrides || undefined);
   const plan = catalog[order.planId];
   if (!plan) return;
 
+  const gateway: PaymentGateway = options?.gateway || order.gateway || (plan.region === 'INTERNATIONAL' ? 'PAYPAL' : 'RAZORPAY');
+  const currency: PaymentCurrency = gateway === 'PAYPAL' ? 'USD' : 'INR';
+  const expectedAmount = gateway === 'PAYPAL' ? Number(plan.priceUSD ?? order.amount) : Number(plan.priceINR ?? order.amount);
+  const nowIso = new Date().toISOString();
+
   order.status = 'paid';
   order.paymentId = paymentId;
-  if (signature) order.signature = signature;
-  order.paidAt = order.paidAt || new Date().toISOString();
+  order.gateway = gateway;
+  order.currency = currency;
+  order.expectedAmount = order.expectedAmount ?? expectedAmount;
+  order.verifiedAmount = options?.verifiedAmount ?? expectedAmount;
+  order.verifiedCurrency = options?.verifiedCurrency ?? currency;
+  order.verifiedAt = order.verifiedAt || nowIso;
+  if (options?.signature) order.signature = options.signature;
+  order.paidAt = order.paidAt || nowIso;
 
   user.selectedPlanId = plan.id;
   const dashboard = await dbGetDashboard(sql, user);
+  const isRenewal = Boolean(dashboard.subscription && dashboard.subscription.planId === plan.id && dashboard.subscription.startedAt);
   dashboard.planId = plan.id;
 
   const now = new Date();
   const validityDays = plan.validityDays || (plan.type === 'monthly' ? 30 : 365);
   const expiresAtDate = new Date(now.getTime() + validityDays * 86_400_000).toISOString();
+  const manualRenewalRequired = gateway === 'PAYPAL' && plan.isSubscription ? true : !order.autoRenew && plan.isSubscription;
+
   dashboard.subscription = {
     status: 'active',
     planId: plan.id,
     planName: plan.name,
     billingFrequency: plan.type,
-    startedAt: now.toISOString(),
+    startedAt: nowIso,
     expiresAt: expiresAtDate,
     renewsAt: expiresAtDate.split('T')[0],
     orderId: order.orderId,
     paymentId,
-    amount: plan.priceINR,
-    autoRenew: order.autoRenew,
+    amount: expectedAmount,
+    currency,
+    gateway,
+    renewalStatus: !plan.isSubscription
+      ? 'not_applicable'
+      : manualRenewalRequired
+        ? 'manual_renewal'
+        : 'active',
+    manualRenewalRequired,
+    autoRenew: gateway === 'PAYPAL' ? false : order.autoRenew,
     paymentStatus: 'Verified & Paid',
     daysRemaining: validityDays
   };
 
   if (!dashboard.transactions.some((t) => t.reference === paymentId)) {
     dashboard.transactions.unshift({
-      id: 'tx-rzp-' + Date.now().toString().slice(-6),
+      id: `tx-${gateway === 'PAYPAL' ? 'pp' : 'rzp'}-${Date.now().toString().slice(-6)}`,
       type: 'Debit',
-      amount: plan.priceINR,
-      description: `Razorpay Payment: ${plan.name} (${plan.type === 'one-time' ? 'One-time Release' : plan.type + ' Subscription'})`,
+      amount: expectedAmount,
+      description: `${gateway === 'PAYPAL' ? 'PayPal' : 'Razorpay'} Payment (${currency}): ${plan.name} (${plan.type === 'one-time' ? 'One-time Release' : plan.type + ' Subscription'})`,
       status: 'Completed',
       reference: paymentId,
-      date: now.toISOString().split('T')[0]
+      date: nowIso.split('T')[0]
     });
   }
 
   await dbSaveOrder(sql, order);
   await dbUpsertUser(sql, user);
   await dbSaveDashboard(sql, user.id, dashboard);
+
+  // Send transactional payment & subscription emails safely without blocking activation
+  const formattedAmt = formatMoney(expectedAmount, currency);
+  await sendArtistNotificationEmail(
+    env,
+    sql,
+    {
+      email: user.email,
+      subject: `RUDRAATMAA Payment Confirmed: ${plan.name} (${formattedAmt})`,
+      title: 'Payment Successful',
+      body: `Thank you ${user.fullName}. Your ${gateway === 'PAYPAL' ? 'PayPal' : 'Razorpay'} payment of ${formattedAmt} (${currency}) for ${plan.name} has been verified.\nOrder ID: ${order.orderId}\nPayment ID: ${paymentId}`,
+      purpose: 'payment_successful'
+    },
+    fetcher
+  ).catch(() => {});
+
+  if (plan.isSubscription) {
+    await sendArtistNotificationEmail(
+      env,
+      sql,
+      {
+        email: user.email,
+        subject: isRenewal
+          ? `RUDRAATMAA Subscription Renewed: ${plan.name}`
+          : `RUDRAATMAA Subscription Activated: ${plan.name}`,
+        title: isRenewal ? 'Subscription Renewed' : 'Subscription Activated',
+        body: `Your ${plan.name} (${plan.type}) is active until ${expiresAtDate.split('T')[0]}.${manualRenewalRequired ? ' Manual renewal is required before the expiry date.' : ''}`,
+        purpose: isRenewal ? 'subscription_renewed' : 'subscription_activated'
+      },
+      fetcher
+    ).catch(() => {});
+  }
 }
+
+async function handleOrderFailureNotification(
+  sql: SqlDriver,
+  env: WorkerEnv,
+  fetcher: typeof fetch,
+  order: RazorpayOrderRecord,
+  reason: string
+) {
+  const user = await dbGetUserById(sql, order.userId);
+  if (!user) return;
+  const formattedAmt = formatMoney(order.expectedAmount ?? order.amount, order.currency);
+  await sendArtistNotificationEmail(
+    env,
+    sql,
+    {
+      email: user.email,
+      subject: `RUDRAATMAA Payment Failed: ${order.planName}`,
+      title: 'Payment Could Not Be Completed',
+      body: `Hello ${user.fullName}, your ${order.gateway === 'PAYPAL' ? 'PayPal' : 'Razorpay'} payment of ${formattedAmt} for ${order.planName} failed.\nReason: ${reason}\nNo subscription was activated. You may retry from your dashboard.`,
+      purpose: 'payment_failed'
+    },
+    fetcher
+  ).catch(() => {});
+}
+
+// ==================== PUBLIC & AUTHENTICATED PRICING / CONTEXT ====================
+
+paymentRoutes.get('/api/plans', async (c) => {
+  const sql = c.get('sql');
+  const overrides = sql
+    ? await dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides').catch(() => null)
+    : null;
+  const indianPlans = buildPlansForRegion('INDIA', overrides || undefined);
+  const internationalPlans = buildPlansForRegion('INTERNATIONAL', overrides || undefined);
+
+  const authUser = sql ? await getAuthenticatedUser(c).catch(() => null) : null;
+  let pricingContext: any = null;
+  let activeRegion: 'INDIA' | 'INTERNATIONAL' =
+    String(c.req.query('region') || '').trim().toUpperCase() === 'INTERNATIONAL' ? 'INTERNATIONAL' : 'INDIA';
+
+  if (authUser && sql) {
+    const submission = await dbGetArtistProfileSubmission(sql, authUser.id).catch(() => null);
+    pricingContext = resolveArtistPricingContext(authUser, submission);
+    activeRegion = pricingContext.region;
+  }
+
+  return c.json({
+    success: true,
+    region: activeRegion,
+    currency: activeRegion === 'INDIA' ? 'INR' : 'USD',
+    gateway: activeRegion === 'INDIA' ? 'RAZORPAY' : 'PAYPAL',
+    plans: activeRegion === 'INDIA' ? indianPlans : internationalPlans,
+    indianPlans,
+    internationalPlans,
+    pricingContext,
+    gateways: {
+      razorpay: {
+        configured: Boolean(c.env.RAZORPAY_KEY_ID?.trim() && c.env.RAZORPAY_KEY_SECRET?.trim()),
+        mode: c.env.RAZORPAY_KEY_ID?.startsWith('rzp_live_') ? 'live' : 'test',
+        currency: 'INR'
+      },
+      paypal: {
+        ...getPayPalSafeDiagnostics(c.env),
+        currency: 'USD'
+      }
+    }
+  });
+});
+
+paymentRoutes.get('/api/payments/context', async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: 'Authentication required.' }, 401);
+
+  const sql = c.get('sql');
+  const [submission, overrides] = await Promise.all([
+    dbGetArtistProfileSubmission(sql, user.id),
+    dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides')
+  ]);
+  const access = evaluateArtistAccessState(user, submission);
+  const pricingContext = resolveArtistPricingContext(user, submission);
+  const plans = buildPlansForRegion(pricingContext.region, overrides || undefined);
+  const rzpKey = c.env.RAZORPAY_KEY_ID?.trim() || '';
+  const rzpConfigured = Boolean(rzpKey && c.env.RAZORPAY_KEY_SECRET?.trim());
+  const paypal = getPayPalSafeDiagnostics(c.env);
+
+  return c.json({
+    success: true,
+    pricingContext,
+    accessState: access.state,
+    artistAccess: access,
+    plans,
+    gateways: {
+      razorpay: {
+        keyId: rzpConfigured ? rzpKey : 'rzp_test_placeholder',
+        isConfigured: rzpConfigured,
+        isLive: rzpKey.startsWith('rzp_live_'),
+        mode: rzpKey.startsWith('rzp_live_') ? 'live' : 'test',
+        currency: 'INR'
+      },
+      paypal: {
+        ...paypal,
+        currency: 'USD'
+      }
+    },
+    taxDisclosure:
+      pricingContext.region === 'INDIA'
+        ? 'Prices are in INR and include standard platform and barcode fees. Applicable GST invoices are generated upon payment verification.'
+        : 'Prices are in USD. Applicable local or cross-border taxes may apply during PayPal checkout.',
+    renewalDisclosure:
+      pricingContext.region === 'INDIA'
+        ? 'Subscriptions renew only when authorized by you. One-time products never auto-renew. Cancel anytime from your dashboard.'
+        : 'International monthly and yearly plans currently use manual renewal before expiry unless PayPal automatic recurring billing is enabled on the merchant account. One-time purchases never renew automatically.'
+  });
+});
+
+paymentRoutes.get('/api/dashboard/payments', async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: 'Unauthorized.' }, 401);
+
+  const sql = c.get('sql');
+  const [orders, dashboard, submission] = await Promise.all([
+    dbListOrders(sql, user.id),
+    dbGetDashboard(sql, user),
+    dbGetArtistProfileSubmission(sql, user.id)
+  ]);
+
+  const access = evaluateArtistAccessState(user, submission);
+  const pricingContext = resolveArtistPricingContext(user, submission);
+
+  const formattedOrders = orders.map((o) => ({
+    orderId: o.orderId,
+    paymentId: o.paymentId || '',
+    planId: o.planId,
+    planName: o.planName,
+    planType: o.planType,
+    amount: o.verifiedAmount ?? o.expectedAmount ?? o.amount,
+    expectedAmount: o.expectedAmount ?? o.amount,
+    currency: o.currency || (o.gateway === 'PAYPAL' ? 'USD' : 'INR'),
+    gateway: o.gateway || (String(o.currency || 'INR').toUpperCase() === 'USD' ? 'PAYPAL' : 'RAZORPAY'),
+    artistCountry: o.artistCountry || pricingContext.country,
+    status: o.status,
+    failureReason: o.failureReason || '',
+    disputeStatus: o.disputeStatus || '',
+    disputeReason: o.disputeReason || '',
+    refundedAt: o.refundedAt || '',
+    refundReason: o.refundReason || '',
+    createdAt: o.createdAt,
+    paidAt: o.paidAt || '',
+    verifiedAt: o.verifiedAt || '',
+    isTestMode: Boolean(o.isTestMode),
+    subscriptionStart: dashboard.subscription?.orderId === o.orderId ? dashboard.subscription.startedAt : o.paidAt || '',
+    subscriptionExpiry: dashboard.subscription?.orderId === o.orderId ? dashboard.subscription.expiresAt || '' : ''
+  }));
+
+  return c.json({
+    success: true,
+    pricingContext,
+    accessState: access.state,
+    payments: formattedOrders,
+    subscription: dashboard.subscription || null
+  });
+});
+
+// ==================== RAZORPAY (INDIA · INR ONLY) ====================
 
 paymentRoutes.get('/api/razorpay/config', (c) => {
   const keyId = c.env.RAZORPAY_KEY_ID?.trim() || '';
   const isConfigured = Boolean(keyId && c.env.RAZORPAY_KEY_SECRET);
   const isLive = keyId.startsWith('rzp_live_');
+  const paypal = getPayPalSafeDiagnostics(c.env);
   return c.json({
     keyId: keyId || 'rzp_test_placeholder',
     isConfigured,
     isLive,
     mode: isLive ? 'live' : 'test',
     companyName: 'RUDRAATMAA Music Distribution',
-    themeColor: '#2563eb'
+    themeColor: '#2563eb',
+    paypalConfigured: paypal.isConfigured,
+    paypalMode: paypal.mode,
+    paypalEligibilityStatus: paypal.merchantEligibilityStatus
   });
 });
 
@@ -155,13 +469,51 @@ paymentRoutes.post('/api/razorpay/create-order', requireApprovedArtist, async (c
   if (!user) return c.json({ error: 'Authentication required to initiate checkout.' }, 401);
 
   const sql = c.get('sql');
-  const body = await parseJsonBody<{ planId?: string; autoRenewConsent?: boolean }>(c);
+  const body = await parseJsonBody<{
+    planId?: string;
+    autoRenewConsent?: boolean;
+    country?: string;
+    currency?: string;
+    amount?: number;
+    gateway?: string;
+  }>(c);
+
+  const submission = await dbGetArtistProfileSubmission(sql, user.id);
+  const pricingContext = resolveArtistPricingContext(user, submission);
+
+  // Enforce strict India-only rule for Razorpay using approved DB profile country
+  if (!pricingContext.isIndia) {
+    return c.json(
+      {
+        error: `Razorpay INR checkout is exclusively for Artists located in India. Your approved profile country is "${pricingContext.country}". Please use PayPal USD checkout.`,
+        code: 'WRONG_GATEWAY_FOR_COUNTRY',
+        expectedGateway: 'PAYPAL',
+        expectedCurrency: 'USD',
+        region: 'INTERNATIONAL'
+      },
+      403
+    );
+  }
+
+  // Reject client-side country/currency/gateway manipulation attempts
+  if (body.currency && String(body.currency).trim().toUpperCase() !== 'INR') {
+    return c.json({ error: 'Invalid currency for Indian Razorpay checkout. Only INR is permitted.', code: 'INVALID_CURRENCY' }, 400);
+  }
+  if (body.gateway && String(body.gateway).trim().toUpperCase() !== 'RAZORPAY') {
+    return c.json({ error: 'Invalid payment gateway selected for India.', code: 'WRONG_GATEWAY_FOR_COUNTRY' }, 400);
+  }
+
   const overrides = await dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides');
   const catalog = buildPlanCatalog(overrides || undefined);
   const plan = body.planId ? catalog[body.planId] : undefined;
-  if (!plan) return c.json({ error: 'Invalid product or plan specified in catalogue.' }, 400);
+  if (!plan || plan.region !== 'INDIA') {
+    return c.json({ error: 'Invalid Indian INR distribution plan specified.' }, 400);
+  }
   if (plan.enabled === false) {
     return c.json({ error: 'This plan is currently disabled and not available for new purchases.' }, 400);
+  }
+  if (body.amount !== undefined && Math.abs(Number(body.amount) - Number(plan.priceINR)) > 0.001) {
+    return c.json({ error: 'Payment amount does not match authoritative server pricing.', code: 'INVALID_AMOUNT' }, 400);
   }
 
   const rapidCheck = await dbCheckIpRateLimit(sql, `rzp_click:${user.id}`, 3000, 1);
@@ -178,6 +530,7 @@ paymentRoutes.post('/api/razorpay/create-order', requireApprovedArtist, async (c
       notes: {
         userId: user.id,
         userEmail: user.email,
+        country: pricingContext.country,
         planId: plan.id,
         planName: plan.name,
         planType: plan.type
@@ -205,19 +558,24 @@ paymentRoutes.post('/api/razorpay/create-order', requireApprovedArtist, async (c
     recurringConsent: plan.isSubscription ? Boolean(body.autoRenewConsent) : false,
     autoRenew: plan.isSubscription ? Boolean(body.autoRenewConsent) : false,
     createdAt: new Date().toISOString(),
-    isTestMode: !orderRes.isReal
+    isTestMode: !orderRes.isReal,
+    gateway: 'RAZORPAY',
+    artistCountry: pricingContext.country,
+    expectedAmount: plan.priceINR,
+    gatewayOrderId: orderRes.orderId
   };
 
   await dbSaveOrder(sql, orderRecord);
 
   return c.json({
     success: true,
+    gateway: 'RAZORPAY',
     orderId: orderRes.orderId,
     amount: plan.priceINR,
     amountPaise: plan.amountPaise,
     currency: 'INR',
     plan,
-    user: { fullName: user.fullName, email: user.email, country: user.country },
+    user: { fullName: user.fullName, email: user.email, country: pricingContext.country },
     keyId: c.env.RAZORPAY_KEY_ID?.trim() || 'rzp_test_placeholder',
     isTestMode: !orderRes.isReal
   });
@@ -238,6 +596,9 @@ paymentRoutes.post('/api/razorpay/verify-payment', requireApprovedArtist, async 
   if (!order) return c.json({ error: 'Order record not found or expired.' }, 404);
   if (order.userId !== user.id) {
     return c.json({ error: 'Unauthorized: order belongs to another artist workspace.' }, 403);
+  }
+  if ((order.gateway || 'RAZORPAY') !== 'RAZORPAY') {
+    return c.json({ error: 'Gateway mismatch for this order.' }, 400);
   }
   if (planId && planId !== order.planId) {
     return c.json({ error: 'Plan mismatch detected during payment verification.' }, 400);
@@ -263,6 +624,7 @@ paymentRoutes.post('/api/razorpay/verify-payment', requireApprovedArtist, async 
     order.status = 'failed';
     order.failureReason = 'Cryptographic signature mismatch';
     await dbSaveOrder(sql, order);
+    await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), order, 'Payment signature verification failed.');
     const sigAudit: AuditLog = {
       id: 'aud_' + Date.now(),
       actorEmail: user.email,
@@ -270,14 +632,20 @@ paymentRoutes.post('/api/razorpay/verify-payment', requireApprovedArtist, async 
       action: 'PAYMENT_SIGNATURE_FAILED',
       entityType: 'Order',
       entityId: orderId,
-      details: `Payment verification failed for payment ${paymentId}. Signature mismatch.`,
+      details: `Razorpay payment verification failed for payment ${paymentId}. Signature mismatch.`,
       timestamp: new Date().toISOString()
     };
     await dbSaveAuditLog(sql, sigAudit);
     return c.json({ error: 'Invalid payment signature. Verification failed on server.' }, 400);
   }
 
-  await activatePlanForOrder(sql, order, paymentId, signature);
+  await activatePlanForOrder(sql, c.env, c.get('fetcher'), order, paymentId, {
+    signature,
+    verifiedAmount: plan.priceINR,
+    verifiedCurrency: 'INR',
+    gateway: 'RAZORPAY'
+  });
+
   await dbSaveAuditLog(sql, {
     id: 'aud_' + Date.now(),
     actorEmail: user.email,
@@ -285,13 +653,14 @@ paymentRoutes.post('/api/razorpay/verify-payment', requireApprovedArtist, async 
     action: 'PAYMENT_VERIFIED_AND_ACTIVATED',
     entityType: 'Order',
     entityId: orderId,
-    details: `Razorpay payment ${paymentId} verified for ${plan.name} (₹${plan.priceINR}).`,
+    details: `Razorpay payment ${paymentId} verified for ${plan.name} (₹${plan.priceINR} INR).`,
     timestamp: new Date().toISOString()
   });
 
   const dashboard = await dbGetDashboard(sql, user);
   return c.json({
     success: true,
+    gateway: 'RAZORPAY',
     message: `Payment verified successfully! ${plan.name} is now active.`,
     order,
     plan,
@@ -304,13 +673,15 @@ paymentRoutes.post('/api/razorpay/record-failure', async (c) => {
   if (!user) return c.json({ error: 'Authentication required.' }, 401);
 
   const sql = c.get('sql');
-  const { orderId, reason } = await parseJsonBody<{ orderId?: string; reason?: string }>(c);
+  const { orderId, reason, errorReason } = await parseJsonBody<{ orderId?: string; reason?: string; errorReason?: string }>(c);
   if (orderId) {
     const order = await dbGetOrderById(sql, orderId);
     if (order && order.userId === user.id && order.status === 'created') {
+      const failReason = reason || errorReason || 'Payment declined or aborted during checkout.';
       order.status = 'failed';
-      order.failureReason = reason || 'Payment declined or aborted during checkout.';
+      order.failureReason = failReason;
       await dbSaveOrder(sql, order);
+      await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), order, failReason);
     }
   }
   return c.json({ success: true, message: 'Failure state logged safely without modifying plan access.' });
@@ -331,26 +702,6 @@ paymentRoutes.post('/api/razorpay/record-cancellation', async (c) => {
     }
   }
   return c.json({ success: true, message: 'Checkout cancellation recorded.' });
-});
-
-paymentRoutes.post('/api/razorpay/cancel-subscription', requireApprovedArtist, async (c) => {
-  const user = await getAuthenticatedUser(c);
-  if (!user) return c.json({ error: 'Authentication required.' }, 401);
-
-  const sql = c.get('sql');
-  const dashboard = await dbGetDashboard(sql, user);
-  if (!dashboard.subscription) {
-    return c.json({ error: 'No active subscription found for this account.' }, 404);
-  }
-  dashboard.subscription.autoRenew = false;
-  dashboard.subscription.cancelledAt = new Date().toISOString();
-  await dbSaveDashboard(sql, user.id, dashboard);
-
-  return c.json({
-    success: true,
-    message: 'Auto-renewal has been cancelled. Your current plan benefits remain active through the end of the billing cycle.',
-    subscription: dashboard.subscription
-  });
 });
 
 paymentRoutes.post('/api/razorpay/webhook', async (c) => {
@@ -375,54 +726,657 @@ paymentRoutes.post('/api/razorpay/webhook', async (c) => {
 
   const eventId = event.event_id || event.payload?.payment?.entity?.id || `evt_${Date.now()}_${randomHex(3)}`;
   const sql = c.get('sql');
-  const recorded = await dbTryRecordWebhookEvent(sql, String(eventId), String(event.event || 'unknown'));
+  const recorded = await dbTryRecordWebhookEvent(sql, String(eventId), String(event.event || 'unknown'), 'RAZORPAY');
   if (!recorded) {
     return c.json({ status: 'already_processed' });
   }
 
-  const orderId = event.payload?.payment?.entity?.order_id;
-  const paymentId = event.payload?.payment?.entity?.id;
+  const paymentEntity = event.payload?.payment?.entity;
+  const refundEntity = event.payload?.refund?.entity;
+  const disputeEntity = event.payload?.dispute?.entity;
+  const orderId = paymentEntity?.order_id || refundEntity?.order_id;
+  const paymentId = paymentEntity?.id || refundEntity?.payment_id;
+
   if (event.event === 'payment.captured' && orderId && paymentId) {
     const order = await dbGetOrderById(sql, orderId);
     if (order && order.status !== 'paid') {
-      await activatePlanForOrder(sql, order, paymentId);
+      const capturedPaise = Number(paymentEntity?.amount || order.amountPaise);
+      const capturedCurrency = String(paymentEntity?.currency || order.currency).toUpperCase();
+      if (capturedCurrency !== 'INR' || capturedPaise !== order.amountPaise) {
+        order.status = 'failed';
+        order.failureReason = `Webhook amount/currency mismatch (got ${capturedCurrency} ${capturedPaise}).`;
+        await dbSaveOrder(sql, order);
+        return c.json({ error: 'Captured payment amount or currency mismatch.' }, 400);
+      }
+      await activatePlanForOrder(sql, c.env, c.get('fetcher'), order, paymentId, {
+        verifiedAmount: capturedPaise / 100,
+        verifiedCurrency: capturedCurrency,
+        gateway: 'RAZORPAY'
+      });
     }
   } else if (event.event === 'payment.failed' && orderId) {
     const order = await dbGetOrderById(sql, orderId);
-    if (order && order.status === 'created') {
+    if (order && (order.status === 'created' || order.status === 'pending')) {
+      const failReason = paymentEntity?.error_description || 'Webhook: payment failed';
       order.status = 'failed';
-      order.failureReason = event.payload?.payment?.entity?.error_description || 'Webhook: payment failed';
+      order.failureReason = failReason;
       await dbSaveOrder(sql, order);
+      await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), order, failReason);
+    }
+  } else if ((event.event === 'refund.processed' || event.event === 'payment.refunded') && orderId) {
+    const order = await dbGetOrderById(sql, orderId);
+    if (order && order.status === 'paid') {
+      order.status = 'refunded';
+      order.refundedAt = new Date().toISOString();
+      order.refundReason = refundEntity?.notes?.reason || 'Refund processed via Razorpay webhook';
+      await dbSaveOrder(sql, order);
+      const user = await dbGetUserById(sql, order.userId);
+      if (user) {
+        const dash = await dbGetDashboard(sql, user);
+        if (dash.subscription?.orderId === order.orderId) {
+          dash.subscription.status = 'revoked';
+          dash.subscription.autoRenew = false;
+          dash.subscription.revocationReason = order.refundReason;
+          await dbSaveDashboard(sql, user.id, dash);
+        }
+        await sendArtistNotificationEmail(
+          c.env,
+          sql,
+          {
+            email: user.email,
+            subject: `RUDRAATMAA Refund Processed: ${order.planName}`,
+            title: 'Refund Processed',
+            body: `Your refund of ₹${order.amount} INR for order ${order.orderId} has been processed.`,
+            purpose: 'refund_processed'
+          },
+          c.get('fetcher')
+        ).catch(() => {});
+      }
+    }
+  } else if (event.event === 'payment.dispute.created' && disputeEntity) {
+    const targetOrderId = paymentEntity?.order_id || disputeEntity?.order_id;
+    if (targetOrderId) {
+      const order = await dbGetOrderById(sql, targetOrderId);
+      if (order) {
+        order.disputeStatus = 'OPEN';
+        order.disputeReason = disputeEntity?.reason_code || 'Payment dispute opened on Razorpay';
+        order.disputedAt = new Date().toISOString();
+        order.status = 'disputed';
+        await dbSaveOrder(sql, order);
+      }
     }
   }
 
   return c.json({ status: 'ok' });
 });
 
+// ==================== PAYPAL (INTERNATIONAL · USD ONLY) ====================
+
+paymentRoutes.get('/api/paypal/config', (c) => {
+  const diag = getPayPalSafeDiagnostics(c.env);
+  return c.json({
+    ...diag,
+    currency: 'USD',
+    companyName: 'RUDRAATMAA Music Distribution'
+  });
+});
+
+paymentRoutes.post('/api/paypal/create-order', requireApprovedArtist, async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: 'Authentication required.' }, 401);
+
+  const sql = c.get('sql');
+  const body = await parseJsonBody<{
+    planId?: string;
+    currency?: string;
+    amount?: number;
+    country?: string;
+    gateway?: string;
+  }>(c);
+
+  const submission = await dbGetArtistProfileSubmission(sql, user.id);
+  const pricingContext = resolveArtistPricingContext(user, submission);
+
+  // Strictly block PayPal for domestic Indian artists (no INR-to-INR PayPal)
+  if (pricingContext.isIndia) {
+    return c.json(
+      {
+        error: 'PayPal checkout is only available for international Artists outside India. Please use Razorpay INR checkout.',
+        code: 'WRONG_GATEWAY_FOR_COUNTRY',
+        expectedGateway: 'RAZORPAY',
+        expectedCurrency: 'INR',
+        region: 'INDIA'
+      },
+      403
+    );
+  }
+
+  if (body.currency && String(body.currency).trim().toUpperCase() !== 'USD') {
+    return c.json({ error: 'Invalid currency for international PayPal checkout. Only USD is permitted.', code: 'INVALID_CURRENCY' }, 400);
+  }
+  if (body.gateway && String(body.gateway).trim().toUpperCase() !== 'PAYPAL') {
+    return c.json({ error: 'Invalid payment gateway selected for international region.', code: 'WRONG_GATEWAY_FOR_COUNTRY' }, 400);
+  }
+
+  const overrides = await dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides');
+  const catalog = buildInternationalPlanCatalog(overrides || undefined);
+  const plan = body.planId ? catalog[body.planId] : undefined;
+  if (!plan || plan.region !== 'INTERNATIONAL' || typeof plan.priceUSD !== 'number') {
+    return c.json({ error: 'Invalid international USD distribution plan specified.' }, 400);
+  }
+  if (plan.enabled === false) {
+    return c.json({ error: 'This international plan is currently disabled.' }, 400);
+  }
+  if (body.amount !== undefined && Math.abs(Number(body.amount) - Number(plan.priceUSD)) > 0.001) {
+    return c.json({ error: 'Payment amount does not match authoritative USD server pricing.', code: 'INVALID_AMOUNT' }, 400);
+  }
+
+  const rapidCheck = await dbCheckIpRateLimit(sql, `pp_click:${user.id}`, 3000, 1);
+  if (!rapidCheck.allowed) {
+    return c.json({ error: 'PayPal checkout request is already processing. Please wait.' }, 429);
+  }
+
+  const diag = getPayPalSafeDiagnostics(c.env);
+  const isProd = c.env.NODE_ENV === 'production';
+  const amountUsd = Number(plan.priceUSD.toFixed(2));
+  const amountCents = Math.round(amountUsd * 100);
+  let gatewayOrderId = '';
+  let approveUrl: string | undefined;
+  let isTestMode = true;
+
+  if (diag.isConfigured) {
+    const auth = await getPayPalAccessToken(c.env, c.get('fetcher'));
+    if (!auth.ok || !auth.token) {
+      return c.json({ error: auth.error || 'Failed to authenticate with PayPal API.' }, 502);
+    }
+    try {
+      const origin = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').replace(/\/+$/, '');
+      const ppRes = await c.get('fetcher')(`${getPayPalApiBase(c.env)}/v2/checkout/orders`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${auth.token}`,
+          'Content-Type': 'application/json',
+          'PayPal-Request-Id': `pp_${user.id}_${Date.now()}_${randomHex(4)}`
+        },
+        body: JSON.stringify({
+          intent: 'CAPTURE',
+          purchase_units: [
+            {
+              custom_id: `${user.id}|${plan.id}`,
+              description: `RUDRAATMAA Music Distribution - ${plan.name}`,
+              amount: {
+                currency_code: 'USD',
+                value: amountUsd.toFixed(2)
+              }
+            }
+          ],
+          application_context: {
+            brand_name: 'RUDRAATMAA Music Distribution',
+            landing_page: 'NO_PREFERENCE',
+            user_action: 'PAY_NOW',
+            return_url: `${origin}/checkout?planId=${encodeURIComponent(plan.id)}&paypal=return`,
+            cancel_url: `${origin}/checkout?planId=${encodeURIComponent(plan.id)}&paypal=cancel`
+          }
+        })
+      });
+      const ppData = (await ppRes.json().catch(() => ({}))) as any;
+      if (!ppRes.ok || !ppData?.id) {
+        return c.json(
+          { error: ppData?.message || ppData?.details?.[0]?.description || `PayPal order API returned HTTP ${ppRes.status}` },
+          502
+        );
+      }
+      gatewayOrderId = String(ppData.id);
+      approveUrl = Array.isArray(ppData.links)
+        ? ppData.links.find((l: any) => l?.rel === 'approve')?.href
+        : undefined;
+      isTestMode = !diag.isLive;
+    } catch (err: any) {
+      return c.json({ error: err?.message || 'PayPal network failure while creating order.' }, 502);
+    }
+  } else {
+    if (isProd) {
+      return c.json(
+        {
+          error: 'PayPal checkout is awaiting merchant credentials and eligibility verification (PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET missing).',
+          code: 'PAYPAL_CONFIG_PENDING',
+          configPending: true
+        },
+        503
+      );
+    }
+    gatewayOrderId = `PAYPAL_SB_${Date.now().toString().slice(-8)}_${randomHex(4).toUpperCase()}`;
+    isTestMode = true;
+  }
+
+  const orderRecord: RazorpayOrderRecord = {
+    orderId: gatewayOrderId,
+    gatewayOrderId,
+    userId: user.id,
+    userEmail: user.email,
+    userName: user.fullName,
+    planId: plan.id,
+    planName: plan.name,
+    planType: plan.type,
+    amount: amountUsd,
+    amountPaise: amountCents,
+    currency: 'USD',
+    status: 'created',
+    recurringConsent: false,
+    autoRenew: false,
+    createdAt: new Date().toISOString(),
+    isTestMode,
+    gateway: 'PAYPAL',
+    artistCountry: pricingContext.country,
+    expectedAmount: amountUsd
+  };
+
+  await dbSaveOrder(sql, orderRecord);
+
+  return c.json({
+    success: true,
+    gateway: 'PAYPAL',
+    orderId: gatewayOrderId,
+    approveUrl,
+    amount: amountUsd,
+    amountCents,
+    currency: 'USD',
+    plan,
+    user: { fullName: user.fullName, email: user.email, country: pricingContext.country },
+    isTestMode,
+    configPending: !diag.isConfigured,
+    mode: diag.mode,
+    renewalNote: plan.renewalNote
+  });
+});
+
+paymentRoutes.post('/api/paypal/capture-order', requireApprovedArtist, async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: 'Authentication required.' }, 401);
+
+  const sql = c.get('sql');
+  const body = await parseJsonBody<{ orderId?: string; planId?: string; simulatedOutcome?: string }>(c);
+  const { orderId, planId } = body;
+  if (!orderId) return c.json({ error: 'PayPal orderId is required.' }, 400);
+
+  const order = await dbGetOrderById(sql, orderId);
+  if (!order) return c.json({ error: 'PayPal order record not found.' }, 404);
+  if (order.userId !== user.id) {
+    return c.json({ error: 'Unauthorized: order belongs to another artist workspace.' }, 403);
+  }
+  if (order.gateway !== 'PAYPAL') {
+    return c.json({ error: 'Gateway mismatch for this order.' }, 400);
+  }
+  if (planId && planId !== order.planId) {
+    return c.json({ error: 'Plan mismatch detected during PayPal capture.' }, 400);
+  }
+
+  const submission = await dbGetArtistProfileSubmission(sql, user.id);
+  const pricingContext = resolveArtistPricingContext(user, submission);
+  if (pricingContext.isIndia) {
+    return c.json({ error: 'PayPal is not allowed for Indian domestic accounts.', code: 'WRONG_GATEWAY_FOR_COUNTRY' }, 403);
+  }
+
+  const overrides = await dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides');
+  const catalog = buildInternationalPlanCatalog(overrides || undefined);
+  const plan = catalog[order.planId];
+  if (!plan || typeof plan.priceUSD !== 'number') {
+    return c.json({ error: 'International plan not found.' }, 400);
+  }
+
+  if (order.status === 'paid') {
+    return c.json({
+      success: true,
+      alreadyProcessed: true,
+      message: 'PayPal payment already verified and plan activated.',
+      order,
+      plan
+    });
+  }
+
+  const diag = getPayPalSafeDiagnostics(c.env);
+  const isProd = c.env.NODE_ENV === 'production';
+
+  if (diag.isConfigured && !orderId.startsWith('PAYPAL_SB_')) {
+    const auth = await getPayPalAccessToken(c.env, c.get('fetcher'));
+    if (!auth.ok || !auth.token) {
+      return c.json({ error: auth.error || 'Failed to authenticate with PayPal.' }, 502);
+    }
+
+    let capData: any = null;
+    try {
+      const capRes = await c.get('fetcher')(`${getPayPalApiBase(c.env)}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${auth.token}`,
+          'Content-Type': 'application/json'
+        }
+      });
+      capData = await capRes.json().catch(() => ({}));
+      if (!capRes.ok) {
+        const failReason = capData?.message || capData?.details?.[0]?.description || `PayPal capture HTTP ${capRes.status}`;
+        order.status = 'failed';
+        order.failureReason = failReason;
+        await dbSaveOrder(sql, order);
+        await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), order, failReason);
+        return c.json({ error: failReason, status: 'FAILED' }, 400);
+      }
+    } catch (err: any) {
+      return c.json({ error: err?.message || 'PayPal network error during capture.' }, 502);
+    }
+
+    const capture = capData?.purchase_units?.[0]?.payments?.captures?.[0];
+    const captureStatus = String(capture?.status || capData?.status || '').toUpperCase();
+    const captureCurrency = String(capture?.amount?.currency_code || '').toUpperCase();
+    const captureValue = Number(capture?.amount?.value || 0);
+    const captureId = String(capture?.id || capData?.id || '');
+
+    if (captureStatus === 'PENDING') {
+      order.status = 'pending';
+      order.paymentId = captureId || undefined;
+      await dbSaveOrder(sql, order);
+      return c.json({
+        success: false,
+        status: 'PENDING',
+        message: 'PayPal payment is pending verification. Your plan will activate automatically once completed.',
+        order
+      }, 202);
+    }
+
+    if (captureStatus !== 'COMPLETED') {
+      const failReason = `PayPal capture status was ${captureStatus || 'UNKNOWN'}.`;
+      order.status = 'failed';
+      order.failureReason = failReason;
+      await dbSaveOrder(sql, order);
+      await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), order, failReason);
+      return c.json({ error: failReason, status: 'FAILED' }, 400);
+    }
+
+    if (captureCurrency !== 'USD' || Math.abs(captureValue - plan.priceUSD) > 0.009) {
+      order.status = 'failed';
+      order.failureReason = `Captured amount/currency mismatch (expected USD ${plan.priceUSD.toFixed(2)}, got ${captureCurrency} ${captureValue}).`;
+      await dbSaveOrder(sql, order);
+      await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), order, order.failureReason);
+      return c.json({ error: 'PayPal captured amount or currency verification failed.' }, 400);
+    }
+
+    await activatePlanForOrder(sql, c.env, c.get('fetcher'), order, captureId, {
+      verifiedAmount: captureValue,
+      verifiedCurrency: captureCurrency,
+      gateway: 'PAYPAL'
+    });
+
+    await dbSaveAuditLog(sql, {
+      id: 'aud_' + Date.now(),
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'PAYPAL_PAYMENT_CAPTURED',
+      entityType: 'Order',
+      entityId: orderId,
+      details: `PayPal capture ${captureId} verified for ${plan.name} ($${captureValue.toFixed(2)} USD).`,
+      timestamp: new Date().toISOString()
+    });
+
+    const dash = await dbGetDashboard(sql, user);
+    return c.json({
+      success: true,
+      gateway: 'PAYPAL',
+      status: 'COMPLETED',
+      message: `PayPal payment verified! ${plan.name} is now active.`,
+      order,
+      plan,
+      subscription: dash.subscription
+    });
+  }
+
+  // Non-production sandbox simulation only when real PayPal credentials aren't configured
+  if (!isProd && orderId.startsWith('PAYPAL_SB_')) {
+    const captureId = `CAP_SB_${Date.now().toString().slice(-8)}_${randomHex(3).toUpperCase()}`;
+    await activatePlanForOrder(sql, c.env, c.get('fetcher'), order, captureId, {
+      verifiedAmount: plan.priceUSD,
+      verifiedCurrency: 'USD',
+      gateway: 'PAYPAL'
+    });
+    const dash = await dbGetDashboard(sql, user);
+    return c.json({
+      success: true,
+      gateway: 'PAYPAL',
+      status: 'COMPLETED',
+      isTestMode: true,
+      configPending: true,
+      message: `Sandbox PayPal payment verified! ${plan.name} ($${plan.priceUSD.toFixed(2)} USD) is now active.`,
+      order,
+      plan,
+      subscription: dash.subscription
+    });
+  }
+
+  return c.json({ error: 'PayPal capture unavailable: merchant credentials not configured.', code: 'PAYPAL_CONFIG_PENDING' }, 503);
+});
+
+paymentRoutes.post('/api/paypal/record-failure', async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: 'Authentication required.' }, 401);
+  const sql = c.get('sql');
+  const { orderId, reason } = await parseJsonBody<{ orderId?: string; reason?: string }>(c);
+  if (orderId) {
+    const order = await dbGetOrderById(sql, orderId);
+    if (order && order.userId === user.id && order.status === 'created') {
+      const failReason = reason || 'PayPal checkout declined or aborted.';
+      order.status = 'failed';
+      order.failureReason = failReason;
+      await dbSaveOrder(sql, order);
+      await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), order, failReason);
+    }
+  }
+  return c.json({ success: true });
+});
+
+paymentRoutes.post('/api/paypal/record-cancellation', async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: 'Authentication required.' }, 401);
+  const sql = c.get('sql');
+  const { orderId } = await parseJsonBody<{ orderId?: string }>(c);
+  if (orderId) {
+    const order = await dbGetOrderById(sql, orderId);
+    if (order && order.userId === user.id && order.status === 'created') {
+      order.status = 'cancelled';
+      order.failureReason = 'Customer cancelled PayPal checkout.';
+      await dbSaveOrder(sql, order);
+    }
+  }
+  return c.json({ success: true });
+});
+
+paymentRoutes.post('/api/paypal/webhook', async (c) => {
+  const webhookId = c.env.PAYPAL_WEBHOOK_ID?.trim();
+  const diag = getPayPalSafeDiagnostics(c.env);
+  if (!webhookId || !diag.isConfigured) {
+    return c.json({ error: 'PayPal webhook verification is not configured.' }, 503);
+  }
+
+  const rawBody = await c.req.text();
+  let event: any = {};
+  try {
+    event = JSON.parse(rawBody);
+  } catch {
+    return c.json({ error: 'Malformed PayPal webhook payload.' }, 400);
+  }
+
+  const auth = await getPayPalAccessToken(c.env, c.get('fetcher'));
+  if (!auth.ok || !auth.token) {
+    return c.json({ error: 'Failed to authenticate for PayPal webhook verification.' }, 502);
+  }
+
+  const verifyPayload = {
+    auth_algo: c.req.header('paypal-auth-algo') || '',
+    cert_url: c.req.header('paypal-cert-url') || '',
+    transmission_id: c.req.header('paypal-transmission-id') || '',
+    transmission_sig: c.req.header('paypal-transmission-sig') || '',
+    transmission_time: c.req.header('paypal-transmission-time') || '',
+    webhook_id: webhookId,
+    webhook_event: event
+  };
+
+  if (!verifyPayload.transmission_id || !verifyPayload.transmission_sig) {
+    return c.json({ error: 'Missing PayPal webhook signature headers.' }, 400);
+  }
+
+  const verifyRes = await c.get('fetcher')(`${getPayPalApiBase(c.env)}/v1/notifications/verify-webhook-signature`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${auth.token}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(verifyPayload)
+  }).catch(() => null);
+  const verifyData = (await verifyRes?.json().catch(() => ({}))) as any;
+  if (!verifyRes?.ok || verifyData?.verification_status !== 'SUCCESS') {
+    return c.json({ error: 'Invalid PayPal webhook signature.' }, 400);
+  }
+
+  const eventId = String(event.id || `pp_evt_${Date.now()}_${randomHex(3)}`);
+  const eventType = String(event.event_type || 'unknown').toUpperCase();
+  const sql = c.get('sql');
+  const recorded = await dbTryRecordWebhookEvent(sql, eventId, eventType, 'PAYPAL');
+  if (!recorded) {
+    return c.json({ status: 'already_processed' });
+  }
+
+  const resource = event.resource || {};
+  const orderId = resource?.supplementary_data?.related_ids?.order_id || resource?.order_id;
+  const captureId = resource?.id;
+  const value = Number(resource?.amount?.value || 0);
+  const currency = String(resource?.amount?.currency_code || '').toUpperCase();
+
+  if (eventType === 'PAYMENT.CAPTURE.COMPLETED' && orderId && captureId) {
+    const order = await dbGetOrderById(sql, orderId);
+    if (order && order.status !== 'paid') {
+      if (currency !== 'USD' || Math.abs(value - (order.expectedAmount ?? order.amount)) > 0.009) {
+        order.status = 'failed';
+        order.failureReason = `PayPal webhook amount/currency mismatch (got ${currency} ${value}).`;
+        await dbSaveOrder(sql, order);
+        return c.json({ error: 'PayPal webhook amount mismatch.' }, 400);
+      }
+      await activatePlanForOrder(sql, c.env, c.get('fetcher'), order, String(captureId), {
+        verifiedAmount: value,
+        verifiedCurrency: currency,
+        gateway: 'PAYPAL'
+      });
+    }
+  } else if (eventType === 'PAYMENT.CAPTURE.PENDING' && orderId) {
+    const order = await dbGetOrderById(sql, orderId);
+    if (order && order.status === 'created') {
+      order.status = 'pending';
+      order.paymentId = captureId || order.paymentId;
+      await dbSaveOrder(sql, order);
+    }
+  } else if ((eventType === 'PAYMENT.CAPTURE.DENIED' || eventType === 'PAYMENT.CAPTURE.FAILED') && orderId) {
+    const order = await dbGetOrderById(sql, orderId);
+    if (order && order.status !== 'paid') {
+      const failReason = `PayPal webhook: ${eventType}`;
+      order.status = 'failed';
+      order.failureReason = failReason;
+      await dbSaveOrder(sql, order);
+      await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), order, failReason);
+    }
+  } else if ((eventType === 'PAYMENT.CAPTURE.REFUNDED' || eventType === 'PAYMENT.CAPTURE.REVERSED') && orderId) {
+    const order = await dbGetOrderById(sql, orderId);
+    if (order && order.status === 'paid') {
+      order.status = 'refunded';
+      order.refundedAt = new Date().toISOString();
+      order.refundReason = `PayPal webhook: ${eventType}`;
+      await dbSaveOrder(sql, order);
+      const user = await dbGetUserById(sql, order.userId);
+      if (user) {
+        const dash = await dbGetDashboard(sql, user);
+        if (dash.subscription?.orderId === order.orderId) {
+          dash.subscription.status = 'revoked';
+          dash.subscription.autoRenew = false;
+          dash.subscription.revocationReason = order.refundReason;
+          await dbSaveDashboard(sql, user.id, dash);
+        }
+        await sendArtistNotificationEmail(
+          c.env,
+          sql,
+          {
+            email: user.email,
+            subject: `RUDRAATMAA Refund Processed: ${order.planName}`,
+            title: 'PayPal Refund Processed',
+            body: `Your refund of $${Number(order.amount).toFixed(2)} USD for order ${order.orderId} has been processed.`,
+            purpose: 'refund_processed'
+          },
+          c.get('fetcher')
+        ).catch(() => {});
+      }
+    }
+  } else if (eventType === 'CUSTOMER.DISPUTE.CREATED') {
+    const disputedOrderId = resource?.disputed_transactions?.[0]?.seller_transaction_id || orderId;
+    if (disputedOrderId) {
+      const order = await dbGetOrderById(sql, disputedOrderId);
+      if (order) {
+        order.status = 'disputed';
+        order.disputeStatus = 'OPEN';
+        order.disputeReason = resource?.reason || 'Customer dispute opened on PayPal';
+        order.disputedAt = new Date().toISOString();
+        await dbSaveOrder(sql, order);
+      }
+    }
+  }
+
+  return c.json({ status: 'ok' });
+});
+
+// ==================== SUBSCRIPTION CANCELLATION ====================
+
+async function handleCancelSubscription(c: any) {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: 'Authentication required.' }, 401);
+
+  const sql = c.get('sql');
+  const dashboard = await dbGetDashboard(sql, user);
+  if (!dashboard.subscription) {
+    return c.json({ error: 'No active subscription found for this account.' }, 404);
+  }
+  dashboard.subscription.autoRenew = false;
+  dashboard.subscription.renewalStatus = 'cancelled';
+  dashboard.subscription.cancelledAt = new Date().toISOString();
+  await dbSaveDashboard(sql, user.id, dashboard);
+
+  return c.json({
+    success: true,
+    message: 'Auto-renewal has been cancelled. Your current plan benefits remain active through the end of the billing cycle.',
+    subscription: dashboard.subscription
+  });
+}
+
+paymentRoutes.post('/api/razorpay/cancel-subscription', requireApprovedArtist, handleCancelSubscription);
+paymentRoutes.post('/api/subscriptions/cancel', requireApprovedArtist, handleCancelSubscription);
+
 paymentRoutes.post('/api/checkout/initiate', (_c) => {
   return _c.json(
-    { error: 'Deprecated endpoint. Payment must be verified using Razorpay Checkout (/api/razorpay/create-order).' },
+    { error: 'Deprecated endpoint. Use /api/razorpay/create-order (India) or /api/paypal/create-order (International).' },
     410
   );
 });
 
 paymentRoutes.post('/api/checkout/complete', (_c) => {
   return _c.json(
-    { error: 'Direct plan activation is forbidden. Use cryptographic verification via /api/razorpay/verify-payment.' },
+    { error: 'Direct plan activation is forbidden. Payment must be verified server-side via Razorpay or PayPal.' },
     410
   );
 });
 
 paymentRoutes.post('/api/checkout/create-order', (_c) => {
   return _c.json(
-    { error: 'Deprecated endpoint. Use /api/razorpay/create-order.' },
+    { error: 'Deprecated endpoint. Use /api/razorpay/create-order (India) or /api/paypal/create-order (International).' },
     410
   );
 });
 
 paymentRoutes.post('/api/checkout/verify-payment', (_c) => {
   return _c.json(
-    { error: 'Deprecated endpoint. Use /api/razorpay/verify-payment.' },
+    { error: 'Deprecated endpoint. Use /api/razorpay/verify-payment or /api/paypal/capture-order.' },
     410
   );
 });

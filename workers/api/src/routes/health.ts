@@ -9,7 +9,6 @@ import {
   dbSavePlatformSetting,
   resolveDatabaseUrl
 } from '../db/neon';
-import { buildPlanCatalog } from '../lib/catalog';
 import { getSafeEmailDiagnostics } from '../lib/email';
 import { getStorageProviderName } from '../lib/storage';
 import { parseJsonBody } from '../lib/requestBody';
@@ -194,15 +193,6 @@ async function handleReadinessCheck(c: any) {
 
 healthRoutes.get('/ready', handleReadinessCheck);
 healthRoutes.get('/api/ready', handleReadinessCheck);
-
-healthRoutes.get('/api/plans', async (c) => {
-  const sql = c.get('sql');
-  const overrides = await dbGetPlatformSetting<Record<string, any>>(sql, 'plan_catalog_overrides');
-  const catalog = buildPlanCatalog(overrides || undefined);
-  return c.json({
-    plans: Object.values(catalog).filter((p) => p.id !== 'promo-first-10-monthly')
-  });
-});
 
 healthRoutes.get('/api/public/platform-status', async (c) => {
   const sql = c.get('sql');

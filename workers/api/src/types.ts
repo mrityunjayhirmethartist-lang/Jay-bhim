@@ -18,6 +18,10 @@ export interface WorkerEnv {
   RAZORPAY_KEY_ID?: string;
   RAZORPAY_KEY_SECRET?: string;
   RAZORPAY_WEBHOOK_SECRET?: string;
+  PAYPAL_CLIENT_ID?: string;
+  PAYPAL_CLIENT_SECRET?: string;
+  PAYPAL_WEBHOOK_ID?: string;
+  PAYPAL_ENV?: string;
   YOUTUBE_CLIENT_ID?: string;
   YOUTUBE_CLIENT_SECRET?: string;
   YOUTUBE_REDIRECT_URI?: string;
@@ -313,6 +317,34 @@ export interface AuditLog {
   timestamp: string;
 }
 
+export type PaymentGateway = 'RAZORPAY' | 'PAYPAL';
+export type PricingRegion = 'INDIA' | 'INTERNATIONAL';
+export type PaymentCurrency = 'INR' | 'USD';
+
+export interface ArtistPricingContext {
+  country: string;
+  region: PricingRegion;
+  currency: PaymentCurrency;
+  gateway: PaymentGateway;
+  isIndia: boolean;
+  isApproved: boolean;
+}
+
+export interface PricingAuditLogEntry {
+  id: string;
+  adminId: string;
+  adminEmail: string;
+  region: PricingRegion;
+  planId: string;
+  currency: PaymentCurrency;
+  previousPrice?: number;
+  newPrice?: number;
+  previousEnabled?: boolean;
+  newEnabled?: boolean;
+  reason?: string;
+  createdAt: string;
+}
+
 export interface RazorpayOrderRecord {
   orderId: string;
   userId: string;
@@ -324,7 +356,7 @@ export interface RazorpayOrderRecord {
   amount: number;
   amountPaise: number;
   currency: string;
-  status: 'created' | 'paid' | 'failed' | 'cancelled' | 'refunded';
+  status: 'created' | 'approved' | 'pending' | 'paid' | 'failed' | 'cancelled' | 'refunded' | 'disputed';
   recurringConsent: boolean;
   autoRenew: boolean;
   paymentId?: string;
@@ -335,6 +367,16 @@ export interface RazorpayOrderRecord {
   isTestMode: boolean;
   refundedAt?: string;
   refundReason?: string;
+  gateway?: PaymentGateway;
+  artistCountry?: string;
+  expectedAmount?: number;
+  verifiedAmount?: number;
+  verifiedCurrency?: string;
+  verifiedAt?: string;
+  gatewayOrderId?: string;
+  disputeStatus?: string;
+  disputeReason?: string;
+  disputedAt?: string;
 }
 
 export interface UserSubscriptionInfo {
@@ -348,6 +390,10 @@ export interface UserSubscriptionInfo {
   orderId: string;
   paymentId?: string;
   amount: number;
+  currency?: PaymentCurrency;
+  gateway?: PaymentGateway | 'PROMO' | 'ADMIN_GRANT';
+  renewalStatus?: 'active' | 'manual_renewal' | 'cancelled' | 'expired' | 'failed_renewal' | 'not_applicable';
+  manualRenewalRequired?: boolean;
   autoRenew: boolean;
   cancelledAt?: string;
   revokedAt?: string;
@@ -356,6 +402,7 @@ export interface UserSubscriptionInfo {
   daysRemaining?: number;
   isPromotional?: boolean;
   promoSlotNumber?: number;
+  lastRenewalNoticeKey?: string;
 }
 
 export interface PlanDefinition {
@@ -363,13 +410,22 @@ export interface PlanDefinition {
   name: string;
   type: 'one-time' | 'monthly' | 'annual';
   priceINR: number;
+  priceUSD?: number;
   amountPaise: number;
+  region?: PricingRegion;
+  currency?: PaymentCurrency;
+  gateway?: PaymentGateway;
   billingText: string;
   allowance: string;
   description: string;
   isSubscription: boolean;
   validityDays: number;
   enabled: boolean;
+  popular?: boolean;
+  badge?: string;
+  annualCalculation?: string;
+  taxNote?: string;
+  renewalNote?: string;
   features: string[];
 }
 

@@ -1,10 +1,14 @@
 import {
   AiServiceSettings,
   ArtistAccessSummary,
+  ArtistPricingContext,
   ArtistProfilePayload,
   ArtistProfileStatus,
+  PaymentCurrency,
+  PaymentGateway,
   PlatformSettings,
   PlanDefinition,
+  PricingRegion,
   StoredUser,
   UserDashboardData
 } from '../types';
@@ -263,17 +267,259 @@ export const BASE_PLAN_CATALOG: Record<string, PlanDefinition> = {
   }
 };
 
+export const INTERNATIONAL_PLAN_CATALOG: Record<string, PlanDefinition> = {
+  'intl-one-time': {
+    id: 'intl-one-time',
+    name: 'One-Time Distribution',
+    type: 'one-time',
+    priceINR: 0,
+    priceUSD: 3.99,
+    amountPaise: 399,
+    region: 'INTERNATIONAL',
+    currency: 'USD',
+    gateway: 'PAYPAL',
+    billingText: 'one-time payment',
+    allowance: '1 single or release distribution',
+    description: 'Standalone international distribution with free ISRC & UPC barcodes and zero recurring commitment.',
+    isSubscription: false,
+    validityDays: 365,
+    enabled: true,
+    taxNote: 'Applicable local taxes may apply at PayPal checkout.',
+    renewalNote: 'One-time payment. No automatic renewal.',
+    features: [
+      '1 music release distribution to major global DSPs',
+      'Free automated ISRC & UPC barcode generation',
+      'Lossless WAV / FLAC audio ingestion & validation',
+      'Cover artwork technical compliance verification',
+      'Release scheduling (14+ days in advance)',
+      'Transparent artist royalty reporting',
+      'Centralized international artist dashboard',
+      'Email support assistance'
+    ]
+  },
+  'intl-basic-monthly': {
+    id: 'intl-basic-monthly',
+    name: 'Basic Monthly',
+    type: 'monthly',
+    priceINR: 0,
+    priceUSD: 7.0,
+    amountPaise: 700,
+    region: 'INTERNATIONAL',
+    currency: 'USD',
+    gateway: 'PAYPAL',
+    billingText: '/month',
+    allowance: '1 release submission per billing month',
+    description: 'Reliable monthly distribution plan for independent international artists releasing consistently.',
+    isSubscription: true,
+    validityDays: 30,
+    enabled: true,
+    taxNote: 'Applicable local taxes may apply at PayPal checkout.',
+    renewalNote: 'Manual renewal required before expiry unless PayPal recurring billing is enabled on merchant account.',
+    features: [
+      '1 release submission per monthly billing cycle',
+      '1 primary artist profile management',
+      'Free automated ISRC & UPC assignment',
+      'Audio & artwork quality validation',
+      'Centralized catalog management',
+      'Monthly digital royalty statements',
+      'Standard support ticketing (24–48h response)'
+    ]
+  },
+  'intl-premium-monthly': {
+    id: 'intl-premium-monthly',
+    name: 'Premium Monthly',
+    type: 'monthly',
+    priceINR: 0,
+    priceUSD: 8.99,
+    amountPaise: 899,
+    region: 'INTERNATIONAL',
+    currency: 'USD',
+    gateway: 'PAYPAL',
+    billingText: '/month',
+    allowance: 'Unlimited releases (fair use)',
+    popular: true,
+    badge: 'Most Popular',
+    description: 'All available premium distribution features for active international artists, producers, and labels.',
+    isSubscription: true,
+    validityDays: 30,
+    enabled: true,
+    taxNote: 'Applicable local taxes may apply at PayPal checkout.',
+    renewalNote: 'Manual renewal required before expiry unless PayPal recurring billing is enabled on merchant account.',
+    features: [
+      'All available premium distribution features included',
+      'Unlimited release submissions (fair-use policy)',
+      'Unlimited managed artist profiles',
+      'Multi-label catalog management',
+      'Smart Links & custom pre-save landing pages',
+      'Catalog export & track-level royalty breakdown',
+      'Team member workspace invites (Label Manager / Viewer)',
+      'Fast-track metadata inspection queue',
+      'Dedicated priority artist relations desk'
+    ]
+  },
+  'intl-premium-yearly': {
+    id: 'intl-premium-yearly',
+    name: 'Premium Yearly',
+    type: 'annual',
+    priceINR: 0,
+    priceUSD: 15.99,
+    amountPaise: 1599,
+    region: 'INTERNATIONAL',
+    currency: 'USD',
+    gateway: 'PAYPAL',
+    billingText: '/year',
+    allowance: 'Unlimited releases for 12 months (fair use)',
+    badge: 'Best Value',
+    description: 'All available premium distribution features billed once yearly at the special international rate of $15.99/year.',
+    isSubscription: true,
+    validityDays: 365,
+    enabled: true,
+    taxNote: 'Applicable local taxes may apply at PayPal checkout.',
+    renewalNote: 'Billed upfront for 12 months. Manual renewal required before expiry unless PayPal recurring billing is enabled.',
+    features: [
+      'All available premium distribution features included',
+      'Unlimited release submissions all year long (fair use)',
+      'Unlimited managed artist profiles & label entities',
+      'Smart Links & custom pre-save landing pages',
+      'Multi-user team management & workspace permissions',
+      'Priority technical & metadata review queue',
+      'Consolidated annual royalty reporting & CSV exports',
+      'Full 12-month locked rate of $15.99 USD'
+    ]
+  }
+};
+
+export function isIndiaCountry(country?: unknown): boolean {
+  const c = String(country || '').trim().toLowerCase();
+  if (!c) return false;
+  return (
+    c === 'india' ||
+    c === 'in' ||
+    c === 'ind' ||
+    c === 'bharat' ||
+    c === 'republic of india'
+  );
+}
+
+export function resolvePricingRegion(country?: unknown): PricingRegion {
+  return isIndiaCountry(country) ? 'INDIA' : 'INTERNATIONAL';
+}
+
+export function resolvePaymentCurrency(country?: unknown): PaymentCurrency {
+  return isIndiaCountry(country) ? 'INR' : 'USD';
+}
+
+export function resolvePaymentGateway(country?: unknown): PaymentGateway {
+  return isIndiaCountry(country) ? 'RAZORPAY' : 'PAYPAL';
+}
+
+export function resolveArtistPricingContext(
+  user: StoredUser,
+  submission?: { status?: string; profileData?: Partial<ArtistProfilePayload> | null } | null
+): ArtistPricingContext {
+  const profileCountry = String(
+    submission?.profileData?.country ||
+      user.artistProfile?.country ||
+      user.country ||
+      ''
+  ).trim();
+  const isIndia = isIndiaCountry(profileCountry);
+  const access = evaluateArtistAccessState(user, submission as any);
+  return {
+    country: profileCountry || 'Unknown',
+    region: isIndia ? 'INDIA' : 'INTERNATIONAL',
+    currency: isIndia ? 'INR' : 'USD',
+    gateway: isIndia ? 'RAZORPAY' : 'PAYPAL',
+    isIndia,
+    isApproved: access.isApproved
+  };
+}
+
+export function formatMoney(amount: number, currency: string = 'INR'): string {
+  const cur = String(currency || 'INR').toUpperCase();
+  const num = Number(amount || 0);
+  if (cur === 'USD') return `$${num.toFixed(2)}`;
+  return Number.isInteger(num) ? `₹${num}` : `₹${num.toFixed(2)}`;
+}
+
+/**
+ * Returns authoritative Indian INR plan catalog (preserves existing Indian prices).
+ */
 export function buildPlanCatalog(overrides?: Record<string, Partial<PlanDefinition>>): Record<string, PlanDefinition> {
   const catalog: Record<string, PlanDefinition> = {};
   for (const [id, def] of Object.entries(BASE_PLAN_CATALOG)) {
     const ov = overrides?.[id];
+    const priceINR = typeof ov?.priceINR === 'number' && Number.isFinite(ov.priceINR) && ov.priceINR >= 0 ? ov.priceINR : def.priceINR;
     catalog[id] = {
       ...def,
       ...(ov || {}),
+      priceINR,
+      amountPaise: Math.round(priceINR * 100),
+      region: 'INDIA',
+      currency: 'INR',
+      gateway: 'RAZORPAY',
+      taxNote: ov?.taxNote || def.taxNote || 'Inclusive of standard platform & barcode fees.',
+      renewalNote:
+        ov?.renewalNote ||
+        def.renewalNote ||
+        (def.isSubscription
+          ? `Renews ${def.type === 'annual' ? 'yearly' : 'monthly'} only with your explicit authorization. Cancel anytime.`
+          : 'One-time payment. No automatic renewal.'),
       enabled: typeof ov?.enabled === 'boolean' ? ov.enabled : def.enabled
     };
   }
   return catalog;
+}
+
+/**
+ * Returns authoritative International USD plan catalog (exact USD prices preserved).
+ */
+export function buildInternationalPlanCatalog(
+  overrides?: Record<string, Partial<PlanDefinition>>
+): Record<string, PlanDefinition> {
+  const catalog: Record<string, PlanDefinition> = {};
+  for (const [id, def] of Object.entries(INTERNATIONAL_PLAN_CATALOG)) {
+    const ov = overrides?.[id];
+    const baseUsd = Number(def.priceUSD ?? 0);
+    // Only allow valid non-negative USD overrides if explicitly set in international overrides
+    const priceUSD =
+      typeof ov?.priceUSD === 'number' && Number.isFinite(ov.priceUSD) && ov.priceUSD > 0
+        ? Math.round(ov.priceUSD * 100) / 100
+        : baseUsd;
+    catalog[id] = {
+      ...def,
+      ...(ov || {}),
+      priceINR: 0,
+      priceUSD,
+      amountPaise: Math.round(priceUSD * 100),
+      region: 'INTERNATIONAL',
+      currency: 'USD',
+      gateway: 'PAYPAL',
+      enabled: typeof ov?.enabled === 'boolean' ? ov.enabled : def.enabled
+    };
+  }
+  return catalog;
+}
+
+export function buildCombinedPlanCatalog(
+  overrides?: Record<string, Partial<PlanDefinition>>
+): Record<string, PlanDefinition> {
+  return {
+    ...buildPlanCatalog(overrides),
+    ...buildInternationalPlanCatalog(overrides)
+  };
+}
+
+export function buildPlansForRegion(
+  region: PricingRegion,
+  overrides?: Record<string, Partial<PlanDefinition>>,
+  includeDisabled: boolean = false
+): PlanDefinition[] {
+  const catalog = region === 'INDIA' ? buildPlanCatalog(overrides) : buildInternationalPlanCatalog(overrides);
+  return Object.values(catalog).filter((p) => {
+    if (p.id === 'promo-first-10-monthly') return false;
+    return includeDisabled ? true : p.enabled !== false;
+  });
 }
 
 export function createEmptyDashboard(user: StoredUser): UserDashboardData {
@@ -543,10 +789,12 @@ export function evaluateArtistAccessState(
 export function getPlanReleaseLimit(planId: string): { limit: number | null; scope: 'one-time' | 'monthly' | 'annual' | 'promo' } {
   switch (planId) {
     case 'single-track':
+    case 'intl-one-time':
       return { limit: 1, scope: 'one-time' };
     case 'ep-album':
       return { limit: 1, scope: 'one-time' };
     case 'starter-monthly':
+    case 'intl-basic-monthly':
       return { limit: 1, scope: 'monthly' };
     case 'starter-annual':
       return { limit: 12, scope: 'annual' };
@@ -558,6 +806,8 @@ export function getPlanReleaseLimit(planId: string): { limit: number | null; sco
       return { limit: 5, scope: 'promo' };
     case 'unlimited-monthly':
     case 'unlimited-annual':
+    case 'intl-premium-monthly':
+    case 'intl-premium-yearly':
       return { limit: null, scope: 'monthly' };
     default:
       return { limit: 0, scope: 'one-time' };

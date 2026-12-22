@@ -8,6 +8,7 @@ import {
   OtpPurpose,
   OtpRecord,
   PlatformSettings,
+  PricingAuditLogEntry,
   RazorpayOrderRecord,
   Session,
   SqlDriver,
@@ -568,19 +569,32 @@ function mapOrderRow(r: Record<string, any>): RazorpayOrderRecord {
     paidAt: r.paid_at ? new Date(r.paid_at).toISOString() : undefined,
     isTestMode: Boolean(r.is_test_mode),
     refundedAt: r.refunded_at ? new Date(r.refunded_at).toISOString() : undefined,
-    refundReason: r.refund_reason || undefined
+    refundReason: r.refund_reason || undefined,
+    gateway: (r.gateway || (String(r.currency || 'INR').toUpperCase() === 'USD' ? 'PAYPAL' : 'RAZORPAY')) as 'RAZORPAY' | 'PAYPAL',
+    artistCountry: r.artist_country || undefined,
+    expectedAmount: r.expected_amount !== undefined && r.expected_amount !== null ? Number(r.expected_amount) : Number(r.amount),
+    verifiedAmount: r.verified_amount !== undefined && r.verified_amount !== null ? Number(r.verified_amount) : undefined,
+    verifiedCurrency: r.verified_currency || undefined,
+    verifiedAt: r.verified_at ? new Date(r.verified_at).toISOString() : undefined,
+    gatewayOrderId: r.gateway_order_id || undefined,
+    disputeStatus: r.dispute_status || undefined,
+    disputeReason: r.dispute_reason || undefined,
+    disputedAt: r.disputed_at ? new Date(r.disputed_at).toISOString() : undefined
   };
 }
 
 export async function dbSaveOrder(sql: SqlDriver, order: RazorpayOrderRecord): Promise<void> {
+  const gateway = order.gateway || (String(order.currency || 'INR').toUpperCase() === 'USD' ? 'PAYPAL' : 'RAZORPAY');
   await sql.query(
     `INSERT INTO razorpay_orders (
        order_id, user_id, user_email, user_name, plan_id, plan_name, plan_type,
        amount, amount_paise, currency, status, recurring_consent, auto_renew,
        payment_id, signature, failure_reason, created_at, paid_at, is_test_mode,
-       refunded_at, refund_reason
+       refunded_at, refund_reason, gateway, artist_country, expected_amount,
+       verified_amount, verified_currency, verified_at, gateway_order_id,
+       dispute_status, dispute_reason, disputed_at
      )
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
      ON CONFLICT (order_id) DO UPDATE SET
        status = EXCLUDED.status,
        auto_renew = EXCLUDED.auto_renew,
@@ -589,7 +603,17 @@ export async function dbSaveOrder(sql: SqlDriver, order: RazorpayOrderRecord): P
        failure_reason = EXCLUDED.failure_reason,
        paid_at = EXCLUDED.paid_at,
        refunded_at = EXCLUDED.refunded_at,
-       refund_reason = EXCLUDED.refund_reason`,
+       refund_reason = EXCLUDED.refund_reason,
+       gateway = EXCLUDED.gateway,
+       artist_country = COALESCE(EXCLUDED.artist_country, razorpay_orders.artist_country),
+       expected_amount = COALESCE(EXCLUDED.expected_amount, razorpay_orders.expected_amount),
+       verified_amount = COALESCE(EXCLUDED.verified_amount, razorpay_orders.verified_amount),
+       verified_currency = COALESCE(EXCLUDED.verified_currency, razorpay_orders.verified_currency),
+       verified_at = COALESCE(EXCLUDED.verified_at, razorpay_orders.verified_at),
+       gateway_order_id = COALESCE(EXCLUDED.gateway_order_id, razorpay_orders.gateway_order_id),
+       dispute_status = EXCLUDED.dispute_status,
+       dispute_reason = EXCLUDED.dispute_reason,
+       disputed_at = EXCLUDED.disputed_at`,
     [
       order.orderId,
       order.userId,
@@ -611,7 +635,17 @@ export async function dbSaveOrder(sql: SqlDriver, order: RazorpayOrderRecord): P
       order.paidAt || null,
       order.isTestMode,
       order.refundedAt || null,
-      order.refundReason || null
+      order.refundReason || null,
+      gateway,
+      order.artistCountry || null,
+      order.expectedAmount ?? order.amount,
+      order.verifiedAmount ?? null,
+      order.verifiedCurrency || null,
+      order.verifiedAt || null,
+      order.gatewayOrderId || order.orderId,
+      order.disputeStatus || null,
+      order.disputeReason || null,
+      order.disputedAt || null
     ]
   );
 }
@@ -628,15 +662,64 @@ export async function dbListOrders(sql: SqlDriver, userId?: string): Promise<Raz
   return res.rows.map(mapOrderRow);
 }
 
-export async function dbTryRecordWebhookEvent(sql: SqlDriver, eventId: string, eventType: string): Promise<boolean> {
+export async function dbTryRecordWebhookEvent(
+  sql: SqlDriver,
+  eventId: string,
+  eventType: string,
+  gateway: 'RAZORPAY' | 'PAYPAL' = 'RAZORPAY'
+): Promise<boolean> {
   const res = await sql.query(
-    `INSERT INTO razorpay_webhook_events (event_id, event_type)
-     VALUES ($1, $2)
+    `INSERT INTO razorpay_webhook_events (event_id, event_type, gateway)
+     VALUES ($1, $2, $3)
      ON CONFLICT (event_id) DO NOTHING
      RETURNING event_id`,
-    [eventId, eventType]
+    [eventId, eventType, gateway]
   );
   return res.rows.length > 0;
+}
+
+export async function dbSavePricingAuditLog(sql: SqlDriver, entry: PricingAuditLogEntry): Promise<void> {
+  await sql.query(
+    `INSERT INTO pricing_audit_logs (
+       id, admin_id, admin_email, region, plan_id, currency,
+       previous_price, new_price, previous_enabled, new_enabled, reason, created_at
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [
+      entry.id,
+      entry.adminId,
+      entry.adminEmail,
+      entry.region,
+      entry.planId,
+      entry.currency,
+      entry.previousPrice ?? null,
+      entry.newPrice ?? null,
+      typeof entry.previousEnabled === 'boolean' ? entry.previousEnabled : null,
+      typeof entry.newEnabled === 'boolean' ? entry.newEnabled : null,
+      entry.reason || null,
+      entry.createdAt
+    ]
+  );
+}
+
+export async function dbListPricingAuditLogs(sql: SqlDriver, limit = 100): Promise<PricingAuditLogEntry[]> {
+  const res = await sql.query(
+    `SELECT * FROM pricing_audit_logs ORDER BY created_at DESC LIMIT $1`,
+    [Math.max(1, Math.min(limit, 500))]
+  ).catch(() => ({ rows: [] as Record<string, any>[], rowCount: 0 }));
+  return res.rows.map((r) => ({
+    id: r.id,
+    adminId: r.admin_id,
+    adminEmail: r.admin_email,
+    region: r.region,
+    planId: r.plan_id,
+    currency: r.currency,
+    previousPrice: r.previous_price !== null && r.previous_price !== undefined ? Number(r.previous_price) : undefined,
+    newPrice: r.new_price !== null && r.new_price !== undefined ? Number(r.new_price) : undefined,
+    previousEnabled: r.previous_enabled === null || r.previous_enabled === undefined ? undefined : Boolean(r.previous_enabled),
+    newEnabled: r.new_enabled === null || r.new_enabled === undefined ? undefined : Boolean(r.new_enabled),
+    reason: r.reason || undefined,
+    createdAt: new Date(r.created_at).toISOString()
+  }));
 }
 
 // ==================== NOTIFICATIONS & AUDIT LOGS ====================

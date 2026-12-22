@@ -2382,10 +2382,179 @@ app.get('/api/admin/users', requireAdmin, (req, res) => {
   return res.json({ users: list });
 });
 
-// Public Plans API
-app.get('/api/plans', (_req, res) => {
-  const enabledPlans = Object.values(PLAN_CATALOG).filter(p => p.enabled !== false);
-  return res.json({ plans: enabledPlans });
+// Public Plans API (Preserves exact Indian INR plans & exposes exact International USD plans)
+const INTERNATIONAL_PLANS_EXPRESS = [
+  {
+    id: 'intl-one-time',
+    name: 'One-Time Distribution',
+    type: 'one-time',
+    priceINR: 0,
+    priceUSD: 3.99,
+    amountPaise: 399,
+    region: 'INTERNATIONAL',
+    currency: 'USD',
+    gateway: 'PAYPAL',
+    billingText: 'one-time payment',
+    allowance: '1 single or release distribution',
+    description: 'Standalone international distribution with free ISRC & UPC barcodes.',
+    isSubscription: false,
+    validityDays: 365,
+    enabled: true,
+    taxNote: 'Applicable local taxes may apply at PayPal checkout.',
+    renewalNote: 'One-time payment. No automatic renewal.',
+    features: ['1 music release distribution to major global DSPs', 'Free ISRC & UPC barcodes', 'Lossless WAV/FLAC ingestion', 'Artist royalty reporting']
+  },
+  {
+    id: 'intl-basic-monthly',
+    name: 'Basic Monthly',
+    type: 'monthly',
+    priceINR: 0,
+    priceUSD: 7.0,
+    amountPaise: 700,
+    region: 'INTERNATIONAL',
+    currency: 'USD',
+    gateway: 'PAYPAL',
+    billingText: '/month',
+    allowance: '1 release submission per billing month',
+    description: 'Monthly international distribution plan for steady solo creators.',
+    isSubscription: true,
+    validityDays: 30,
+    enabled: true,
+    taxNote: 'Applicable local taxes may apply at PayPal checkout.',
+    renewalNote: 'Manual renewal required before expiry unless PayPal recurring billing is enabled.',
+    features: ['1 release submission per billing month', '1 primary artist profile', 'Free ISRC & UPC assignment', 'Monthly royalty statements']
+  },
+  {
+    id: 'intl-premium-monthly',
+    name: 'Premium Monthly',
+    type: 'monthly',
+    popular: true,
+    badge: 'Most Popular',
+    priceINR: 0,
+    priceUSD: 8.99,
+    amountPaise: 899,
+    region: 'INTERNATIONAL',
+    currency: 'USD',
+    gateway: 'PAYPAL',
+    billingText: '/month',
+    allowance: 'Unlimited releases (fair use)',
+    description: 'All available premium distribution features.',
+    isSubscription: true,
+    validityDays: 30,
+    enabled: true,
+    taxNote: 'Applicable local taxes may apply at PayPal checkout.',
+    renewalNote: 'Manual renewal required before expiry unless PayPal recurring billing is enabled.',
+    features: ['All available premium distribution features', 'Unlimited releases (fair use)', 'Smart Links & pre-saves', 'Multi-label & team access']
+  },
+  {
+    id: 'intl-premium-yearly',
+    name: 'Premium Yearly',
+    type: 'annual',
+    badge: 'Best Value',
+    priceINR: 0,
+    priceUSD: 15.99,
+    amountPaise: 1599,
+    region: 'INTERNATIONAL',
+    currency: 'USD',
+    gateway: 'PAYPAL',
+    billingText: '/year',
+    allowance: 'Unlimited releases for 12 months (fair use)',
+    description: 'All available premium distribution features at $15.99/year.',
+    isSubscription: true,
+    validityDays: 365,
+    enabled: true,
+    taxNote: 'Applicable local taxes may apply at PayPal checkout.',
+    renewalNote: 'Billed upfront for 12 months. Manual renewal required before expiry.',
+    features: ['All available premium distribution features', 'Unlimited releases all year long', 'Locked rate of $15.99 USD/year', 'Priority artist desk']
+  }
+];
+
+function isIndiaCountryServer(country?: unknown): boolean {
+  const c = String(country || '').trim().toLowerCase();
+  return c === 'india' || c === 'in' || c === 'ind' || c === 'bharat' || c === 'republic of india';
+}
+
+app.get('/api/plans', (req, res) => {
+  const indianPlans = Object.values(PLAN_CATALOG).filter(p => p.enabled !== false).map(p => ({ ...p, region: 'INDIA', currency: 'INR', gateway: 'RAZORPAY' }));
+  const regionQuery = String(req.query.region || '').toUpperCase();
+  const user = getAuthenticatedUser(req);
+  const country = user?.artistProfile?.country || user?.country || '';
+  const activeRegion = user ? (isIndiaCountryServer(country) ? 'INDIA' : 'INTERNATIONAL') : regionQuery === 'INTERNATIONAL' ? 'INTERNATIONAL' : 'INDIA';
+  return res.json({
+    success: true,
+    region: activeRegion,
+    currency: activeRegion === 'INDIA' ? 'INR' : 'USD',
+    gateway: activeRegion === 'INDIA' ? 'RAZORPAY' : 'PAYPAL',
+    plans: activeRegion === 'INDIA' ? indianPlans : INTERNATIONAL_PLANS_EXPRESS,
+    indianPlans,
+    internationalPlans: INTERNATIONAL_PLANS_EXPRESS
+  });
+});
+
+app.get('/api/paypal/config', (_req, res) => {
+  const isConfigured = Boolean(process.env.PAYPAL_CLIENT_ID?.trim() && process.env.PAYPAL_CLIENT_SECRET?.trim());
+  const isLive = isConfigured && String(process.env.PAYPAL_ENV || '').toLowerCase() === 'live';
+  return res.json({
+    clientId: isConfigured ? process.env.PAYPAL_CLIENT_ID : '',
+    isConfigured,
+    isLive,
+    mode: isConfigured ? (isLive ? 'live' : 'sandbox') : 'unconfigured',
+    webhookConfigured: Boolean(process.env.PAYPAL_WEBHOOK_ID?.trim()),
+    merchantEligibilityStatus: isLive ? 'live' : isConfigured ? 'sandbox_ready' : 'configuration_pending',
+    recurringBillingSupported: false,
+    renewalMode: 'manual_renewal',
+    currency: 'USD',
+    eligibilityNotice: isConfigured
+      ? isLive
+        ? 'PayPal live mode enabled.'
+        : 'PayPal sandbox mode active. Confirm merchant eligibility before switching to live.'
+      : 'PayPal credentials are not configured yet (configuration pending).'
+  });
+});
+
+app.get('/api/payments/context', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Authentication required.' });
+  const country = String(user.artistProfile?.country || user.country || '').trim();
+  const isIndia = isIndiaCountryServer(country);
+  const region = isIndia ? 'INDIA' : 'INTERNATIONAL';
+  const indianPlans = Object.values(PLAN_CATALOG).filter(p => p.enabled !== false).map(p => ({ ...p, region: 'INDIA', currency: 'INR', gateway: 'RAZORPAY' }));
+  const paypalConfigured = Boolean(process.env.PAYPAL_CLIENT_ID?.trim() && process.env.PAYPAL_CLIENT_SECRET?.trim());
+  return res.json({
+    success: true,
+    pricingContext: {
+      country: country || 'Unknown',
+      region,
+      currency: isIndia ? 'INR' : 'USD',
+      gateway: isIndia ? 'RAZORPAY' : 'PAYPAL',
+      isIndia,
+      isApproved: String(user.artistProfileStatus || '').toUpperCase() === 'APPROVED'
+    },
+    plans: isIndia ? indianPlans : INTERNATIONAL_PLANS_EXPRESS,
+    gateways: {
+      razorpay: {
+        isConfigured: Boolean(process.env.RAZORPAY_KEY_ID?.trim() && process.env.RAZORPAY_KEY_SECRET?.trim()),
+        isLive: Boolean(process.env.RAZORPAY_KEY_ID?.startsWith('rzp_live_')),
+        mode: process.env.RAZORPAY_KEY_ID?.startsWith('rzp_live_') ? 'live' : 'test',
+        currency: 'INR'
+      },
+      paypal: {
+        isConfigured: paypalConfigured,
+        isLive: paypalConfigured && String(process.env.PAYPAL_ENV || '').toLowerCase() === 'live',
+        mode: paypalConfigured ? (String(process.env.PAYPAL_ENV || '').toLowerCase() === 'live' ? 'live' : 'sandbox') : 'unconfigured',
+        merchantEligibilityStatus: paypalConfigured ? 'sandbox_ready' : 'configuration_pending',
+        currency: 'USD'
+      }
+    }
+  });
+});
+
+app.get('/api/dashboard/payments', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: 'Unauthorized.' });
+  const payments = Array.from(razorpayOrders.values()).filter(o => o.userId === user.id);
+  const dash = userDashboards.get(user.id);
+  return res.json({ success: true, payments, subscription: dash?.subscription || null });
 });
 
 // Admin All Plans API (Enabled and Disabled)
@@ -2754,13 +2923,29 @@ app.post('/api/razorpay/create-order', (req, res) => {
     });
   }
 
-  const { planId, autoRenewConsent } = req.body;
+  const artistCountry = String(user.artistProfile?.country || user.country || '').trim();
+  if (!isIndiaCountryServer(artistCountry)) {
+    return res.status(403).json({
+      error: `Razorpay INR checkout is exclusively for Artists located in India. Your approved profile country is "${artistCountry}". Please use PayPal USD checkout.`,
+      code: 'WRONG_GATEWAY_FOR_COUNTRY',
+      expectedGateway: 'PAYPAL',
+      expectedCurrency: 'USD'
+    });
+  }
+
+  const { planId, autoRenewConsent, currency, amount } = req.body;
+  if (currency && String(currency).toUpperCase() !== 'INR') {
+    return res.status(400).json({ error: 'Invalid currency for Indian Razorpay checkout. Only INR is permitted.', code: 'INVALID_CURRENCY' });
+  }
   const plan = PLAN_CATALOG[planId];
   if (!plan) {
     return res.status(400).json({ error: 'Invalid product or plan specified in catalogue.' });
   }
   if (plan.enabled === false) {
     return res.status(400).json({ error: 'This plan is currently disabled and not available for new purchases.' });
+  }
+  if (amount !== undefined && Math.abs(Number(amount) - Number(plan.priceINR)) > 0.001) {
+    return res.status(400).json({ error: 'Payment amount does not match server pricing.', code: 'INVALID_AMOUNT' });
   }
 
   // Prevent duplicate orders from repeated rapid clicks (within 3 seconds)

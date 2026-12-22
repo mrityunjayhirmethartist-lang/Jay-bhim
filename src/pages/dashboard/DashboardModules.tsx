@@ -3,7 +3,13 @@ import { useRouter } from '../../context/RouterContext';
 import { useAuth } from '../../context/AuthContext';
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import { LabelItem, ArtistProfile, SupportTicket, SmartLink, SmartLinkStores, Release, OtherRequest, TransactionItem, MonthlyRoyalty } from '../../types';
-import { PRICING_PLANS } from '../../data/pricingData';
+import {
+  PRICING_PLANS,
+  INTERNATIONAL_PRICING_PLANS,
+  ALL_PRICING_PLANS,
+  formatCurrencyAmount,
+  getRegionForCountry
+} from '../../data/pricingData';
 import { apiUrl, parseJsonSafe, formatNetworkError } from '../../utils/api';
 import { AdminReleaseManagement } from '../../components/admin/AdminReleaseManagement';
 import {
@@ -1770,10 +1776,13 @@ export const SupportPage: React.FC = () => {
 // ======================== 7. SUBSCRIPTION MANAGEMENT ========================
 export const SubscriptionPlanPage: React.FC = () => {
   const { navigate } = useRouter();
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const [activePlanId, setActivePlanId] = useState<string | null>(null);
   const [subscription, setSubscription] = useState<any>(null);
   const [promoSummary, setPromoSummary] = useState<any>(null);
+  const [pricingContext, setPricingContext] = useState<any>(null);
+  const [paymentHistory, setPaymentHistory] = useState<any[]>([]);
+  const [selectedReceipt, setSelectedReceipt] = useState<any | null>(null);
   const [cancelLoading, setCancelLoading] = useState(false);
   const [cancelMessage, setCancelMessage] = useState<string | null>(null);
   const [dataUnavailable, setDataUnavailable] = useState(false);
@@ -1781,16 +1790,40 @@ export const SubscriptionPlanPage: React.FC = () => {
   const fetchSubscriptionData = () => {
     if (!token) return;
     setDataUnavailable(false);
-    fetch(apiUrl('/api/dashboard/data'), { headers: { Authorization: `Bearer ${token}` } })
-      .then(async res => {
-        const d = await res.json().catch(() => ({}));
-        if (res.status === 503 || d.dataUnavailable) {
+    Promise.all([
+      fetch(apiUrl('/api/dashboard/data'), { headers: { Authorization: `Bearer ${token}` } }).then(async r => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) })),
+      fetch(apiUrl('/api/payments/context'), { headers: { Authorization: `Bearer ${token}` } }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, data: {} })),
+      fetch(apiUrl('/api/dashboard/payments'), { headers: { Authorization: `Bearer ${token}` } }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, data: {} }))
+    ])
+      .then(([dashRes, ctxRes, payRes]) => {
+        if (dashRes.status === 503 || dashRes.data.dataUnavailable) {
           setDataUnavailable(true);
           return;
         }
-        setActivePlanId(d.planId || null);
-        setSubscription(d.subscription || null);
-        setPromoSummary(d.promotionalProgram || null);
+        setActivePlanId(dashRes.data.planId || null);
+        setSubscription(dashRes.data.subscription || null);
+        setPromoSummary(dashRes.data.promotionalProgram || null);
+        if (ctxRes.ok && ctxRes.data.pricingContext) {
+          setPricingContext({
+            ...ctxRes.data.pricingContext,
+            plans: ctxRes.data.plans,
+            accessState: ctxRes.data.accessState,
+            canPay: ctxRes.data.accessState === 'APPROVED',
+            lockReason: ctxRes.data.artistAccess?.message
+          });
+        } else if (ctxRes.ok && ctxRes.data.context) {
+          setPricingContext(ctxRes.data.context);
+        } else if (dashRes.data.pricingContext) {
+          setPricingContext(dashRes.data.pricingContext);
+        }
+        const payRows = Array.isArray(payRes.data.payments)
+          ? payRes.data.payments
+          : Array.isArray(payRes.data.orders)
+            ? payRes.data.orders
+            : [];
+        if (payRes.ok && payRows.length > 0) {
+          setPaymentHistory(payRows);
+        }
       })
       .catch(() => setDataUnavailable(true));
   };
@@ -1802,7 +1835,7 @@ export const SubscriptionPlanPage: React.FC = () => {
   const handleCancelAutoRenew = async () => {
     setCancelLoading(true);
     try {
-      const res = await fetch(apiUrl('/api/razorpay/cancel-subscription'), {
+      const res = await fetch(apiUrl('/api/subscriptions/cancel'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
       });
@@ -1816,8 +1849,23 @@ export const SubscriptionPlanPage: React.FC = () => {
     }
   };
 
-  const currentPlan = activePlanId ? PRICING_PLANS.find(p => p.id === activePlanId) || null : null;
+  const derivedRegion = pricingContext?.region || getRegionForCountry(user?.country);
+  const isInternational = derivedRegion === 'INTERNATIONAL';
+  const catalogPlans = useMemo(() => {
+    if (Array.isArray(pricingContext?.plans) && pricingContext.plans.length > 0) {
+      return pricingContext.plans;
+    }
+    return isInternational ? INTERNATIONAL_PRICING_PLANS : PRICING_PLANS;
+  }, [pricingContext, isInternational]);
+
+  const currentPlan = activePlanId
+    ? ALL_PRICING_PLANS.find(p => p.id === activePlanId) ||
+      catalogPlans.find((p: any) => p.id === activePlanId) ||
+      null
+    : null;
   const isPromo = Boolean(subscription?.isPromotional || subscription?.planId === 'promo-first-10-monthly');
+  const subCurrency = (subscription?.currency || (isInternational ? 'USD' : 'INR')) as 'INR' | 'USD';
+  const subGateway = subscription?.gateway || (isPromo ? 'PROMO' : isInternational ? 'PAYPAL' : 'RAZORPAY');
   const featuresList =
     subscription?.features && subscription.features.length > 0
       ? subscription.features
@@ -1833,20 +1881,48 @@ export const SubscriptionPlanPage: React.FC = () => {
   const isPlanActive = subscription?.status === 'active';
   const isPlanExpired = subscription?.status === 'expired';
   const isPlanRevoked = subscription?.status === 'revoked';
+  const isManualRenewal = Boolean(subscription?.manualRenewalRequired || subGateway === 'PAYPAL');
+  const renewalLabel = isPromo
+    ? 'No Auto-Renewal'
+    : isPlanExpired
+      ? 'Expired — Renew Manually'
+      : isManualRenewal
+        ? 'Manual Renewal Required'
+        : subscription?.autoRenew
+          ? 'Auto-Renew Enabled'
+          : 'Manual Renewal';
 
   return (
     <DashboardLayout title="Subscription Plan">
       <div className="space-y-8">
-        <div>
-          <h1 className="text-2xl font-bold text-white font-display">My Plan & Subscription</h1>
-          <p className="text-xs text-slate-400">
-            Verified subscription entitlement, First-10 complimentary access tracking, and plan upgrades
-          </p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-white font-display">My Plan & Subscription</h1>
+            <p className="text-xs text-slate-400">
+              Verified subscription entitlement, {isInternational ? 'International USD (PayPal)' : 'India INR (Razorpay)'} pricing, and personal payment receipts
+            </p>
+          </div>
+          <div className="flex items-center gap-2 text-xs px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 self-start">
+            <Globe className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="text-slate-300 font-medium">
+              {isInternational ? 'International · USD · PayPal' : 'India · INR · Razorpay'}
+            </span>
+          </div>
         </div>
 
         {dataUnavailable && (
           <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-800 text-xs text-rose-200">
             Data Unavailable: Unable to load subscription ledger from server.
+          </div>
+        )}
+
+        {pricingContext?.canPay === false && (
+          <div className="p-4 rounded-xl bg-amber-950/40 border border-amber-700/50 text-xs text-amber-200 flex items-start gap-2.5">
+            <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-semibold text-amber-100">Payments locked until profile approval: </span>
+              {pricingContext.lockReason || 'Complete your Artist Profile and wait for Super Admin approval before purchasing a distribution plan.'}
+            </div>
           </div>
         )}
 
@@ -1878,6 +1954,16 @@ export const SubscriptionPlanPage: React.FC = () => {
                 <span className="font-mono text-cyan-300">
                   {subscription?.paymentStatus || (subscription ? 'Pending' : 'No Payment Recorded')}
                 </span>
+                {subscription && (
+                  <>
+                    <span className="text-slate-600">·</span>
+                    <span className="font-mono text-slate-300">{subGateway}</span>
+                    <span className="text-slate-600">·</span>
+                    <span className={`font-mono ${isPlanExpired ? 'text-rose-300' : 'text-amber-300'}`}>
+                      {renewalLabel}
+                    </span>
+                  </>
+                )}
                 {isPromo && subscription?.promoSlotNumber && (
                   <>
                     <span className="text-slate-600">·</span>
@@ -1904,14 +1990,20 @@ export const SubscriptionPlanPage: React.FC = () => {
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
               <button
-                onClick={() => navigate('/pricing')}
+                onClick={() =>
+                  navigate(
+                    subscription?.planId && !isPromo && currentPlan?.type !== 'one-time'
+                      ? `/checkout?planId=${subscription.planId}`
+                      : '/pricing'
+                  )
+                }
                 className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>{subscription ? 'Upgrade / Renew Plan' : 'Choose a Plan'}</span>
+                <span>{subscription ? (isPlanExpired ? 'Renew Plan' : 'Upgrade / Renew Plan') : 'Choose a Plan'}</span>
               </button>
 
-              {currentPlan?.type !== 'one-time' && subscription?.autoRenew && !isPromo && (
+              {currentPlan?.type !== 'one-time' && subscription?.autoRenew && !isPromo && !isManualRenewal && (
                 <button
                   onClick={handleCancelAutoRenew}
                   disabled={cancelLoading}
@@ -1929,7 +2021,15 @@ export const SubscriptionPlanPage: React.FC = () => {
                 <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80">
                   <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">Plan Cost</span>
                   <div className="text-xl font-bold font-mono text-white mt-1 tabular-nums">
-                    ₹{Number(subscription.amount ?? currentPlan?.priceINR ?? 0)}
+                    {isPromo
+                      ? formatCurrencyAmount(0, subCurrency)
+                      : formatCurrencyAmount(
+                          Number(
+                            subscription.amount ??
+                              (subCurrency === 'USD' ? currentPlan?.priceUSD ?? 0 : currentPlan?.priceINR ?? 0)
+                          ),
+                          subCurrency
+                        )}
                     <span className="text-xs text-slate-400 font-normal ml-1">
                       {isPromo ? 'COMPED' : currentPlan?.billingText || ''}
                     </span>
@@ -1984,7 +2084,7 @@ export const SubscriptionPlanPage: React.FC = () => {
             </>
           ) : (
             <div className="p-5 rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-300">
-              No active or paid subscription record exists on your account yet. Complete your Artist Profile for First-10 complimentary review or purchase any plan below.
+              No active or paid subscription record exists on your account yet. Complete your Artist Profile for review or purchase any plan below.
             </div>
           )}
 
@@ -1995,12 +2095,18 @@ export const SubscriptionPlanPage: React.FC = () => {
           )}
         </div>
 
-        {/* Paid Plan Catalog Grid */}
+        {/* Region-Aware Paid Plan Catalog Grid */}
         <div>
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h2 className="text-lg font-bold text-white font-display">Distribution Plans</h2>
-              <p className="text-xs text-slate-400">Purchase or upgrade any paid distribution package</p>
+              <h2 className="text-lg font-bold text-white font-display">
+                {isInternational ? 'International Distribution Plans (USD)' : 'India Distribution Plans (INR)'}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {isInternational
+                  ? 'Billed securely in USD via PayPal. Subscriptions require manual renewal upon expiry.'
+                  : 'Billed securely in INR via Razorpay.'}
+              </p>
             </div>
             <button
               onClick={() => navigate('/pricing')}
@@ -2012,8 +2118,11 @@ export const SubscriptionPlanPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            {PRICING_PLANS.map((p) => {
+            {catalogPlans.map((p: any) => {
               const isCurrent = isPlanActive && p.id === activePlanId;
+              const pCurrency = (p.currency || (isInternational ? 'USD' : 'INR')) as 'INR' | 'USD';
+              const pAmount = pCurrency === 'USD' ? Number(p.priceUSD ?? p.priceINR ?? 0) : Number(p.priceINR ?? 0);
+              const priceText = formatCurrencyAmount(pAmount, pCurrency);
               return (
                 <div
                   key={p.id}
@@ -2028,9 +2137,10 @@ export const SubscriptionPlanPage: React.FC = () => {
                     </div>
                     <h3 className="font-bold text-white mt-1">{p.name}</h3>
                     <div className="text-xl font-bold font-mono text-white mt-2 tabular-nums">
-                      ₹{p.priceINR} <span className="text-xs text-slate-400 font-normal">{p.billingText}</span>
+                      {priceText} <span className="text-xs text-slate-400 font-normal">{p.billingText}</span>
                     </div>
                     <div className="text-xs text-blue-300 mt-1 font-medium">{p.allowance}</div>
+                    {p.renewalNote && <div className="text-[11px] text-slate-400 mt-1.5">{p.renewalNote}</div>}
                   </div>
 
                   <div className="mt-5 pt-3 border-t border-slate-800">
@@ -2043,7 +2153,7 @@ export const SubscriptionPlanPage: React.FC = () => {
                         onClick={() => navigate(`/checkout?planId=${p.id}`)}
                         className="w-full py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors"
                       >
-                        {p.type === 'one-time' ? `Purchase for ₹${p.priceINR}` : `Choose ${p.name}`}
+                        {p.type === 'one-time' ? `Purchase for ${priceText}` : `Choose ${p.name}`}
                       </button>
                     )}
                   </div>
@@ -2052,6 +2162,140 @@ export const SubscriptionPlanPage: React.FC = () => {
             })}
           </div>
         </div>
+
+        {/* Personal Payment History & Receipts */}
+        <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-bold text-white font-display">Payment History & Receipts</h2>
+              <p className="text-xs text-slate-400">
+                Your personal verified payment orders, gateway status, refunds, and subscription windows
+              </p>
+            </div>
+            <span className="text-xs font-mono text-slate-400">{paymentHistory.length} record(s)</span>
+          </div>
+
+          {paymentHistory.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-400 border border-dashed border-slate-800 rounded-xl">
+              No payment orders recorded on your account yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-800 text-slate-400 font-mono text-[11px]">
+                    <th className="pb-3 pr-3">Order / Txn ID</th>
+                    <th className="pb-3 pr-3">Plan</th>
+                    <th className="pb-3 pr-3">Date</th>
+                    <th className="pb-3 pr-3">Amount</th>
+                    <th className="pb-3 pr-3">Gateway</th>
+                    <th className="pb-3 pr-3">Status</th>
+                    <th className="pb-3 pr-3">Window</th>
+                    <th className="pb-3 text-right">Receipt</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60 text-slate-300">
+                  {paymentHistory.map((ord: any) => {
+                    const ordCur = (ord.currency || 'INR') as 'INR' | 'USD';
+                    const ordStatusColor =
+                      ord.status === 'paid'
+                        ? 'text-emerald-400'
+                        : ord.status === 'refunded'
+                          ? 'text-sky-400'
+                          : ord.status === 'disputed'
+                            ? 'text-rose-400'
+                            : ord.status === 'pending' || ord.status === 'approved'
+                              ? 'text-amber-300'
+                              : 'text-rose-300';
+                    return (
+                      <tr key={ord.orderId} className="hover:bg-white/[0.02]">
+                        <td className="py-3 pr-3 font-mono text-[11px]">
+                          <div className="text-white font-semibold">{ord.orderId}</div>
+                          <div className="text-slate-400">{ord.paymentId || ord.gatewayOrderId || '—'}</div>
+                        </td>
+                        <td className="py-3 pr-3 font-medium text-white">{ord.planName}</td>
+                        <td className="py-3 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                          {new Date(ord.paidAt || ord.createdAt).toLocaleDateString()}
+                        </td>
+                        <td className="py-3 pr-3 font-mono font-bold text-white tabular-nums whitespace-nowrap">
+                          {formatCurrencyAmount(Number(ord.amount || 0), ordCur)}{' '}
+                          <span className="text-[10px] text-slate-400 font-normal">{ordCur}</span>
+                        </td>
+                        <td className="py-3 pr-3 font-mono text-[11px] text-cyan-300">{ord.gateway || 'RAZORPAY'}</td>
+                        <td className="py-3 pr-3">
+                          <span className={`font-semibold capitalize ${ordStatusColor}`}>{ord.status}</span>
+                          {ord.disputeStatus && (
+                            <div className="text-[10px] text-rose-300">Dispute: {ord.disputeStatus}</div>
+                          )}
+                        </td>
+                        <td className="py-3 pr-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                          {(ord.subscriptionStart || ord.subscriptionStartDate)
+                            ? `${String(ord.subscriptionStart || ord.subscriptionStartDate).slice(0, 10)} → ${String(ord.subscriptionExpiry || ord.subscriptionEndDate || '').slice(0, 10)}`
+                            : '—'}
+                        </td>
+                        <td className="py-3 text-right">
+                          <button
+                            onClick={() => setSelectedReceipt(ord)}
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] inline-flex items-center gap-1"
+                          >
+                            <Receipt className="w-3 h-3" /> Receipt
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Receipt Modal */}
+        {selectedReceipt && (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="max-w-md w-full rounded-2xl bg-[#090e1a] border border-slate-700 p-6 space-y-4 text-xs shadow-2xl">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-sm font-bold text-white">Payment Receipt</h3>
+                  <p className="text-[11px] text-slate-400">RUDRAATMAA Music Distribution</p>
+                </div>
+                <button
+                  onClick={() => setSelectedReceipt(null)}
+                  className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white"
+                  aria-label="Close receipt"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="space-y-2 text-slate-300 tabular-nums">
+                <div className="flex justify-between gap-3"><span className="text-slate-500">Order ID</span><span className="font-mono text-white text-right break-all">{selectedReceipt.orderId}</span></div>
+                <div className="flex justify-between gap-3"><span className="text-slate-500">Transaction ID</span><span className="font-mono text-right break-all">{selectedReceipt.paymentId || 'Pending'}</span></div>
+                <div className="flex justify-between gap-3"><span className="text-slate-500">Plan</span><span className="text-white text-right">{selectedReceipt.planName}</span></div>
+                <div className="flex justify-between gap-3"><span className="text-slate-500">Amount</span><span className="font-mono font-bold text-emerald-300">{formatCurrencyAmount(Number(selectedReceipt.amount || 0), (selectedReceipt.currency || 'INR') as 'INR' | 'USD')} {selectedReceipt.currency || 'INR'}</span></div>
+                <div className="flex justify-between gap-3"><span className="text-slate-500">Gateway</span><span className="font-mono">{selectedReceipt.gateway || 'RAZORPAY'}</span></div>
+                <div className="flex justify-between gap-3"><span className="text-slate-500">Status</span><span className="capitalize font-semibold">{selectedReceipt.status}</span></div>
+                <div className="flex justify-between gap-3"><span className="text-slate-500">Date</span><span className="font-mono">{new Date(selectedReceipt.paidAt || selectedReceipt.createdAt).toLocaleString()}</span></div>
+                {(selectedReceipt.subscriptionExpiry || selectedReceipt.subscriptionEndDate) && (
+                  <div className="flex justify-between gap-3"><span className="text-slate-500">Valid Until</span><span className="font-mono">{String(selectedReceipt.subscriptionExpiry || selectedReceipt.subscriptionEndDate).slice(0, 10)}</span></div>
+                )}
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+                <button
+                  onClick={() => window.print()}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-semibold"
+                >
+                  Print Receipt
+                </button>
+                <button
+                  onClick={() => setSelectedReceipt(null)}
+                  className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </DashboardLayout>
   );
@@ -2060,20 +2304,44 @@ export const SubscriptionPlanPage: React.FC = () => {
 // ======================== 8. WALLET TRANSACTIONS ========================
 export const WalletTransactionsPage: React.FC = () => {
   const { token } = useAuth();
-  const [transactions, setTransactions] = useState<TransactionItem[]>([]);
+  type WalletLedgerRow = Omit<TransactionItem, 'status'> & { status: string; currency?: 'INR' | 'USD'; gateway?: string };
+  const [transactions, setTransactions] = useState<WalletLedgerRow[]>([]);
   const [dataUnavailable, setDataUnavailable] = useState(false);
 
   useEffect(() => {
     if (!token) return;
     setDataUnavailable(false);
-    fetch(apiUrl('/api/dashboard/data'), { headers: { Authorization: `Bearer ${token}` } })
-      .then(async res => {
-        const d = await res.json().catch(() => ({}));
-        if (res.status === 503 || d.dataUnavailable) {
+    Promise.all([
+      fetch(apiUrl('/api/dashboard/data'), { headers: { Authorization: `Bearer ${token}` } }).then(async r => ({ status: r.status, data: await r.json().catch(() => ({})) })),
+      fetch(apiUrl('/api/dashboard/payments'), { headers: { Authorization: `Bearer ${token}` } }).then(async r => ({ ok: r.ok, data: await r.json().catch(() => ({})) })).catch(() => ({ ok: false, data: {} }))
+    ])
+      .then(([dashRes, payRes]) => {
+        if (dashRes.status === 503 || dashRes.data.dataUnavailable) {
           setDataUnavailable(true);
           return;
         }
-        setTransactions(d.transactions || []);
+        const walletTx: WalletLedgerRow[] = (dashRes.data.transactions || []).map((t: TransactionItem) => ({
+          ...t,
+          currency: 'INR'
+        }));
+        const existingRefs = new Set(walletTx.map(t => t.reference));
+        const rawPayRows = payRes.ok
+          ? (Array.isArray(payRes.data.payments) ? payRes.data.payments : Array.isArray(payRes.data.orders) ? payRes.data.orders : [])
+          : [];
+        const paymentTx: WalletLedgerRow[] = rawPayRows
+          .filter((o: any) => !existingRefs.has(o.orderId) && !existingRefs.has(o.paymentId))
+          .map((o: any) => ({
+            id: o.orderId,
+            reference: o.paymentId || o.orderId,
+            type: 'Plan Payment',
+            description: `${o.planName} (${o.gateway || 'RAZORPAY'})`,
+            amount: Number(o.amount || 0),
+            status: String(o.status || 'pending'),
+            date: new Date(o.paidAt || o.createdAt).toLocaleDateString(),
+            currency: (o.currency || 'INR') as 'INR' | 'USD',
+            gateway: o.gateway || 'RAZORPAY'
+          }));
+        setTransactions([...paymentTx, ...walletTx]);
       })
       .catch(() => setDataUnavailable(true));
   }, [token]);
@@ -2083,7 +2351,7 @@ export const WalletTransactionsPage: React.FC = () => {
       <div className="space-y-6">
         <div>
           <h1 className="text-2xl font-bold text-white font-display">Wallet Transactions & Ledger</h1>
-          <p className="text-xs text-slate-400">Auditable accounting records of royalty credits, debits, and verified payouts</p>
+          <p className="text-xs text-slate-400">Auditable accounting records of royalty credits, debits, plan payments, and verified payouts</p>
         </div>
 
         {dataUnavailable && (
@@ -2105,22 +2373,31 @@ export const WalletTransactionsPage: React.FC = () => {
                     <th className="pb-3">Reference ID</th>
                     <th className="pb-3">Type</th>
                     <th className="pb-3">Description</th>
-                    <th className="pb-3">Amount (INR)</th>
+                    <th className="pb-3">Amount</th>
+                    <th className="pb-3">Currency</th>
                     <th className="pb-3">Status</th>
                     <th className="pb-3">Date</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/60 text-slate-300">
-                  {transactions.map((tx) => (
-                    <tr key={tx.id}>
-                      <td className="py-3 font-mono text-[11px] text-blue-400">{tx.reference}</td>
-                      <td className="py-3 font-semibold text-white">{tx.type}</td>
-                      <td className="py-3">{tx.description}</td>
-                      <td className="py-3 font-mono text-white font-bold tabular-nums">₹{tx.amount.toFixed(2)}</td>
-                      <td className="py-3 text-emerald-400 font-mono text-[11px]">{tx.status}</td>
-                      <td className="py-3 font-mono text-[11px] text-slate-400">{tx.date}</td>
-                    </tr>
-                  ))}
+                  {transactions.map((tx) => {
+                    const cur = tx.currency || 'INR';
+                    return (
+                      <tr key={tx.id}>
+                        <td className="py-3 font-mono text-[11px] text-blue-400">{tx.reference}</td>
+                        <td className="py-3 font-semibold text-white">{tx.type}</td>
+                        <td className="py-3">{tx.description}</td>
+                        <td className="py-3 font-mono text-white font-bold tabular-nums">
+                          {formatCurrencyAmount(Number(tx.amount || 0), cur)}
+                        </td>
+                        <td className="py-3 font-mono text-[11px] text-slate-400">{cur}</td>
+                        <td className={`py-3 font-mono text-[11px] capitalize ${tx.status === 'paid' || tx.status === 'Completed' ? 'text-emerald-400' : tx.status === 'refunded' ? 'text-sky-400' : 'text-amber-300'}`}>
+                          {tx.status}
+                        </td>
+                        <td className="py-3 font-mono text-[11px] text-slate-400">{tx.date}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

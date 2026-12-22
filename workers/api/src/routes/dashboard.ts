@@ -26,10 +26,13 @@ import {
   computeArtistProfileCompletion,
   evaluateArtistAccessState,
   evaluateReleaseUploadEligibility,
+  isIndiaCountry,
   normalizeArtistProfileStatus,
+  resolveArtistPricingContext,
   sanitizeUserForClient
 } from '../lib/catalog';
 import { randomHex } from '../lib/crypto';
+import { sendArtistNotificationEmail } from '../lib/email';
 import { generateRoyaltyForecast } from '../lib/forecast';
 import { filterMonthlyRoyalties, generateRoyaltyCsv, generateRoyaltyPdfBytes } from '../lib/pdf';
 import { parseJsonBody } from '../lib/requestBody';
@@ -85,13 +88,64 @@ dashboardRoutes.get('/api/dashboard/data', async (c) => {
   }
 
   const hasPaidOrder = orders.some((o) => o.status === 'paid');
+  // Subscription expiration / expiring-soon check & deduplicated notification
+  if (dashboard.subscription && dashboard.subscription.status === 'active' && dashboard.subscription.expiresAt) {
+    const nowMs = Date.now();
+    const expMs = new Date(dashboard.subscription.expiresAt).getTime();
+    if (Number.isFinite(expMs)) {
+      const remainingDays = Math.max(0, Math.ceil((expMs - nowMs) / 86_400_000));
+      dashboard.subscription.daysRemaining = remainingDays;
+      if (expMs <= nowMs) {
+        dashboard.subscription.status = 'expired';
+        dashboard.subscription.renewalStatus = 'expired';
+        const noticeKey = `expired:${dashboard.subscription.orderId}:${dashboard.subscription.expiresAt.slice(0, 10)}`;
+        if (dashboard.subscription.lastRenewalNoticeKey !== noticeKey) {
+          dashboard.subscription.lastRenewalNoticeKey = noticeKey;
+          await sendArtistNotificationEmail(
+            c.env,
+            sql,
+            {
+              email: user.email,
+              subject: `RUDRAATMAA Subscription Expired: ${dashboard.subscription.planName}`,
+              title: 'Subscription Expired',
+              body: `Your ${dashboard.subscription.planName} expired on ${dashboard.subscription.expiresAt.slice(0, 10)}. Please renew from your dashboard to continue uploading releases.`,
+              purpose: 'subscription_expired'
+            },
+            c.get('fetcher')
+          ).catch(() => {});
+        }
+        await dbSaveDashboard(sql, user.id, dashboard).catch(() => {});
+      } else if (remainingDays <= 7 && dashboard.subscription.billingFrequency !== 'one-time') {
+        const noticeKey = `expiring:${dashboard.subscription.orderId}:${dashboard.subscription.expiresAt.slice(0, 10)}`;
+        if (dashboard.subscription.lastRenewalNoticeKey !== noticeKey) {
+          dashboard.subscription.lastRenewalNoticeKey = noticeKey;
+          await sendArtistNotificationEmail(
+            c.env,
+            sql,
+            {
+              email: user.email,
+              subject: `RUDRAATMAA Subscription Expiring Soon (${remainingDays} days left)`,
+              title: 'Subscription Expiring Soon',
+              body: `Your ${dashboard.subscription.planName} will expire on ${dashboard.subscription.expiresAt.slice(0, 10)}. Renew early to avoid interruption.`,
+              purpose: 'subscription_expiring'
+            },
+            c.get('fetcher')
+          ).catch(() => {});
+          await dbSaveDashboard(sql, user.id, dashboard).catch(() => {});
+        }
+      }
+    }
+  }
+
   const uploadEligibility = evaluateReleaseUploadEligibility(user, dashboard, hasPaidOrder, submission);
+  const pricingContext = resolveArtistPricingContext(user, submission);
 
   return c.json({
     success: true,
     user: sanitizeUserForClient(user, access),
     artistAccess: access,
     accessState: access.state,
+    pricingContext,
     dashboard: access.isApproved ? dashboard : { ...dashboard, balance: 0, lastPayout: 0, releases: [], smartLinks: [], labels: [], transactions: [], monthlyRoyalties: [], dspBreakdown: [], topTracks: [] },
     uploadEligibility,
     financialSummary: access.isApproved ? realFinance : { dataUnavailable: false, clearedBalance: 0, lastPayout: 0, monthlyRoyalties: [], dspBreakdown: [], transactions: [] }
@@ -989,11 +1043,27 @@ async function handleArtistProfileDraft(c: any) {
   }
 
   const body = await parseJsonBody<Record<string, any>>(c);
-  const merged = { ...(existing?.profileData || user.artistProfile || {}), ...body, updatedAt: new Date().toISOString() };
+  const prevProfile = (existing?.profileData || user.artistProfile || {}) as Record<string, any>;
+  const prevCountry = String(prevProfile.country || user.country || '').trim();
+  const nextCountry = body.country !== undefined ? String(body.country || '').trim() : prevCountry;
+  const countryChanged = Boolean(prevCountry && nextCountry && prevCountry.toLowerCase() !== nextCountry.toLowerCase());
+  const regionBoundaryChanged =
+    countryChanged && isIndiaCountry(prevCountry) !== isIndiaCountry(nextCountry);
+
+  const merged = {
+    ...prevProfile,
+    ...body,
+    ...(countryChanged ? { country: nextCountry, previousCountry: prevCountry, countryChangedAt: new Date().toISOString() } : {}),
+    updatedAt: new Date().toISOString()
+  };
   const completion = computeArtistProfileCompletion(merged);
-  // Preserve APPROVED and REJECTED / CHANGES_REQUIRED statuses on draft save
-  const nextStatus =
-    existingStatus === 'APPROVED'
+
+  // Security rule: If an APPROVED artist changes their country, require Super Admin re-approval
+  // before granting payment eligibility under the new country's pricing/gateway.
+  const requiresCountryReapproval = existingStatus === 'APPROVED' && countryChanged;
+  const nextStatus = requiresCountryReapproval
+    ? 'PENDING_REVIEW'
+    : existingStatus === 'APPROVED'
       ? 'APPROVED'
       : existingStatus === 'REJECTED' || existingStatus === 'CHANGES_REQUIRED'
         ? existingStatus
@@ -1009,11 +1079,26 @@ async function handleArtistProfileDraft(c: any) {
     status: nextStatus,
     completionPercent: completion.percent,
     profileData: merged,
-    rejectionReason: existing?.rejectionReason,
-    reviewNotes: existing?.reviewNotes,
-    submittedAt: existing?.submittedAt,
-    reviewedAt: existing?.reviewedAt
+    rejectionReason: requiresCountryReapproval ? undefined : existing?.rejectionReason,
+    reviewNotes: requiresCountryReapproval
+      ? `Country change requested (${prevCountry} -> ${nextCountry}${regionBoundaryChanged ? ', gateway change' : ''}). Re-approval required.`
+      : existing?.reviewNotes,
+    submittedAt: requiresCountryReapproval ? new Date().toISOString() : existing?.submittedAt,
+    reviewedAt: requiresCountryReapproval ? undefined : existing?.reviewedAt
   });
+
+  if (requiresCountryReapproval) {
+    await dbSaveAuditLog(sql, {
+      id: 'aud_' + Date.now(),
+      actorEmail: user.email,
+      actorRole: user.role,
+      action: 'ARTIST_COUNTRY_CHANGE_REAPPROVAL_REQUIRED',
+      entityType: 'ArtistProfile',
+      entityId: user.id,
+      details: `Artist ${user.email} changed country from "${prevCountry}" to "${nextCountry}". Profile moved to PENDING_REVIEW before new payment eligibility.`,
+      timestamp: new Date().toISOString()
+    });
+  }
 
   const access = evaluateArtistAccessState(user, {
     status: nextStatus,
@@ -1133,6 +1218,23 @@ dashboardRoutes.post('/api/artist-profile/submit', async (c) => {
     timestamp: nowIso
   };
   await dbSaveAuditLog(sql, audit);
+
+  await sendArtistNotificationEmail(
+    c.env,
+    sql,
+    {
+      email: user.email,
+      subject: isResubmission
+        ? 'RUDRAATMAA Music Distribution: Updated Artist Profile Resubmitted'
+        : 'RUDRAATMAA Music Distribution: Artist Profile Submitted for Review',
+      title: isResubmission ? 'Profile Resubmitted' : 'Profile Submitted',
+      body: isResubmission
+        ? `Thank you ${user.fullName}. Your updated Artist Profile has been resubmitted for Super Admin review. Paid plans and uploads will unlock once approved.`
+        : `Thank you ${user.fullName}. Your Artist Profile has been submitted for Super Admin review. Paid plans and uploads will unlock once approved.`,
+      purpose: isResubmission ? 'profile_resubmitted' : 'profile_submitted'
+    },
+    c.get('fetcher')
+  ).catch(() => {});
 
   const access = evaluateArtistAccessState(user, {
     status: 'PENDING_REVIEW',

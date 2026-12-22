@@ -105,9 +105,15 @@ export interface PricingPlan {
   type: 'one-time' | 'monthly' | 'annual';
   badge?: string;
   priceINR: number;
+  priceUSD?: number;
+  region?: 'INDIA' | 'INTERNATIONAL';
+  currency?: 'INR' | 'USD';
+  gateway?: 'RAZORPAY' | 'PAYPAL';
   billingText: string;
   allowance: string;
   annualCalculation?: string;
+  taxNote?: string;
+  renewalNote?: string;
   description: string;
   features: string[];
   popular?: boolean;
@@ -385,7 +391,7 @@ export interface RazorpayOrder {
   amount: number;
   amountPaise: number;
   currency: string;
-  status: 'created' | 'paid' | 'failed' | 'cancelled';
+  status: 'created' | 'approved' | 'pending' | 'paid' | 'failed' | 'cancelled' | 'refunded' | 'disputed';
   recurringConsent: boolean;
   autoRenew: boolean;
   paymentId?: string;
@@ -394,10 +400,18 @@ export interface RazorpayOrder {
   createdAt: string;
   paidAt?: string;
   isTestMode: boolean;
+  gateway?: 'RAZORPAY' | 'PAYPAL';
+  artistCountry?: string;
+  expectedAmount?: number;
+  verifiedAmount?: number;
+  refundedAt?: string;
+  refundReason?: string;
+  disputeStatus?: string;
+  disputeReason?: string;
 }
 
 export interface UserSubscription {
-  status: 'active' | 'cancelled' | 'expired' | 'pending';
+  status: 'active' | 'cancelled' | 'expired' | 'pending' | 'revoked';
   planId: string;
   planName: string;
   billingFrequency: 'one-time' | 'monthly' | 'annual';
@@ -407,6 +421,10 @@ export interface UserSubscription {
   orderId: string;
   paymentId?: string;
   amount: number;
+  currency?: 'INR' | 'USD';
+  gateway?: 'RAZORPAY' | 'PAYPAL' | 'PROMO' | 'ADMIN_GRANT';
+  renewalStatus?: 'active' | 'manual_renewal' | 'cancelled' | 'expired' | 'failed_renewal' | 'not_applicable';
+  manualRenewalRequired?: boolean;
   autoRenew: boolean;
   cancelledAt?: string;
 }

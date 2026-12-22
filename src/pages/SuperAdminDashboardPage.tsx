@@ -30,6 +30,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useRouter } from '../context/RouterContext';
 import { apiUrl } from '../utils/api';
+import { formatCurrencyAmount } from '../data/pricingData';
 import { SuperAdminAiReviewCenter, SuperAdminAiSettings } from '../components/admin/SuperAdminAiCenter';
 import { RightAdminSidebar } from '../components/admin/RightAdminSidebar';
 import { AdminTopNav } from '../components/admin/AdminTopNav';
@@ -147,6 +148,9 @@ export const SuperAdminDashboardPage: React.FC = () => {
   const [paymentSummary, setPaymentSummary] = useState<any | null>(null);
   const [paymentDateFrom, setPaymentDateFrom] = useState('');
   const [paymentDateTo, setPaymentDateTo] = useState('');
+  const [paymentRegionFilter, setPaymentRegionFilter] = useState<'ALL' | 'INDIA' | 'INTERNATIONAL'>('ALL');
+  const [paymentGatewayFilter, setPaymentGatewayFilter] = useState<'ALL' | 'RAZORPAY' | 'PAYPAL'>('ALL');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<'all' | 'paid' | 'pending' | 'failed' | 'refunded' | 'disputed'>('all');
   const [paymentPage, setPaymentPage] = useState(1);
   const [invoiceModal, setInvoiceModal] = useState<any | null>(null);
 
@@ -684,15 +688,26 @@ export const SuperAdminDashboardPage: React.FC = () => {
       if (activeSubmenu === 'failed-payments' && o.status !== 'failed' && o.status !== 'cancelled') {
         return false;
       }
-      if (activeSubmenu === 'refund-requests' && o.status !== 'refunded' && o.status !== 'paid') {
+      if (activeSubmenu === 'refund-requests' && o.status !== 'refunded' && o.status !== 'paid' && o.status !== 'disputed') {
         return false;
+      }
+      const oRegion = o.region || (o.currency === 'USD' || o.gateway === 'PAYPAL' ? 'INTERNATIONAL' : 'INDIA');
+      if (paymentRegionFilter !== 'ALL' && oRegion !== paymentRegionFilter) return false;
+      const oGateway = o.gateway || (o.currency === 'USD' ? 'PAYPAL' : 'RAZORPAY');
+      if (paymentGatewayFilter !== 'ALL' && oGateway !== paymentGatewayFilter) return false;
+      if (paymentStatusFilter !== 'all') {
+        if (paymentStatusFilter === 'pending') {
+          if (!['pending', 'created', 'approved'].includes(o.status)) return false;
+        } else if (o.status !== paymentStatusFilter) {
+          return false;
+        }
       }
       const ts = new Date(o.paidAt || o.createdAt || 0).getTime();
       if (paymentDateFrom && ts < new Date(paymentDateFrom).getTime()) return false;
       if (paymentDateTo && ts > new Date(paymentDateTo + 'T23:59:59').getTime()) return false;
       return true;
     });
-  }, [orders, activeSubmenu, paymentDateFrom, paymentDateTo]);
+  }, [orders, activeSubmenu, paymentDateFrom, paymentDateTo, paymentRegionFilter, paymentGatewayFilter, paymentStatusFilter]);
   const paginatedOrders = filteredOrders.slice((paymentPage - 1) * PAGE_SIZE, paymentPage * PAGE_SIZE);
 
   const formatMetric = (val: number | undefined, isCurrency = false) => {
@@ -1869,13 +1884,14 @@ export const SuperAdminDashboardPage: React.FC = () => {
           {/* ==================== 4. ROYALTY & FINANCE ==================== */}
           {activeTab === 'finance' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
                 {[
                   { label: 'Total Orders', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : paymentSummary.totalOrders ?? 0 },
-                  { label: 'Verified Paid Orders', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : paymentSummary.paidOrders ?? 0 },
+                  { label: 'Verified Paid', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : paymentSummary.paidOrders ?? 0 },
                   { label: 'Failed / Pending', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `${paymentSummary.failedOrders ?? 0} / ${paymentSummary.pendingOrders ?? 0}` },
-                  { label: 'Refunded Orders', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : paymentSummary.refundedOrders ?? 0 },
-                  { label: 'Verified Paid Revenue', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `₹${Number(paymentSummary.totalRevenue ?? 0).toLocaleString('en-IN')}` }
+                  { label: 'Refunded / Disputed', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `${paymentSummary.refundedOrders ?? 0} / ${paymentSummary.disputedOrders ?? 0}` },
+                  { label: 'India Revenue (INR)', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `₹${Number(paymentSummary.totalRevenueINR ?? paymentSummary.totalRevenue ?? 0).toLocaleString('en-IN')}` },
+                  { label: 'Intl Revenue (USD)', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `$${Number(paymentSummary.totalRevenueUSD ?? 0).toFixed(2)}` }
                 ].map(s => (
                   <div key={s.label} className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
                     <p className="text-xs text-slate-400">{s.label}</p>
@@ -1895,15 +1911,48 @@ export const SuperAdminDashboardPage: React.FC = () => {
                 />
               ) : (
                 <>
-                  {/* Date Filter Bar */}
-                  <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  {/* Filter Bar */}
+                  <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] flex flex-col xl:flex-row xl:items-center justify-between gap-3 text-xs">
                     <div>
-                      <h3 className="text-sm font-semibold text-white">Razorpay Transactions Ledger</h3>
+                      <h3 className="text-sm font-semibold text-white">Global Transactions Ledger (Razorpay & PayPal)</h3>
                       <p className="text-xs text-slate-400 mt-0.5">
-                        Revenue totals sum verified paid orders only.
+                        INR (India) and USD (International) revenues are tracked separately and never mixed.
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        value={paymentRegionFilter}
+                        onChange={e => { setPaymentRegionFilter(e.target.value as any); setPaymentPage(1); }}
+                        className="h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs text-white outline-none"
+                        aria-label="Filter by region"
+                      >
+                        <option value="ALL">All Regions</option>
+                        <option value="INDIA">India (INR)</option>
+                        <option value="INTERNATIONAL">International (USD)</option>
+                      </select>
+                      <select
+                        value={paymentGatewayFilter}
+                        onChange={e => { setPaymentGatewayFilter(e.target.value as any); setPaymentPage(1); }}
+                        className="h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs text-white outline-none"
+                        aria-label="Filter by gateway"
+                      >
+                        <option value="ALL">All Gateways</option>
+                        <option value="RAZORPAY">Razorpay</option>
+                        <option value="PAYPAL">PayPal</option>
+                      </select>
+                      <select
+                        value={paymentStatusFilter}
+                        onChange={e => { setPaymentStatusFilter(e.target.value as any); setPaymentPage(1); }}
+                        className="h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs text-white outline-none"
+                        aria-label="Filter by payment status"
+                      >
+                        <option value="all">All Statuses</option>
+                        <option value="paid">Paid</option>
+                        <option value="pending">Pending / Created</option>
+                        <option value="failed">Failed</option>
+                        <option value="refunded">Refunded</option>
+                        <option value="disputed">Disputed</option>
+                      </select>
                       <label className="flex items-center gap-2 h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs text-slate-400">
                         <span>From</span>
                         <input
@@ -1924,12 +1973,16 @@ export const SuperAdminDashboardPage: React.FC = () => {
                           aria-label="To Date"
                         />
                       </label>
-                      {(paymentDateFrom || paymentDateTo) && (
+                      {(paymentDateFrom || paymentDateTo || paymentRegionFilter !== 'ALL' || paymentGatewayFilter !== 'ALL' || paymentStatusFilter !== 'all') && (
                         <button
                           type="button"
                           onClick={() => {
                             setPaymentDateFrom('');
                             setPaymentDateTo('');
+                            setPaymentRegionFilter('ALL');
+                            setPaymentGatewayFilter('ALL');
+                            setPaymentStatusFilter('all');
+                            setPaymentPage(1);
                           }}
                           className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 font-medium"
                         >
@@ -1943,82 +1996,99 @@ export const SuperAdminDashboardPage: React.FC = () => {
                   <div className="md:hidden space-y-3">
                     {paginatedOrders.length === 0 ? (
                       <div className="p-8 rounded-2xl bg-[#111319] border border-white/[0.08] text-center text-xs text-slate-500">
-                        {dataUnavailable ? 'Data Unavailable.' : '0 payment orders match this date filter.'}
+                        {dataUnavailable ? 'Data Unavailable.' : '0 payment orders match the active filters.'}
                       </div>
                     ) : (
-                      paginatedOrders.map(o => (
-                        <div
-                          key={o.orderId}
-                          className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-3 text-xs"
-                        >
-                          <div className="flex items-start justify-between gap-2.5">
-                            <div className="min-w-0">
-                              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-white">
-                                <span className="break-all">{o.orderId}</span>
-                                {o.isTestMode && (
-                                  <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 text-[10px] font-medium">
-                                    Test
+                      paginatedOrders.map(o => {
+                        const ordCur = (o.currency || 'INR') as 'INR' | 'USD';
+                        const ordAmt = formatCurrencyAmount(Number(o.amount || 0), ordCur);
+                        return (
+                          <div
+                            key={o.orderId}
+                            className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-3 text-xs"
+                          >
+                            <div className="flex items-start justify-between gap-2.5">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5 font-semibold text-white">
+                                  <span className="break-all">{o.orderId}</span>
+                                  <span className="px-1.5 py-0.5 rounded-md bg-white/[0.08] text-slate-200 text-[10px] font-mono">
+                                    {o.gateway || (ordCur === 'USD' ? 'PAYPAL' : 'RAZORPAY')}
+                                  </span>
+                                  {o.isTestMode && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 text-[10px] font-medium">
+                                      Test
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-slate-400 break-all mt-0.5">
+                                  {o.paymentId || o.failureReason || '—'}
+                                </p>
+                              </div>
+                              <span
+                                className={`px-2.5 py-0.5 rounded-lg text-[11px] font-medium capitalize shrink-0 ${
+                                  o.status === 'paid'
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : o.status === 'refunded'
+                                      ? 'bg-sky-500/15 text-sky-300'
+                                      : o.status === 'disputed'
+                                        ? 'bg-rose-500/20 text-rose-300'
+                                        : 'bg-amber-500/15 text-amber-300'
+                                }`}
+                              >
+                                {o.status}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-white/[0.06] tabular-nums">
+                              <div>
+                                <span className="text-slate-500 block text-[11px]">Artist</span>
+                                <span className="text-slate-200">{o.userName}</span>
+                                <span className="text-slate-400 block break-all">{o.userEmail}</span>
+                                <span className="text-slate-500 block text-[10px]">
+                                  {o.artistCountry || '—'} · {o.approvalStatus || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-slate-500 block text-[11px]">Plan & Amount</span>
+                                <span className="text-slate-200 block">{o.planName}</span>
+                                <span className="text-[#f0cf65] font-semibold">{ordAmt} {ordCur}</span>
+                                {o.subscriptionEndDate && (
+                                  <span className="text-slate-500 block text-[10px]">
+                                    Exp: {String(o.subscriptionEndDate).slice(0, 10)}
                                   </span>
                                 )}
                               </div>
-                              <p className="text-slate-400 break-all mt-0.5">
-                                {o.paymentId || o.failureReason || '—'}
-                              </p>
                             </div>
-                            <span
-                              className={`px-2.5 py-0.5 rounded-lg text-[11px] font-medium capitalize shrink-0 ${
-                                o.status === 'paid'
-                                  ? 'bg-emerald-500/15 text-emerald-300'
-                                  : o.status === 'refunded'
-                                    ? 'bg-sky-500/15 text-sky-300'
-                                    : 'bg-rose-500/15 text-rose-300'
-                              }`}
-                            >
-                              {o.status}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-white/[0.06] tabular-nums">
-                            <div>
-                              <span className="text-slate-500 block text-[11px]">Customer</span>
-                              <span className="text-slate-200">{o.userName}</span>
-                              <span className="text-slate-400 block break-all">{o.userEmail}</span>
-                            </div>
-                            <div>
-                              <span className="text-slate-500 block text-[11px]">Plan & Amount</span>
-                              <span className="text-slate-200 block">{o.planName}</span>
-                              <span className="text-[#f0cf65] font-semibold">₹{o.amount}</span>
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap gap-2 pt-2 border-t border-white/[0.06]">
-                            <button
-                              onClick={() => setInvoiceModal(o)}
-                              className="flex-1 h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 inline-flex items-center justify-center gap-1.5"
-                            >
-                              <FileText className="w-3.5 h-3.5" /> Invoice
-                            </button>
-                            {o.status === 'paid' && (
+                            <div className="flex flex-wrap gap-2 pt-2 border-t border-white/[0.06]">
                               <button
-                                onClick={() =>
-                                  setPendingProposal({
-                                    actionType: 'PAYMENT_REFUND',
-                                    targetType: 'payment',
-                                    targetId: o.orderId,
-                                    title: `Refund Paid Order · ${o.orderId} (₹${o.amount})`,
-                                    explanation: `Marks verified paid order ${o.orderId} for ${o.userEmail} as refunded.`,
-                                    consequences: 'Deducts ₹' + o.amount + ' from verified revenue totals and writes an immutable financial audit entry.',
-                                    proposedChanges: { orderId: o.orderId, amountINR: o.amount, newStatus: 'refunded' },
-                                    payload: {},
-                                    requiresReason: true
-                                  })
-                                }
-                                className="h-9 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 inline-flex items-center gap-1.5"
+                                onClick={() => setInvoiceModal(o)}
+                                className="flex-1 h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 inline-flex items-center justify-center gap-1.5"
                               >
-                                <RotateCcw className="w-3.5 h-3.5" /> Refund
+                                <FileText className="w-3.5 h-3.5" /> Invoice
                               </button>
-                            )}
+                              {(o.status === 'paid' || o.status === 'disputed') && (
+                                <button
+                                  onClick={() =>
+                                    setPendingProposal({
+                                      actionType: 'PAYMENT_REFUND',
+                                      targetType: 'payment',
+                                      targetId: o.orderId,
+                                      title: `Refund Order · ${o.orderId} (${ordAmt} ${ordCur})`,
+                                      explanation: `Marks verified ${o.gateway || 'payment'} order ${o.orderId} for ${o.userEmail} as refunded.`,
+                                      consequences: `Deducts ${ordAmt} ${ordCur} from verified ${ordCur} revenue totals and writes an immutable financial audit entry.`,
+                                      proposedChanges: { orderId: o.orderId, amount: o.amount, currency: ordCur, gateway: o.gateway, newStatus: 'refunded' },
+                                      payload: {},
+                                      requiresReason: true
+                                    })
+                                  }
+                                  className="h-9 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 inline-flex items-center gap-1.5"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" /> Refund
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
 
@@ -2028,84 +2098,107 @@ export const SuperAdminDashboardPage: React.FC = () => {
                       <thead>
                         <tr className="border-b border-white/[0.08] bg-[#0d0f14] text-slate-400">
                           <th className="py-3.5 px-4 font-medium">Order / Payment ID</th>
-                          <th className="py-3.5 px-4 font-medium">Customer</th>
-                          <th className="py-3.5 px-4 font-medium">Plan</th>
+                          <th className="py-3.5 px-4 font-medium">Artist / Country</th>
+                          <th className="py-3.5 px-4 font-medium">Plan & Window</th>
+                          <th className="py-3.5 px-4 font-medium">Gateway</th>
                           <th className="py-3.5 px-4 font-medium">Amount</th>
                           <th className="py-3.5 px-4 font-medium">Status</th>
                           <th className="py-3.5 px-4 font-medium text-right">Actions</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-white/[0.06]">
-                        {paginatedOrders.map(o => (
-                          <tr key={o.orderId} className="hover:bg-white/[0.02] transition-colors">
-                            <td className="py-3.5 px-4 tabular-nums">
-                              <div className="text-white font-medium flex items-center gap-1.5">
-                                <span>{o.orderId}</span>
-                                {o.isTestMode && (
-                                  <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 text-[10px] font-medium">
-                                    Test
-                                  </span>
+                        {paginatedOrders.map(o => {
+                          const ordCur = (o.currency || 'INR') as 'INR' | 'USD';
+                          const ordAmt = formatCurrencyAmount(Number(o.amount || 0), ordCur);
+                          return (
+                            <tr key={o.orderId} className="hover:bg-white/[0.02] transition-colors">
+                              <td className="py-3.5 px-4 tabular-nums">
+                                <div className="text-white font-medium flex items-center gap-1.5">
+                                  <span>{o.orderId}</span>
+                                  {o.isTestMode && (
+                                    <span className="px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 text-[10px] font-medium">
+                                      Test
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs text-slate-400 mt-0.5">
+                                  {o.paymentId || o.gatewayOrderId || o.failureReason || '—'}
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <div className="text-slate-200 font-medium">{o.userName}</div>
+                                <div className="text-xs text-slate-400 mt-0.5">{o.userEmail}</div>
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {o.artistCountry || '—'} · {o.region || (ordCur === 'USD' ? 'INTERNATIONAL' : 'INDIA')} · {o.approvalStatus || '—'}
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-4 text-slate-300">
+                                <div>{o.planName}</div>
+                                {o.subscriptionStartDate && (
+                                  <div className="text-[11px] text-slate-500 tabular-nums">
+                                    {String(o.subscriptionStartDate).slice(0, 10)} → {String(o.subscriptionEndDate || '').slice(0, 10)}
+                                  </div>
                                 )}
-                              </div>
-                              <div className="text-xs text-slate-400 mt-0.5">
-                                {o.paymentId || o.failureReason || '—'}
-                              </div>
-                            </td>
-                            <td className="py-3.5 px-4">
-                              <div className="text-slate-200 font-medium">{o.userName}</div>
-                              <div className="text-xs text-slate-400 mt-0.5">{o.userEmail}</div>
-                            </td>
-                            <td className="py-3.5 px-4 text-slate-300">{o.planName}</td>
-                            <td className="py-3.5 px-4 tabular-nums font-semibold text-[#f0cf65]">
-                              ₹{o.amount}
-                            </td>
-                            <td className="py-3.5 px-4">
-                              <span
-                                className={`px-2.5 py-0.5 rounded-lg text-[11px] font-medium capitalize ${
-                                  o.status === 'paid'
-                                    ? 'bg-emerald-500/15 text-emerald-300'
-                                    : o.status === 'refunded'
-                                      ? 'bg-sky-500/15 text-sky-300'
-                                      : 'bg-rose-500/15 text-rose-300'
-                                }`}
-                              >
-                                {o.status}
-                              </span>
-                            </td>
-                            <td className="py-3.5 px-4 text-right space-x-2 whitespace-nowrap">
-                              <button
-                                onClick={() => setInvoiceModal(o)}
-                                className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 inline-flex items-center gap-1"
-                              >
-                                <FileText className="w-3.5 h-3.5" /> Invoice
-                              </button>
-                              {o.status === 'paid' && (
-                                <button
-                                  onClick={() =>
-                                    setPendingProposal({
-                                      actionType: 'PAYMENT_REFUND',
-                                      targetType: 'payment',
-                                      targetId: o.orderId,
-                                      title: `Refund Paid Order · ${o.orderId} (₹${o.amount})`,
-                                      explanation: `Marks verified paid order ${o.orderId} for ${o.userEmail} as refunded.`,
-                                      consequences: 'Deducts ₹' + o.amount + ' from verified revenue totals and writes an immutable financial audit entry.',
-                                      proposedChanges: { orderId: o.orderId, amountINR: o.amount, newStatus: 'refunded' },
-                                      payload: {},
-                                      requiresReason: true
-                                    })
-                                  }
-                                  className="h-8 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 inline-flex items-center gap-1"
+                              </td>
+                              <td className="py-3.5 px-4 font-mono text-[11px] text-cyan-300">
+                                {o.gateway || (ordCur === 'USD' ? 'PAYPAL' : 'RAZORPAY')}
+                              </td>
+                              <td className="py-3.5 px-4 tabular-nums font-semibold text-[#f0cf65] whitespace-nowrap">
+                                {ordAmt} <span className="text-[10px] text-slate-400 font-normal">{ordCur}</span>
+                              </td>
+                              <td className="py-3.5 px-4">
+                                <span
+                                  className={`px-2.5 py-0.5 rounded-lg text-[11px] font-medium capitalize ${
+                                    o.status === 'paid'
+                                      ? 'bg-emerald-500/15 text-emerald-300'
+                                      : o.status === 'refunded'
+                                        ? 'bg-sky-500/15 text-sky-300'
+                                        : o.status === 'disputed'
+                                          ? 'bg-rose-500/20 text-rose-300'
+                                          : 'bg-amber-500/15 text-amber-300'
+                                  }`}
                                 >
-                                  <RotateCcw className="w-3.5 h-3.5" /> Refund
+                                  {o.status}
+                                </span>
+                                {o.disputeStatus && (
+                                  <div className="text-[10px] text-rose-300 mt-0.5">{o.disputeStatus}</div>
+                                )}
+                              </td>
+                              <td className="py-3.5 px-4 text-right space-x-2 whitespace-nowrap">
+                                <button
+                                  onClick={() => setInvoiceModal(o)}
+                                  className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 inline-flex items-center gap-1"
+                                >
+                                  <FileText className="w-3.5 h-3.5" /> Invoice
                                 </button>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
+                                {(o.status === 'paid' || o.status === 'disputed') && (
+                                  <button
+                                    onClick={() =>
+                                      setPendingProposal({
+                                        actionType: 'PAYMENT_REFUND',
+                                        targetType: 'payment',
+                                        targetId: o.orderId,
+                                        title: `Refund Order · ${o.orderId} (${ordAmt} ${ordCur})`,
+                                        explanation: `Marks verified ${o.gateway || 'payment'} order ${o.orderId} for ${o.userEmail} as refunded.`,
+                                        consequences: `Deducts ${ordAmt} ${ordCur} from verified ${ordCur} revenue totals and writes an immutable financial audit entry.`,
+                                        proposedChanges: { orderId: o.orderId, amount: o.amount, currency: ordCur, gateway: o.gateway, newStatus: 'refunded' },
+                                        payload: {},
+                                        requiresReason: true
+                                      })
+                                    }
+                                    className="h-8 px-2.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 inline-flex items-center gap-1"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" /> Refund
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
                         {filteredOrders.length === 0 && (
                           <tr>
-                            <td colSpan={6} className="py-10 text-center text-slate-500">
-                              {dataUnavailable ? 'Data Unavailable.' : '0 payment orders match this date filter.'}
+                            <td colSpan={7} className="py-10 text-center text-slate-500">
+                              {dataUnavailable ? 'Data Unavailable.' : '0 payment orders match the active filters.'}
                             </td>
                           </tr>
                         )}
@@ -2886,8 +2979,12 @@ export const SuperAdminDashboardPage: React.FC = () => {
               </p>
               <p><span className="text-slate-500">Plan:</span> {invoiceModal.planName}</p>
               <p>
-                <span className="text-slate-500">Amount:</span> ₹{invoiceModal.amount} {invoiceModal.currency}
+                <span className="text-slate-500">Amount:</span>{' '}
+                {formatCurrencyAmount(Number(invoiceModal.amount || 0), (invoiceModal.currency || 'INR') as 'INR' | 'USD')}{' '}
+                {invoiceModal.currency || 'INR'}
               </p>
+              <p><span className="text-slate-500">Gateway:</span> {invoiceModal.gateway || (invoiceModal.currency === 'USD' ? 'PAYPAL' : 'RAZORPAY')}</p>
+              <p><span className="text-slate-500">Country / Region:</span> {invoiceModal.artistCountry || '—'} ({invoiceModal.region || (invoiceModal.currency === 'USD' ? 'INTERNATIONAL' : 'INDIA')})</p>
               <p><span className="text-slate-500">Status:</span> <span className="capitalize">{invoiceModal.status}</span></p>
               <p><span className="text-slate-500">Date:</span> {new Date(invoiceModal.paidAt || invoiceModal.createdAt).toLocaleString('en-IN')}</p>
             </div>

@@ -160,3 +160,136 @@ export const PRICING_PLANS: PricingPlan[] = [
     ]
   }
 ];
+
+export const INTERNATIONAL_PRICING_PLANS: PricingPlan[] = [
+  {
+    id: 'intl-one-time',
+    name: 'One-Time Distribution',
+    type: 'one-time',
+    priceINR: 0,
+    priceUSD: 3.99,
+    region: 'INTERNATIONAL',
+    currency: 'USD',
+    gateway: 'PAYPAL',
+    billingText: 'one-time payment',
+    allowance: '1 single or release distribution',
+    description: 'Standalone international release distribution with free ISRC & UPC barcodes and zero recurring commitment.',
+    taxNote: 'Applicable local taxes may apply at PayPal checkout.',
+    renewalNote: 'One-time payment. No automatic renewal.',
+    features: [
+      '1 music release distribution to major global DSPs',
+      'Free automated ISRC & UPC barcode generation',
+      'Lossless WAV / FLAC audio ingestion & validation',
+      'Cover artwork technical compliance verification',
+      'Release scheduling (14+ days in advance)',
+      'Transparent artist royalty reporting',
+      'Centralized international artist dashboard',
+      'Email support assistance'
+    ]
+  },
+  {
+    id: 'intl-basic-monthly',
+    name: 'Basic Monthly',
+    type: 'monthly',
+    priceINR: 0,
+    priceUSD: 7.0,
+    region: 'INTERNATIONAL',
+    currency: 'USD',
+    gateway: 'PAYPAL',
+    billingText: '/month',
+    allowance: '1 release submission per billing month',
+    description: 'Steady monthly international distribution plan for independent creators releasing consistently.',
+    taxNote: 'Applicable local taxes may apply at PayPal checkout.',
+    renewalNote: 'Manual renewal required before expiry unless PayPal recurring billing is enabled.',
+    features: [
+      '1 release submission per monthly billing cycle',
+      '1 primary artist profile management',
+      'Free automated ISRC & UPC assignment',
+      'Audio & artwork quality validation',
+      'Centralized catalog management',
+      'Monthly digital royalty statements',
+      'Standard support ticketing (24–48h response)'
+    ]
+  },
+  {
+    id: 'intl-premium-monthly',
+    name: 'Premium Monthly',
+    type: 'monthly',
+    popular: true,
+    badge: 'Most Popular',
+    priceINR: 0,
+    priceUSD: 8.99,
+    region: 'INTERNATIONAL',
+    currency: 'USD',
+    gateway: 'PAYPAL',
+    billingText: '/month',
+    allowance: 'Unlimited releases (fair use)',
+    description: 'All available premium distribution features for active international artists, producers, and labels.',
+    taxNote: 'Applicable local taxes may apply at PayPal checkout.',
+    renewalNote: 'Manual renewal required before expiry unless PayPal recurring billing is enabled.',
+    features: [
+      'All available premium distribution features included',
+      'Unlimited release submissions (fair-use policy)',
+      'Unlimited managed artist profiles',
+      'Multi-label catalog management',
+      'Smart Links & custom pre-save landing pages',
+      'Catalog export & track-level royalty breakdown',
+      'Team member workspace invites (Label Manager / Viewer)',
+      'Fast-track metadata inspection queue',
+      'Dedicated priority artist relations desk'
+    ]
+  },
+  {
+    id: 'intl-premium-yearly',
+    name: 'Premium Yearly',
+    type: 'annual',
+    badge: 'Best Value',
+    priceINR: 0,
+    priceUSD: 15.99,
+    region: 'INTERNATIONAL',
+    currency: 'USD',
+    gateway: 'PAYPAL',
+    billingText: '/year',
+    allowance: 'Unlimited releases for 12 months (fair use)',
+    description: 'All available premium distribution features billed once yearly at the special international rate of $15.99/year.',
+    taxNote: 'Applicable local taxes may apply at PayPal checkout.',
+    renewalNote: 'Billed upfront for 12 months. Manual renewal required before expiry unless PayPal recurring billing is enabled.',
+    features: [
+      'All available premium distribution features included',
+      'Unlimited release submissions all year long (fair use)',
+      'Unlimited managed artist profiles & label entities',
+      'Smart Links & custom pre-save landing pages',
+      'Multi-user team management & workspace permissions',
+      'Priority technical & metadata review queue',
+      'Consolidated annual royalty reporting & CSV exports',
+      'Full 12-month locked rate of $15.99 USD'
+    ]
+  }
+];
+
+export const ALL_PRICING_PLANS: PricingPlan[] = [...PRICING_PLANS, ...INTERNATIONAL_PRICING_PLANS];
+
+export function isIndiaCountry(country?: string | null): boolean {
+  const c = String(country || '').trim().toLowerCase();
+  return c === 'india' || c === 'in' || c === 'ind' || c === 'bharat' || c === 'republic of india';
+}
+
+export function getRegionForCountry(country?: string | null): 'INDIA' | 'INTERNATIONAL' {
+  return isIndiaCountry(country) ? 'INDIA' : 'INTERNATIONAL';
+}
+
+export function getCurrencyForCountry(country?: string | null): 'INR' | 'USD' {
+  return isIndiaCountry(country) ? 'INR' : 'USD';
+}
+
+export function getGatewayForCountry(country?: string | null): 'RAZORPAY' | 'PAYPAL' {
+  return isIndiaCountry(country) ? 'RAZORPAY' : 'PAYPAL';
+}
+
+export function formatCurrencyAmount(amount: number, currency: string = 'INR'): string {
+  const cur = String(currency || 'INR').toUpperCase();
+  const num = Number(amount || 0);
+  if (cur === 'USD') return `$${num.toFixed(2)}`;
+  return Number.isInteger(num) ? `₹${num}` : `₹${num.toFixed(2)}`;
+}
+

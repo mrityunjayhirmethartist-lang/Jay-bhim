@@ -74,7 +74,8 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
       c.req.path === '/api/health' ||
       c.req.path === '/ready' ||
       c.req.path === '/api/ready' ||
-      c.req.path === '/api/razorpay/config'
+      c.req.path === '/api/razorpay/config' ||
+      c.req.path === '/api/paypal/config'
     ) {
       c.set('sql', UNCONFIGURED_SQL_DRIVER);
       await next();

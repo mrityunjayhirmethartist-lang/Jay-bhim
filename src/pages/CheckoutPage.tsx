@@ -3,7 +3,13 @@ import { useRouter } from '../context/RouterContext';
 import { useAuth } from '../context/AuthContext';
 import { PublicHeader } from '../components/layout/PublicHeader';
 import { PublicFooter } from '../components/layout/PublicFooter';
-import { PRICING_PLANS } from '../data/pricingData';
+import {
+  PRICING_PLANS,
+  INTERNATIONAL_PRICING_PLANS,
+  ALL_PRICING_PLANS,
+  formatCurrencyAmount,
+  getRegionForCountry
+} from '../data/pricingData';
 import { PricingPlan } from '../types';
 import { apiUrl } from '../utils/api';
 import { deriveArtistAccessState, isArtistApproved, isPrivilegedUser } from '../utils/artistAccess';
@@ -15,33 +21,25 @@ import {
   AlertCircle,
   CreditCard,
   RotateCcw,
-  ExternalLink,
-  ChevronRight,
   XCircle,
-  Sparkles,
-  HelpCircle,
   FileText,
   BadgeCheck,
-  ArrowLeft
+  ArrowLeft,
+  Globe2
 } from 'lucide-react';
-
-interface GatewayConfig {
-  keyId: string;
-  isConfigured: boolean;
-  isLive: boolean;
-  mode: 'live' | 'test';
-  companyName: string;
-}
 
 interface PaymentSuccessData {
   orderId: string;
   paymentId: string;
   amount: number;
+  currency: 'INR' | 'USD';
+  gateway: 'RAZORPAY' | 'PAYPAL';
   planName: string;
   planType: string;
   date: string;
   isSubscription: boolean;
   autoRenew: boolean;
+  isTestMode?: boolean;
 }
 
 interface PaymentFailureData {
@@ -51,34 +49,68 @@ interface PaymentFailureData {
   paymentId?: string;
 }
 
+interface PaymentsContextResponse {
+  pricingContext: {
+    country: string;
+    region: 'INDIA' | 'INTERNATIONAL';
+    currency: 'INR' | 'USD';
+    gateway: 'RAZORPAY' | 'PAYPAL';
+    isIndia: boolean;
+    isApproved: boolean;
+  };
+  plans: PricingPlan[];
+  gateways: {
+    razorpay: {
+      keyId: string;
+      isConfigured: boolean;
+      isLive: boolean;
+      mode: 'live' | 'test';
+      currency: 'INR';
+    };
+    paypal: {
+      clientId: string;
+      isConfigured: boolean;
+      isLive: boolean;
+      mode: 'live' | 'sandbox' | 'unconfigured';
+      merchantEligibilityStatus: string;
+      eligibilityNotice: string;
+      recurringBillingSupported: boolean;
+      renewalMode: string;
+      currency: 'USD';
+    };
+  };
+  taxDisclosure?: string;
+  renewalDisclosure?: string;
+}
+
 export const CheckoutPage: React.FC = () => {
-  const { path, queryParam, navigate } = useRouter();
+  const { queryParam, navigate } = useRouter();
   const { user, token, selectedPlanId, setSelectedPlanId } = useAuth();
 
-  const planIdFromQuery = queryParam('planId') || selectedPlanId || 'growth-monthly';
-  const selectedPlan: PricingPlan =
-    PRICING_PLANS.find((p) => p.id === planIdFromQuery) ||
-    PRICING_PLANS.find((p) => p.id === 'growth-monthly') ||
-    PRICING_PLANS[0];
+  const planIdFromQuery = queryParam('planId') || selectedPlanId || '';
 
-  const [gatewayConfig, setGatewayConfig] = useState<GatewayConfig | null>(null);
+  const [ctx, setCtx] = useState<PaymentsContextResponse | null>(null);
+  const [ctxLoading, setCtxLoading] = useState<boolean>(false);
   const [autoRenewConsent, setAutoRenewConsent] = useState<boolean>(true);
   const [processing, setProcessing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Status screens
   const [successData, setSuccessData] = useState<PaymentSuccessData | null>(null);
   const [failureData, setFailureData] = useState<PaymentFailureData | null>(null);
   const [cancelledData, setCancelledData] = useState<{ orderId: string; planName: string } | null>(null);
 
-  // Test simulation modal if keys are placeholder
+  // Test simulation modal (for sandbox mode when credentials aren't configured)
   const [testModalOpen, setTestModalOpen] = useState<boolean>(false);
   const [pendingSimOrder, setPendingSimOrder] = useState<any>(null);
 
-  // Redirect if not logged in, or if artist profile is not yet approved
+  // Redirect unauthenticated or unapproved artists
   useEffect(() => {
     if (!user) {
-      navigate(`/login?planId=${planIdFromQuery}&redirect=${encodeURIComponent(`/checkout?planId=${planIdFromQuery}`)}&notice=${encodeURIComponent('Please Login or Create an Account First to Continue.')}`);
+      navigate(
+        `/login?planId=${planIdFromQuery || 'growth-monthly'}&redirect=${encodeURIComponent(
+          `/checkout?planId=${planIdFromQuery || 'growth-monthly'}`
+        )}&notice=${encodeURIComponent('Please Login or Create an Account First to Continue.')}`
+      );
       return;
     }
     if (!isArtistApproved(user) && !isPrivilegedUser(user)) {
@@ -87,30 +119,68 @@ export const CheckoutPage: React.FC = () => {
     }
   }, [user, planIdFromQuery]);
 
-  // Sync selected plan
+  // Fetch authoritative country-based payment context from backend
   useEffect(() => {
-    if (selectedPlan) {
+    if (!token || !user) return;
+    setCtxLoading(true);
+    fetch(apiUrl('/api/payments/context'), {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data?.success && data.pricingContext) {
+          setCtx(data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setCtxLoading(false));
+  }, [token, user?.id]);
+
+  // Resolve region strictly from backend context (fallback to saved profile country only before load)
+  const activeRegion: 'INDIA' | 'INTERNATIONAL' =
+    ctx?.pricingContext?.region || getRegionForCountry(user?.artistProfile?.country || user?.country);
+  const activeCurrency: 'INR' | 'USD' = activeRegion === 'INDIA' ? 'INR' : 'USD';
+  const activeGateway: 'RAZORPAY' | 'PAYPAL' = activeRegion === 'INDIA' ? 'RAZORPAY' : 'PAYPAL';
+  const availablePlans: PricingPlan[] =
+    ctx?.plans && ctx.plans.length > 0
+      ? ctx.plans
+      : activeRegion === 'INDIA'
+        ? PRICING_PLANS
+        : INTERNATIONAL_PRICING_PLANS;
+
+  const selectedPlan: PricingPlan =
+    availablePlans.find((p) => p.id === planIdFromQuery) ||
+    (activeRegion === 'INDIA'
+      ? availablePlans.find((p) => p.id === 'growth-monthly') || availablePlans[0]
+      : availablePlans.find((p) => p.id === 'intl-premium-monthly') || availablePlans[0]);
+
+  const queryPlanMismatch =
+    Boolean(planIdFromQuery) &&
+    !availablePlans.some((p) => p.id === planIdFromQuery) &&
+    ALL_PRICING_PLANS.some((p) => p.id === planIdFromQuery);
+
+  const planPrice = activeCurrency === 'USD' ? Number(selectedPlan.priceUSD ?? 0) : Number(selectedPlan.priceINR ?? 0);
+  const formattedPrice = formatCurrencyAmount(planPrice, activeCurrency);
+  const isSubscription = selectedPlan.type !== 'one-time';
+  const requiresConsentCheckbox = isSubscription && activeGateway === 'RAZORPAY';
+
+  useEffect(() => {
+    if (selectedPlan?.id) {
       setSelectedPlanId(selectedPlan.id);
     }
-  }, [selectedPlan.id]);
+  }, [selectedPlan?.id]);
 
-  // Fetch Razorpay configuration
+  // Handle PayPal redirect return (?paypal=return&token=ORDER_ID)
   useEffect(() => {
-    fetch(apiUrl('/api/razorpay/config'))
-      .then((res) => res.json())
-      .then((data) => setGatewayConfig(data))
-      .catch(() => {
-        setGatewayConfig({
-          keyId: 'rzp_test_placeholder',
-          isConfigured: false,
-          isLive: false,
-          mode: 'test',
-          companyName: 'RUDRAATMAA Music Distribution'
-        });
-      });
-  }, []);
+    const ppReturn = queryParam('paypal');
+    const ppOrderToken = queryParam('token');
+    if (ppReturn === 'return' && ppOrderToken && token && activeGateway === 'PAYPAL' && !successData && !processing) {
+      capturePayPalOrderOnServer(ppOrderToken, selectedPlan.id);
+    } else if (ppReturn === 'cancel' && ppOrderToken) {
+      setCancelledData({ orderId: ppOrderToken, planName: selectedPlan.name });
+    }
+  }, [token, activeGateway]);
 
-  // Ensure Razorpay Checkout script is loaded
   const loadRazorpayScript = (): Promise<boolean> => {
     return new Promise((resolve) => {
       if ((window as any).Razorpay) {
@@ -126,8 +196,7 @@ export const CheckoutPage: React.FC = () => {
     });
   };
 
-  // Verify Payment on Backend
-  const verifyPaymentOnServer = async (
+  const verifyRazorpayPaymentOnServer = async (
     orderId: string,
     paymentId: string,
     signature: string,
@@ -140,31 +209,22 @@ export const CheckoutPage: React.FC = () => {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({
-          orderId,
-          paymentId,
-          signature,
-          planId
-        })
+        body: JSON.stringify({ orderId, paymentId, signature, planId })
       });
-
       const data = await res.json();
       if (res.ok && data.success) {
         setSuccessData({
           orderId: data.order.orderId,
           paymentId: data.order.paymentId || paymentId,
-          amount: data.plan.priceINR,
+          amount: Number(data.plan.priceINR),
+          currency: 'INR',
+          gateway: 'RAZORPAY',
           planName: data.plan.name,
           planType: data.plan.type,
-          date: new Date().toLocaleDateString('en-IN', {
-            year: 'numeric',
-            month: 'short',
-            day: 'numeric',
-            hour: '2-digit',
-            minute: '2-digit'
-          }),
+          date: new Date().toLocaleString('en-IN'),
           isSubscription: data.plan.type !== 'one-time',
-          autoRenew: Boolean(data.order.autoRenew)
+          autoRenew: Boolean(data.order.autoRenew),
+          isTestMode: Boolean(data.order.isTestMode)
         });
         setFailureData(null);
         setCancelledData(null);
@@ -184,17 +244,61 @@ export const CheckoutPage: React.FC = () => {
     }
   };
 
-  // Trigger Checkout Flow
+  const capturePayPalOrderOnServer = async (orderId: string, planId: string) => {
+    setProcessing(true);
+    try {
+      const res = await fetch(apiUrl('/api/paypal/capture-order'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ orderId, planId })
+      });
+      const data = await res.json();
+      if (res.status === 202 || data.status === 'PENDING') {
+        setErrorMessage(data.message || 'Payment is pending confirmation from PayPal.');
+        return;
+      }
+      if (res.ok && data.success) {
+        setSuccessData({
+          orderId: data.order.orderId,
+          paymentId: data.order.paymentId || orderId,
+          amount: Number(data.plan.priceUSD ?? data.order.amount),
+          currency: 'USD',
+          gateway: 'PAYPAL',
+          planName: data.plan.name,
+          planType: data.plan.type,
+          date: new Date().toLocaleString('en-US'),
+          isSubscription: data.plan.type !== 'one-time',
+          autoRenew: false,
+          isTestMode: Boolean(data.isTestMode || data.order?.isTestMode)
+        });
+        setFailureData(null);
+        setCancelledData(null);
+      } else {
+        setFailureData({
+          orderId,
+          description: data.error || 'PayPal capture verification failed.'
+        });
+      }
+    } catch {
+      setFailureData({
+        orderId,
+        description: 'Network error while verifying PayPal capture.'
+      });
+    } finally {
+      setProcessing(false);
+    }
+  };
+
   const handleInitiatePayment = async () => {
-    if (!user) {
-      // Preserve plan selection when redirecting unauthenticated user
+    if (!user || !token) {
       navigate(`/login?redirect=${encodeURIComponent(`/checkout?planId=${selectedPlan.id}`)}`);
       return;
     }
 
-    // Require recurring consent if it's a subscription
-    const isSubscription = selectedPlan.type !== 'one-time';
-    if (isSubscription && !autoRenewConsent) {
+    if (requiresConsentCheckbox && !autoRenewConsent) {
       setErrorMessage('Please accept the recurring billing terms or select a one-time release product.');
       return;
     }
@@ -205,7 +309,32 @@ export const CheckoutPage: React.FC = () => {
     setCancelledData(null);
 
     try {
-      // Step 1: Create Order on Backend (never trust frontend prices)
+      if (activeGateway === 'PAYPAL') {
+        const res = await fetch(apiUrl('/api/paypal/create-order'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`
+          },
+          body: JSON.stringify({ planId: selectedPlan.id })
+        });
+        const orderData = await res.json();
+        if (!res.ok || !orderData.success) {
+          setErrorMessage(orderData.error || 'Failed to initialize PayPal checkout order.');
+          setProcessing(false);
+          return;
+        }
+        if (orderData.approveUrl && !orderData.configPending) {
+          window.location.assign(orderData.approveUrl);
+          return;
+        }
+        setPendingSimOrder(orderData);
+        setTestModalOpen(true);
+        setProcessing(false);
+        return;
+      }
+
+      // Razorpay (India · INR)
       const res = await fetch(apiUrl('/api/razorpay/create-order'), {
         method: 'POST',
         headers: {
@@ -217,20 +346,16 @@ export const CheckoutPage: React.FC = () => {
           autoRenewConsent: isSubscription ? autoRenewConsent : false
         })
       });
-
       const orderData = await res.json();
       if (!res.ok || !orderData.success) {
-        setErrorMessage(orderData.error || 'Failed to initialize payment order on server.');
+        setErrorMessage(orderData.error || 'Failed to initialize Razorpay order on server.');
         setProcessing(false);
         return;
       }
 
-      // Check if real keys are configured and Razorpay script is functional
       const scriptReady = await loadRazorpayScript();
-
-      // If Razorpay SDK is available and key is configured (or test key)
       const hasRealKeys =
-        gatewayConfig?.isConfigured &&
+        ctx?.gateways?.razorpay?.isConfigured &&
         orderData.keyId &&
         orderData.keyId !== 'rzp_test_placeholder' &&
         (orderData.keyId.startsWith('rzp_test_') || orderData.keyId.startsWith('rzp_live_'));
@@ -239,26 +364,16 @@ export const CheckoutPage: React.FC = () => {
         const options = {
           key: orderData.keyId,
           amount: orderData.amountPaise,
-          currency: orderData.currency || 'INR',
+          currency: 'INR',
           name: 'RUDRAATMAA Music Distribution',
           description: `${selectedPlan.name} – ${selectedPlan.type === 'one-time' ? 'One-time Release' : 'Music Distribution'}`,
           image: '/assets/aistudio/1797715536149_029539ef.png',
           order_id: orderData.orderId,
-          prefill: {
-            name: user.fullName,
-            email: user.email,
-            contact: ''
-          },
-          notes: {
-            planId: selectedPlan.id,
-            planName: selectedPlan.name,
-            userId: user.id
-          },
-          theme: {
-            color: '#2563eb'
-          },
-          handler: function (response: any) {
-            verifyPaymentOnServer(
+          prefill: { name: user.fullName, email: user.email, contact: '' },
+          notes: { planId: selectedPlan.id, planName: selectedPlan.name, userId: user.id },
+          theme: { color: '#2563eb' },
+          handler: (response: any) => {
+            verifyRazorpayPaymentOnServer(
               orderData.orderId,
               response.razorpay_payment_id,
               response.razorpay_signature,
@@ -266,27 +381,19 @@ export const CheckoutPage: React.FC = () => {
             );
           },
           modal: {
-            ondismiss: function () {
+            ondismiss: () => {
               setProcessing(false);
-              setCancelledData({
-                orderId: orderData.orderId,
-                planName: selectedPlan.name
-              });
+              setCancelledData({ orderId: orderData.orderId, planName: selectedPlan.name });
               fetch(apiUrl('/api/razorpay/record-cancellation'), {
                 method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${token}`
-                },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                 body: JSON.stringify({ orderId: orderData.orderId })
               });
             }
           }
         };
-
         const rzp = new (window as any).Razorpay(options);
-
-        rzp.on('payment.failed', function (resp: any) {
+        rzp.on('payment.failed', (resp: any) => {
           setProcessing(false);
           setFailureData({
             orderId: orderData.orderId,
@@ -296,10 +403,7 @@ export const CheckoutPage: React.FC = () => {
           });
           fetch(apiUrl('/api/razorpay/record-failure'), {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`
-            },
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
             body: JSON.stringify({
               orderId: orderData.orderId,
               errorReason: resp.error?.description,
@@ -307,11 +411,8 @@ export const CheckoutPage: React.FC = () => {
             })
           });
         });
-
         rzp.open();
       } else {
-        // High-Fidelity Test Mode Simulator
-        // This executes the identical backend HMAC signature verification flow
         setPendingSimOrder(orderData);
         setTestModalOpen(true);
         setProcessing(false);
@@ -322,17 +423,14 @@ export const CheckoutPage: React.FC = () => {
     }
   };
 
-  // Execute Simulated Test Payment (Success or Failure)
   const handleCompleteSimulation = async (outcome: 'success' | 'failure' | 'cancel') => {
     if (!pendingSimOrder) return;
     setTestModalOpen(false);
+    const isPP = activeGateway === 'PAYPAL' || pendingSimOrder.gateway === 'PAYPAL';
 
     if (outcome === 'cancel') {
-      setCancelledData({
-        orderId: pendingSimOrder.orderId,
-        planName: selectedPlan.name
-      });
-      await fetch(apiUrl('/api/razorpay/record-cancellation'), {
+      setCancelledData({ orderId: pendingSimOrder.orderId, planName: selectedPlan.name });
+      await fetch(apiUrl(isPP ? '/api/paypal/record-cancellation' : '/api/razorpay/record-cancellation'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ orderId: pendingSimOrder.orderId })
@@ -343,33 +441,35 @@ export const CheckoutPage: React.FC = () => {
     if (outcome === 'failure') {
       setFailureData({
         orderId: pendingSimOrder.orderId,
-        code: 'BAD_REQUEST_ERROR',
-        description: 'Payment authorization declined by issuing bank (Simulated Test Mode).',
-        paymentId: `pay_test_${Date.now().toString().slice(-6)}`
+        code: 'PAYMENT_DECLINED',
+        description: `Payment authorization declined (${isPP ? 'PayPal' : 'Razorpay'} Sandbox Mode).`
       });
-      await fetch(apiUrl('/api/razorpay/record-failure'), {
+      await fetch(apiUrl(isPP ? '/api/paypal/record-failure' : '/api/razorpay/record-failure'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           orderId: pendingSimOrder.orderId,
-          errorReason: 'Payment authorization declined by issuing bank (Simulated Test Mode).'
+          reason: `Payment declined (${isPP ? 'PayPal' : 'Razorpay'} Sandbox Mode).`
         })
       });
       return;
     }
 
-    // Outcome === 'success': Generate simulated signature and verify on backend
-    setProcessing(true);
-    const mockPaymentId = `pay_rzp_test_${Date.now().toString().slice(-8)}`;
-    const mockSignature = `sig_test_${Date.now()}`;
-
-    await verifyPaymentOnServer(
-      pendingSimOrder.orderId,
-      mockPaymentId,
-      mockSignature,
-      selectedPlan.id
-    );
+    if (isPP) {
+      await capturePayPalOrderOnServer(pendingSimOrder.orderId, selectedPlan.id);
+    } else {
+      setProcessing(true);
+      await verifyRazorpayPaymentOnServer(
+        pendingSimOrder.orderId,
+        `pay_rzp_test_${Date.now().toString().slice(-8)}`,
+        `sig_test_${Date.now()}`,
+        selectedPlan.id
+      );
+    }
   };
+
+  const paypalDiag = ctx?.gateways?.paypal;
+  const rzpDiag = ctx?.gateways?.razorpay;
 
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-100 flex flex-col font-sans selection:bg-blue-600 selection:text-white">
@@ -377,76 +477,93 @@ export const CheckoutPage: React.FC = () => {
 
       <main className="flex-1 py-12 sm:py-16">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-          {/* Top Breadcrumb & Return to Pricing */}
-          <div className="mb-8 flex items-center justify-between">
+          <div className="mb-8 flex flex-wrap items-center justify-between gap-3">
             <button
               onClick={() => navigate('/pricing')}
               className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white transition-colors group"
             >
               <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
-              <span>Cancel & Return to Pricing</span>
+              <span>Cancel &amp; Return to Pricing</span>
             </button>
 
-            {gatewayConfig && (
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800 text-[11px] font-mono">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    gatewayConfig.isLive ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
-                  }`}
-                />
-                <span className="text-slate-400">Razorpay</span>
-                <span className={gatewayConfig.isLive ? 'text-emerald-400' : 'text-amber-400 font-semibold'}>
-                  {gatewayConfig.isLive ? 'Live Mode' : 'Test Sandbox Mode'}
-                </span>
-              </div>
-            )}
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900 border border-slate-800 text-[11px] font-mono">
+              {activeGateway === 'PAYPAL' ? (
+                <>
+                  <Globe2 className="w-3.5 h-3.5 text-sky-400" />
+                  <span className="text-slate-300">PayPal · USD</span>
+                  <span
+                    className={
+                      paypalDiag?.isLive
+                        ? 'text-emerald-400 font-semibold'
+                        : 'text-amber-400 font-semibold'
+                    }
+                  >
+                    {paypalDiag?.isLive
+                      ? 'Live'
+                      : paypalDiag?.isConfigured
+                        ? 'Sandbox'
+                        : 'Config Pending'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${rzpDiag?.isLive ? 'bg-emerald-400' : 'bg-amber-400'}`}
+                  />
+                  <span className="text-slate-300">Razorpay · INR</span>
+                  <span className={rzpDiag?.isLive ? 'text-emerald-400 font-semibold' : 'text-amber-400 font-semibold'}>
+                    {rzpDiag?.isLive ? 'Live' : 'Test Sandbox'}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
 
-          {/* ===================== VIEW 1: SUCCESSFUL PAYMENT ===================== */}
-          {successData ? (
-            <div className="max-w-2xl mx-auto p-8 sm:p-10 rounded-3xl bg-[#090e1a] border border-emerald-500/40 shadow-2xl shadow-emerald-500/10 text-center animate-fade-in">
+          {ctxLoading ? (
+            <div className="py-16 text-center text-xs font-mono text-slate-400">
+              Loading authoritative country pricing &amp; gateway configuration...
+            </div>
+          ) : successData ? (
+            <div className="max-w-2xl mx-auto p-8 sm:p-10 rounded-3xl bg-[#090e1a] border border-emerald-500/40 shadow-2xl shadow-emerald-500/10 text-center">
               <div className="w-16 h-16 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto mb-5 border border-emerald-500/30">
                 <CheckCircle2 className="w-9 h-9" />
               </div>
-
               <span className="text-xs font-mono uppercase tracking-widest text-emerald-400 font-semibold">
-                Payment Authorized & Verified
+                {successData.isTestMode ? 'Sandbox Payment Verified' : 'Payment Authorized & Verified'}
               </span>
               <h1 className="text-2xl sm:text-3xl font-bold text-white font-display mt-1">
                 Payment Successful!
               </h1>
               <p className="text-sm text-slate-300 mt-2 max-w-md mx-auto">
-                Your payment for <strong className="text-white">{successData.planName}</strong> has been verified via Razorpay and your artist workspace is now active.
+                Your {successData.gateway === 'PAYPAL' ? 'PayPal' : 'Razorpay'} payment for{' '}
+                <strong className="text-white">{successData.planName}</strong> has been verified server-side and your plan is now active.
               </p>
 
-              {/* Order Receipt Card */}
               <div className="mt-8 p-6 rounded-2xl bg-slate-900/80 border border-slate-800 text-left space-y-3 text-xs">
-                <div className="flex justify-between items-center pb-3 border-b border-slate-800">
-                  <span className="text-slate-400">Product / Plan</span>
+                <div className="flex justify-between pb-3 border-b border-slate-800">
+                  <span className="text-slate-400">Plan</span>
                   <span className="font-semibold text-white">{successData.planName}</span>
                 </div>
-                <div className="flex justify-between items-center pb-3 border-b border-slate-800">
+                <div className="flex justify-between pb-3 border-b border-slate-800">
                   <span className="text-slate-400">Amount Paid</span>
                   <span className="font-mono text-base font-bold text-emerald-400 tabular-nums">
-                    ₹{successData.amount}.00
+                    {formatCurrencyAmount(successData.amount, successData.currency)} {successData.currency}
                   </span>
                 </div>
-                <div className="flex justify-between items-center pb-3 border-b border-slate-800">
-                  <span className="text-slate-400">Billing Cycle</span>
-                  <span className="font-mono text-slate-200 capitalize">
-                    {successData.planType === 'one-time' ? 'One-time Payment' : `${successData.planType} Subscription`}
-                  </span>
+                <div className="flex justify-between pb-3 border-b border-slate-800">
+                  <span className="text-slate-400">Payment Gateway</span>
+                  <span className="font-mono text-slate-200">{successData.gateway}</span>
                 </div>
-                <div className="flex justify-between items-center pb-3 border-b border-slate-800">
-                  <span className="text-slate-400">Razorpay Payment ID</span>
-                  <span className="font-mono text-blue-400">{successData.paymentId}</span>
+                <div className="flex justify-between pb-3 border-b border-slate-800">
+                  <span className="text-slate-400">Transaction / Payment ID</span>
+                  <span className="font-mono text-blue-400 break-all">{successData.paymentId}</span>
                 </div>
-                <div className="flex justify-between items-center pb-3 border-b border-slate-800">
+                <div className="flex justify-between pb-3 border-b border-slate-800">
                   <span className="text-slate-400">Order Reference</span>
-                  <span className="font-mono text-slate-300">{successData.orderId}</span>
+                  <span className="font-mono text-slate-300 break-all">{successData.orderId}</span>
                 </div>
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-400">Verification Timestamp</span>
+                <div className="flex justify-between">
+                  <span className="text-slate-400">Verified At</span>
                   <span className="font-mono text-slate-300">{successData.date}</span>
                 </div>
               </div>
@@ -454,113 +571,100 @@ export const CheckoutPage: React.FC = () => {
               <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
                 <button
                   onClick={() => navigate('/dashboard/subscription')}
-                  className="w-full sm:w-auto px-6 py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 transition-all"
+                  className="w-full sm:w-auto px-6 py-3.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>View My Active Subscription</span>
+                  <span>View Subscription &amp; History</span>
                 </button>
                 <button
                   onClick={() => navigate('/dashboard')}
-                  className="w-full sm:w-auto px-6 py-3.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2 transition-all"
+                  className="w-full sm:w-auto px-6 py-3.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2"
                 >
-                  <span>Go to Artist Portal</span>
+                  <span>Go to Artist Dashboard</span>
                   <ArrowRight className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={() => navigate('/dashboard/wallet-transactions')}
-                  className="w-full sm:w-auto px-5 py-3.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold border border-slate-700 transition-colors"
-                >
-                  Payment Ledger
                 </button>
               </div>
             </div>
           ) : failureData ? (
-            /* ===================== VIEW 2: PAYMENT FAILURE ===================== */
-            <div className="max-w-2xl mx-auto p-8 sm:p-10 rounded-3xl bg-[#090e1a] border border-rose-800/80 shadow-2xl text-center animate-fade-in">
+            <div className="max-w-2xl mx-auto p-8 sm:p-10 rounded-3xl bg-[#090e1a] border border-rose-800/80 shadow-2xl text-center">
               <div className="w-16 h-16 rounded-full bg-rose-500/20 text-rose-400 flex items-center justify-center mx-auto mb-5 border border-rose-500/30">
                 <XCircle className="w-9 h-9" />
               </div>
-
-              <span className="text-xs font-mono uppercase tracking-widest text-rose-400 font-semibold">
-                Transaction Not Completed
-              </span>
-              <h1 className="text-2xl sm:text-3xl font-bold text-white font-display mt-1">
+              <h1 className="text-2xl sm:text-3xl font-bold text-white font-display">
                 Payment Failed or Declined
               </h1>
               <p className="text-sm text-slate-300 mt-2 max-w-md mx-auto">
-                {failureData.description || 'The transaction could not be authorized. No funds were debited.'}
+                {failureData.description || 'The transaction could not be completed. No plan was activated.'}
               </p>
-
-              <div className="mt-6 p-4 rounded-xl bg-slate-900 border border-slate-800 text-xs text-left space-y-2 max-w-md mx-auto">
+              <div className="mt-6 p-4 rounded-xl bg-slate-900 border border-slate-800 text-xs text-left max-w-md mx-auto space-y-1.5">
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Order Reference</span>
+                  <span className="text-slate-400">Order ID</span>
                   <span className="font-mono text-slate-300">{failureData.orderId}</span>
                 </div>
-                {failureData.paymentId && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Payment ID</span>
-                    <span className="font-mono text-slate-300">{failureData.paymentId}</span>
-                  </div>
-                )}
-                {failureData.code && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-400">Error Code</span>
-                    <span className="font-mono text-rose-400">{failureData.code}</span>
-                  </div>
-                )}
               </div>
-
               <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
                 <button
                   onClick={handleInitiatePayment}
                   disabled={processing}
-                  className="w-full sm:w-auto px-6 py-3.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all disabled:opacity-50"
+                  className="w-full sm:w-auto px-6 py-3.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2"
                 >
                   <RotateCcw className="w-4 h-4" />
                   <span>Retry Payment</span>
                 </button>
                 <button
                   onClick={() => navigate('/pricing')}
-                  className="w-full sm:w-auto px-5 py-3.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold border border-slate-700 transition-colors"
+                  className="w-full sm:w-auto px-5 py-3.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold border border-slate-700"
                 >
-                  Choose Another Plan
+                  Back to Plans
                 </button>
               </div>
             </div>
           ) : (
-            /* ===================== VIEW 3: CHECKOUT REVIEW & AUTHORIZE ===================== */
             <div>
               <div className="mb-8">
                 <span className="text-xs font-mono uppercase tracking-widest text-blue-400">
-                  Secure Razorpay Checkout
+                  Secure {activeGateway === 'PAYPAL' ? 'PayPal International' : 'Razorpay India'} Checkout
                 </span>
                 <h1 className="text-2xl sm:text-3xl font-bold text-white font-display mt-1">
-                  Review & Authorize Order
+                  Review &amp; Authorize Order
                 </h1>
                 <p className="text-xs text-slate-400 mt-1">
-                  Billed in Indian Rupees (INR) via official Razorpay Standard Checkout.
+                  Country from approved Artist Profile:{' '}
+                  <strong className="text-white">
+                    {ctx?.pricingContext?.country || user?.artistProfile?.country || user?.country}
+                  </strong>{' '}
+                  · Billed in <strong className="text-white">{activeCurrency}</strong> via{' '}
+                  <strong className="text-blue-400">{activeGateway === 'PAYPAL' ? 'PayPal' : 'Razorpay'}</strong>.
                 </p>
               </div>
 
-              {/* Cancelled Notice Banner */}
+              {queryPlanMismatch && (
+                <div className="mb-6 p-4 rounded-xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    The requested plan does not belong to your approved profile country ({activeRegion}). Showing your eligible {activeCurrency} plan instead.
+                  </span>
+                </div>
+              )}
+
+              {activeGateway === 'PAYPAL' && paypalDiag && !paypalDiag.isLive && (
+                <div className="mb-6 p-4 rounded-xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>{paypalDiag.eligibilityNotice}</span>
+                </div>
+              )}
+
               {cancelledData && (
                 <div className="mb-6 p-4 rounded-xl bg-slate-900 border border-amber-800/60 text-xs text-amber-300 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span>
-                      Checkout for <strong>{cancelledData.planName}</strong> was dismissed. You can resume whenever you are ready.
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => setCancelledData(null)}
-                    className="text-[11px] underline text-slate-400 hover:text-white"
-                  >
+                  <span>
+                    Checkout for <strong>{cancelledData.planName}</strong> was cancelled. You can resume whenever ready.
+                  </span>
+                  <button onClick={() => setCancelledData(null)} className="underline text-slate-400 hover:text-white">
                     Dismiss
                   </button>
                 </div>
               )}
 
-              {/* Error Notice */}
               {errorMessage && (
                 <div className="mb-6 p-4 rounded-xl bg-rose-950/40 border border-rose-800/80 text-xs text-rose-300 flex items-center gap-2">
                   <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
@@ -569,49 +673,32 @@ export const CheckoutPage: React.FC = () => {
               )}
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-                {/* Left Column: Plan Details & Recurring Consent */}
                 <div className="lg:col-span-7 space-y-6">
-                  {/* Selected Product Card */}
                   <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
                     <div className="flex items-start justify-between pb-4 border-b border-slate-800">
                       <div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-mono uppercase tracking-wider text-blue-400 font-semibold">
-                            {selectedPlan.type === 'one-time' ? 'One-time Release' : `${selectedPlan.type} Subscription`}
-                          </span>
-                          {selectedPlan.badge && (
-                            <span className="text-[10px] font-semibold text-blue-300 bg-blue-950 px-2 py-0.5 rounded border border-blue-800/80 font-mono">
-                              {selectedPlan.badge}
-                            </span>
-                          )}
-                        </div>
-                        <h2 className="text-xl font-bold text-white font-display mt-1">
-                          {selectedPlan.name}
-                        </h2>
+                        <span className="text-xs font-mono uppercase tracking-wider text-blue-400 font-semibold">
+                          {selectedPlan.type === 'one-time' ? 'One-Time Release' : `${selectedPlan.type} Subscription`}
+                        </span>
+                        <h2 className="text-xl font-bold text-white font-display mt-1">{selectedPlan.name}</h2>
                         <p className="text-xs text-slate-400 mt-1">{selectedPlan.allowance}</p>
                       </div>
-
                       <div className="text-right">
-                        <span className="text-2xl font-bold font-mono text-white tabular-nums">
-                          ₹{selectedPlan.priceINR}
-                        </span>
-                        <div className="text-[11px] text-slate-400 font-medium">
-                          {selectedPlan.billingText}
+                        <span className="text-2xl font-bold font-mono text-white tabular-nums">{formattedPrice}</span>
+                        <div className="text-[11px] text-slate-400">
+                          {activeCurrency} · {selectedPlan.billingText}
                         </div>
                       </div>
                     </div>
 
-                    <p className="text-xs text-slate-300 leading-relaxed">
-                      {selectedPlan.description}
-                    </p>
+                    <p className="text-xs text-slate-300 leading-relaxed">{selectedPlan.description}</p>
 
-                    {/* Plan Inclusions Checklist */}
                     <div className="pt-3 border-t border-slate-800">
                       <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400 block mb-2">
                         Included Features
                       </span>
                       <ul className="space-y-2 text-xs text-slate-300">
-                        {selectedPlan.features.slice(0, 5).map((feat, i) => (
+                        {selectedPlan.features.slice(0, 6).map((feat, i) => (
                           <li key={i} className="flex items-start gap-2">
                             <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0 mt-0.5" />
                             <span>{feat}</span>
@@ -620,124 +707,118 @@ export const CheckoutPage: React.FC = () => {
                       </ul>
                     </div>
 
-                    {/* Subscription Consent or One-Time Disclosure */}
-                    {selectedPlan.type !== 'one-time' ? (
-                      <div className="mt-4 p-4 rounded-xl bg-blue-950/20 border border-blue-900/60 space-y-3">
-                        <span className="text-xs font-semibold text-blue-300 flex items-center gap-1.5">
-                          <FileText className="w-3.5 h-3.5" />
-                          <span>Subscription & Recurring Billing Consent</span>
-                        </span>
-                        <p className="text-[11px] text-slate-300 leading-relaxed">
-                          Your selected plan renews automatically at <strong className="text-white">₹{selectedPlan.priceINR} {selectedPlan.billingText}</strong> until cancelled. You may cancel renewal at any time with zero penalty from your artist dashboard.
-                        </p>
-                        <label className="flex items-start gap-2.5 cursor-pointer pt-1">
-                          <input
-                            type="checkbox"
-                            checked={autoRenewConsent}
-                            onChange={(e) => setAutoRenewConsent(e.target.checked)}
-                            className="mt-0.5 rounded border-slate-700 bg-slate-900 text-blue-600 focus:ring-blue-500 h-4 w-4"
-                          />
-                          <span className="text-xs text-slate-200 select-none">
-                            I authorize RUDRAATMAA Music Distribution to charge ₹{selectedPlan.priceINR} {selectedPlan.billingText} to my selected payment method until cancelled.
+                    {isSubscription ? (
+                      activeGateway === 'PAYPAL' ? (
+                        <div className="mt-4 p-4 rounded-xl bg-sky-950/20 border border-sky-800/50 text-xs text-slate-300 space-y-1.5">
+                          <div className="font-semibold text-sky-300 flex items-center gap-1.5">
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>Manual Renewal Policy</span>
+                          </div>
+                          <p className="text-[11px] leading-relaxed">
+                            International USD subscriptions use <strong>manual renewal</strong> before the expiry date ({selectedPlan.type === 'annual' ? '12 months' : '30 days'}). Your PayPal account will <strong>not</strong> be charged automatically.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="mt-4 p-4 rounded-xl bg-blue-950/20 border border-blue-900/60 space-y-3">
+                          <span className="text-xs font-semibold text-blue-300 flex items-center gap-1.5">
+                            <FileText className="w-3.5 h-3.5" />
+                            <span>Subscription &amp; Renewal Authorization</span>
                           </span>
-                        </label>
-                      </div>
+                          <p className="text-[11px] text-slate-300 leading-relaxed">
+                            Your selected plan bills at <strong className="text-white">{formattedPrice} {selectedPlan.billingText}</strong>. Cancel anytime from your artist dashboard with zero penalty.
+                          </p>
+                          <label className="flex items-start gap-2.5 cursor-pointer pt-1">
+                            <input
+                              type="checkbox"
+                              checked={autoRenewConsent}
+                              onChange={(e) => setAutoRenewConsent(e.target.checked)}
+                              className="mt-0.5 rounded border-slate-700 bg-slate-900 text-blue-600 focus:ring-blue-500 h-4 w-4"
+                            />
+                            <span className="text-xs text-slate-200 select-none">
+                              I authorize RUDRAATMAA Music Distribution to bill {formattedPrice} {selectedPlan.billingText} until cancelled.
+                            </span>
+                          </label>
+                        </div>
+                      )
                     ) : (
                       <div className="mt-4 p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 flex items-center gap-2">
                         <BadgeCheck className="w-4 h-4 text-emerald-400 shrink-0" />
                         <span>
-                          <strong>One-Time Payment:</strong> Billed once at ₹{selectedPlan.priceINR}. There are no automatic monthly or annual renewals.
+                          <strong>One-Time Payment:</strong> Billed once at {formattedPrice} {activeCurrency}. No automatic renewal.
                         </span>
-                      </div>
-                    )}
-
-                    {/* Guest notice */}
-                    {!user && (
-                      <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-blue-300 flex items-center justify-between">
-                        <span>Signing in saves this plan selection and opens checkout automatically.</span>
-                        <button
-                          onClick={() => navigate(`/login?redirect=${encodeURIComponent(`/checkout?planId=${selectedPlan.id}`)}`)}
-                          className="px-3 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-semibold whitespace-nowrap ml-2"
-                        >
-                          Sign In
-                        </button>
                       </div>
                     )}
                   </div>
                 </div>
 
-                {/* Right Column: Price Summary & Checkout Action */}
                 <div className="lg:col-span-5 space-y-6">
                   <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-5">
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 font-mono">
                       Pricing Summary
                     </h3>
-
                     <div className="space-y-3 text-xs text-slate-300">
                       <div className="flex justify-between">
-                        <span className="text-slate-400">Plan Rate ({selectedPlan.name})</span>
+                        <span className="text-slate-400">Plan Rate</span>
                         <span className="font-mono text-white tabular-nums">
-                          ₹{selectedPlan.priceINR}.00
+                          {formattedPrice} {activeCurrency}
                         </span>
                       </div>
-
-                      {selectedPlan.annualCalculation && (
-                        <div className="flex justify-between text-emerald-400">
-                          <span>Annual Direct Savings</span>
-                          <span className="font-mono tabular-nums">−₹100.00</span>
-                        </div>
-                      )}
-
-                      <div className="flex justify-between text-slate-400">
-                        <span>Taxes & Barcode Fees</span>
-                        <span className="font-mono text-white">Included</span>
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Payment Gateway</span>
+                        <span className="font-mono text-blue-300">
+                          {activeGateway === 'PAYPAL' ? 'PayPal Checkout' : 'Razorpay Checkout'}
+                        </span>
                       </div>
-
+                      <div className="flex justify-between">
+                        <span className="text-slate-400">Taxes &amp; Barcode Fees</span>
+                        <span className="font-mono text-slate-300 text-right">
+                          {activeGateway === 'PAYPAL' ? 'Applicable at checkout' : 'Included'}
+                        </span>
+                      </div>
                       <div className="pt-3 border-t border-slate-800 flex justify-between text-sm font-bold text-white">
-                        <span>Total Payable Now</span>
+                        <span>Final Payable</span>
                         <span className="font-mono text-xl text-blue-400 tabular-nums">
-                          ₹{selectedPlan.priceINR}
+                          {formattedPrice}
                         </span>
                       </div>
                     </div>
 
-                    {/* Pay Button */}
                     <button
                       onClick={handleInitiatePayment}
-                      disabled={processing || (selectedPlan.type !== 'one-time' && !autoRenewConsent)}
-                      className="w-full py-4 rounded-xl text-sm font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-all flex items-center justify-center gap-2 shadow-lg shadow-blue-600/25 disabled:opacity-50 disabled:cursor-not-allowed group"
+                      disabled={processing || (requiresConsentCheckbox && !autoRenewConsent)}
+                      className={`w-full py-4 rounded-xl text-sm font-semibold text-white transition-all flex items-center justify-center gap-2 disabled:opacity-50 ${
+                        activeGateway === 'PAYPAL'
+                          ? 'bg-sky-600 hover:bg-sky-500 shadow-lg shadow-sky-600/25'
+                          : 'bg-blue-600 hover:bg-blue-500 shadow-lg shadow-blue-600/25'
+                      }`}
                     >
-                      {processing ? (
-                        <div className="flex items-center gap-2">
-                          <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                          <span>Contacting Gateway...</span>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <Lock className="w-4 h-4" />
-                          <span>
-                            {user
-                              ? `Pay ₹${selectedPlan.priceINR} with Razorpay`
-                              : 'Sign In to Authorize Plan'}
-                          </span>
-                        </div>
-                      )}
+                      <Lock className="w-4 h-4" />
+                      <span>
+                        {processing
+                          ? 'Contacting Gateway...'
+                          : activeGateway === 'PAYPAL'
+                            ? `Pay ${formattedPrice} USD with PayPal`
+                            : `Pay ${formattedPrice} INR with Razorpay`}
+                      </span>
                     </button>
 
-                    {/* Security Seals */}
                     <div className="pt-4 border-t border-slate-800/80 space-y-2 text-[11px] text-slate-400">
                       <div className="flex items-center gap-2">
                         <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        <span>Server-side HMAC-SHA256 signature verification</span>
+                        <span>
+                          {activeGateway === 'PAYPAL'
+                            ? 'Server-verified PayPal capture & webhook signature checks'
+                            : 'Server-side HMAC-SHA256 signature verification'}
+                        </span>
                       </div>
                       <div className="flex items-center gap-2">
                         <CreditCard className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                        <span>UPI, Credit/Debit Cards, Net Banking & Wallets</span>
+                        <span>
+                          {activeGateway === 'PAYPAL'
+                            ? 'International cards & PayPal balance (USD)'
+                            : 'UPI, Credit/Debit Cards, Net Banking & Wallets (INR)'}
+                        </span>
                       </div>
-                    </div>
-
-                    <div className="text-[10px] text-slate-400 leading-relaxed text-center">
-                      Payment processing is protected by Razorpay 256-bit SSL encryption. Card credentials are never stored on RUDRAATMAA Music Distribution servers.
                     </div>
                   </div>
                 </div>
@@ -747,29 +828,25 @@ export const CheckoutPage: React.FC = () => {
         </div>
       </main>
 
-      {/* ===================== SIMULATION TEST MODAL ===================== */}
       {testModalOpen && pendingSimOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div className="fixed inset-0 bg-black/80 backdrop-blur-sm" onClick={() => handleCompleteSimulation('cancel')} />
           <div className="relative w-full max-w-md bg-[#0b1120] border border-blue-500/50 rounded-2xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-                <h3 className="text-sm font-bold text-white font-display">Razorpay Test Simulator</h3>
-              </div>
-              <span className="text-[10px] font-mono uppercase bg-blue-950 text-blue-300 px-2 py-0.5 rounded border border-blue-800">
-                Sandbox Mode
+              <h3 className="text-sm font-bold text-white font-display">
+                {activeGateway === 'PAYPAL' ? 'PayPal Sandbox Simulator' : 'Razorpay Test Simulator'}
+              </h3>
+              <span className="text-[10px] font-mono uppercase bg-amber-950 text-amber-300 px-2 py-0.5 rounded border border-amber-800">
+                {activeGateway === 'PAYPAL' && paypalDiag && !paypalDiag.isConfigured ? 'Config Pending' : 'Sandbox'}
               </span>
             </div>
-
             <p className="text-xs text-slate-300 leading-relaxed">
-              You are running in Razorpay Sandbox Test Mode. Choose an outcome below to test the complete server-side order lifecycle, signature verification, and plan activation:
+              Test the complete server-side order verification lifecycle without charging real funds:
             </p>
-
             <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 text-xs space-y-1.5 font-mono">
               <div className="flex justify-between">
                 <span className="text-slate-400">Order ID:</span>
-                <span className="text-blue-400">{pendingSimOrder.orderId}</span>
+                <span className="text-blue-400 truncate max-w-[200px]">{pendingSimOrder.orderId}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Plan:</span>
@@ -777,30 +854,28 @@ export const CheckoutPage: React.FC = () => {
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-400">Payable:</span>
-                <span className="text-emerald-400 font-bold">₹{selectedPlan.priceINR}</span>
+                <span className="text-emerald-400 font-bold">
+                  {formattedPrice} {activeCurrency}
+                </span>
               </div>
             </div>
-
             <div className="space-y-2 pt-2">
               <button
                 onClick={() => handleCompleteSimulation('success')}
-                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors shadow-md shadow-emerald-600/20"
+                className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Simulate Successful Payment (Verify on Server)</span>
+                <span>Simulate Verified Payment</span>
               </button>
-
               <button
                 onClick={() => handleCompleteSimulation('failure')}
-                className="w-full py-2 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-800/60 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+                className="w-full py-2 bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-800/60 rounded-xl text-xs font-semibold"
               >
-                <XCircle className="w-4 h-4" />
-                <span>Simulate Payment Decline (Bank Reject)</span>
+                Simulate Payment Decline
               </button>
-
               <button
                 onClick={() => handleCompleteSimulation('cancel')}
-                className="w-full py-2 text-slate-400 hover:text-white text-xs transition-colors"
+                className="w-full py-2 text-slate-400 hover:text-white text-xs"
               >
                 Cancel Checkout
               </button>
