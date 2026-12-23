@@ -64,7 +64,7 @@ export const AiAutomationDashboard: React.FC<Props> = ({
     categoryLabel: 'ANNOUNCEMENT & OFFERS',
     bodyText: '',
     ctaLabel: 'Open Artist Dashboard',
-    ctaUrl: 'https://rudraatmamusicdistribution.online/dashboard',
+    ctaUrl: 'https://rudraatmaa.online/dashboard',
     segment: 'all_eligible',
     specificEmailsRaw: '',
     scheduledFor: ''
@@ -186,7 +186,7 @@ export const AiAutomationDashboard: React.FC<Props> = ({
       categoryLabel: 'ANNOUNCEMENT & OFFERS',
       bodyText: '',
       ctaLabel: 'Open Artist Dashboard',
-      ctaUrl: 'https://rudraatmamusicdistribution.online/dashboard',
+      ctaUrl: 'https://rudraatmaa.online/dashboard',
       segment: 'all_eligible',
       specificEmailsRaw: '',
       scheduledFor: ''
@@ -728,7 +728,7 @@ export const AiAutomationDashboard: React.FC<Props> = ({
                   required
                   value={campaignForm.subject}
                   onChange={e => setCampaignForm({ ...campaignForm, subject: e.target.value })}
-                  placeholder="Unlock Priority Release Distribution on RUDRAATMAA Music Distribution"
+                  placeholder="Unlock Priority Release Distribution on Naadferry Music Distribution"
                   className="w-full h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] focus:border-[#d4af37]/60 outline-none text-white"
                 />
               </div>

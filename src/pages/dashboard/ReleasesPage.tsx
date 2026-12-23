@@ -2336,7 +2336,7 @@ export const ReleasesPage: React.FC = () => {
                     className="mt-0.5 accent-lime-500"
                   />
                   <span className="text-slate-300 leading-relaxed">
-                    I authorize RUDRAATMAA Music Distribution to deliver this release to the selected DSP stores ({distributionPlatforms.join(', ') || 'None'}) and understand status will enter Under Review.
+                    I authorize Naadferry Music Distribution to deliver this release to the selected DSP stores ({distributionPlatforms.join(', ') || 'None'}) and understand status will enter Under Review.
                   </span>
                 </label>
 

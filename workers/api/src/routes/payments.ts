@@ -256,7 +256,7 @@ async function activatePlanForOrder(
     sql,
     {
       email: user.email,
-      subject: `RUDRAATMAA Payment Confirmed: ${plan.name} (${formattedAmt})`,
+      subject: `Naadferry Payment Confirmed: ${plan.name} (${formattedAmt})`,
       title: 'Payment Successful',
       body: `Thank you ${user.fullName}. Your ${gateway === 'PAYPAL' ? 'PayPal' : 'Razorpay'} payment of ${formattedAmt} (${currency}) for ${plan.name} has been verified.\nOrder ID: ${order.orderId}\nPayment ID: ${paymentId}`,
       purpose: 'payment_successful'
@@ -271,8 +271,8 @@ async function activatePlanForOrder(
       {
         email: user.email,
         subject: isRenewal
-          ? `RUDRAATMAA Subscription Renewed: ${plan.name}`
-          : `RUDRAATMAA Subscription Activated: ${plan.name}`,
+          ? `Naadferry Subscription Renewed: ${plan.name}`
+          : `Naadferry Subscription Activated: ${plan.name}`,
         title: isRenewal ? 'Subscription Renewed' : 'Subscription Activated',
         body: `Your ${plan.name} (${plan.type}) is active until ${expiresAtDate.split('T')[0]}.${manualRenewalRequired ? ' Manual renewal is required before the expiry date.' : ''}`,
         purpose: isRenewal ? 'subscription_renewed' : 'subscription_activated'
@@ -297,7 +297,7 @@ async function handleOrderFailureNotification(
     sql,
     {
       email: user.email,
-      subject: `RUDRAATMAA Payment Failed: ${order.planName}`,
+      subject: `Naadferry Payment Failed: ${order.planName}`,
       title: 'Payment Could Not Be Completed',
       body: `Hello ${user.fullName}, your ${order.gateway === 'PAYPAL' ? 'PayPal' : 'Razorpay'} payment of ${formattedAmt} for ${order.planName} failed.\nReason: ${reason}\nNo subscription was activated. You may retry from your dashboard.`,
       purpose: 'payment_failed'
@@ -456,7 +456,7 @@ paymentRoutes.get('/api/razorpay/config', (c) => {
     isConfigured,
     isLive,
     mode: isLive ? 'live' : 'test',
-    companyName: 'RUDRAATMAA Music Distribution',
+    companyName: 'Naadferry Music Distribution',
     themeColor: '#2563eb',
     paypalConfigured: paypal.isConfigured,
     paypalMode: paypal.mode,
@@ -784,7 +784,7 @@ paymentRoutes.post('/api/razorpay/webhook', async (c) => {
           sql,
           {
             email: user.email,
-            subject: `RUDRAATMAA Refund Processed: ${order.planName}`,
+            subject: `Naadferry Refund Processed: ${order.planName}`,
             title: 'Refund Processed',
             body: `Your refund of ₹${order.amount} INR for order ${order.orderId} has been processed.`,
             purpose: 'refund_processed'
@@ -817,7 +817,7 @@ paymentRoutes.get('/api/paypal/config', (c) => {
   return c.json({
     ...diag,
     currency: 'USD',
-    companyName: 'RUDRAATMAA Music Distribution'
+    companyName: 'Naadferry Music Distribution'
   });
 });
 
@@ -890,7 +890,7 @@ paymentRoutes.post('/api/paypal/create-order', requireApprovedArtist, async (c) 
       return c.json({ error: auth.error || 'Failed to authenticate with PayPal API.' }, 502);
     }
     try {
-      const origin = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').replace(/\/+$/, '');
+      const origin = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmaa.online').replace(/\/+$/, '');
       const ppRes = await c.get('fetcher')(`${getPayPalApiBase(c.env)}/v2/checkout/orders`, {
         method: 'POST',
         headers: {
@@ -903,7 +903,7 @@ paymentRoutes.post('/api/paypal/create-order', requireApprovedArtist, async (c) 
           purchase_units: [
             {
               custom_id: `${user.id}|${plan.id}`,
-              description: `RUDRAATMAA Music Distribution - ${plan.name}`,
+              description: `Naadferry Music Distribution - ${plan.name}`,
               amount: {
                 currency_code: 'USD',
                 value: amountUsd.toFixed(2)
@@ -911,7 +911,7 @@ paymentRoutes.post('/api/paypal/create-order', requireApprovedArtist, async (c) 
             }
           ],
           application_context: {
-            brand_name: 'RUDRAATMAA Music Distribution',
+            brand_name: 'Naadferry Music Distribution',
             landing_page: 'NO_PREFERENCE',
             user_action: 'PAY_NOW',
             return_url: `${origin}/checkout?planId=${encodeURIComponent(plan.id)}&paypal=return`,
@@ -1301,7 +1301,7 @@ paymentRoutes.post('/api/paypal/webhook', async (c) => {
           sql,
           {
             email: user.email,
-            subject: `RUDRAATMAA Refund Processed: ${order.planName}`,
+            subject: `Naadferry Refund Processed: ${order.planName}`,
             title: 'PayPal Refund Processed',
             body: `Your refund of $${Number(order.amount).toFixed(2)} USD for order ${order.orderId} has been processed.`,
             purpose: 'refund_processed'

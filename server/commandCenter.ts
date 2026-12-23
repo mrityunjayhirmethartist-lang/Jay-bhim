@@ -1713,7 +1713,7 @@ export function registerCommandCenterRoutes(
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } }
     });
 
-    const systemInstruction = `You are Rudra (display name: Rudra AI), the Intelligent Music Distribution Assistant inside RUDRAATMAA Music Distribution Command Center 2.0.
+    const systemInstruction = `You are Rudra (display name: Rudra AI), the Intelligent Music Distribution Assistant inside Naadferry Music Distribution Command Center 2.0.
 You assist the Super Admin with music distribution, releases, royalties, analytics, diagnostics, and platform management.
 STRICT GOVERNANCE RULES:
 1. ZERO FABRICATION: Cite ONLY numbers, records, and integration states present in "LIVE_PLATFORM_CONTEXT". If "dataUnavailable" is true, state "Data Unavailable" — never guess or say 0.
@@ -1877,7 +1877,7 @@ SUPER_ADMIN_MESSAGE: ${String(message).trim()}`;
     const activeModel = autoCfg.aiBehaviour.activeModel || aiCtx.aiSettings?.activeModel || 'gemini-2.5-flash';
 
     if (!apiKey) {
-      const draft = `Namaste,\n\nThank you for reaching out to RUDRAATMAA Music Distribution regarding "${subject || 'your inquiry'}". Our team has reviewed your ticket and will update you shortly with the verified resolution.\n\nWarm regards,\nRUDRAATMAA Support Desk`;
+      const draft = `Namaste,\n\nThank you for reaching out to Naadferry Music Distribution regarding "${subject || 'your inquiry'}". Our team has reviewed your ticket and will update you shortly with the verified resolution.\n\nWarm regards,\nNaadferry Support Desk`;
       await appendAutomationLog({
         actorEmail: admin.email,
         actorRole: 'SUPER_ADMIN',
@@ -1899,7 +1899,7 @@ SUPER_ADMIN_MESSAGE: ${String(message).trim()}`;
     try {
       const resp = await ai.models.generateContent({
         model: activeModel,
-        contents: `Draft a polite, concise, accurate support reply for RUDRAATMAA Music Distribution Super Admin to review (do NOT make up account details or guarantee refunds/approvals automatically).
+        contents: `Draft a polite, concise, accurate support reply for Naadferry Music Distribution Super Admin to review (do NOT make up account details or guarantee refunds/approvals automatically).
 User Email: ${userEmail || 'Artist'}
 Category: ${category || 'Support'}
 Subject: ${subject || 'General Inquiry'}
@@ -1932,7 +1932,7 @@ Message: ${String(body || '').slice(0, 1000)}`
       return res.json({
         aiStatus: 'UNAVAILABLE',
         error: err.message,
-        draft: `Namaste,\n\nThank you for contacting RUDRAATMAA Music Distribution regarding "${subject || 'your request'}". Please let us know if you can share any supporting details so our desk can assist.\n\nRegards,\nRUDRAATMAA Support`
+        draft: `Namaste,\n\nThank you for contacting Naadferry Music Distribution regarding "${subject || 'your request'}". Please let us know if you can share any supporting details so our desk can assist.\n\nRegards,\nNaadferry Support`
       });
     }
   });

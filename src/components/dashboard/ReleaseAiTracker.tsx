@@ -182,7 +182,7 @@ export const ReleaseAiTracker: React.FC<Props> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `RUDRAATMAA_Compliance_Report_${releaseId}.json`;
+    a.download = `Naadferry_Compliance_Report_${releaseId}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -205,7 +205,7 @@ export const ReleaseAiTracker: React.FC<Props> = ({
         <div>
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-amber-400" />
-            RUDRAATMAA Music Distribution AI Review & Compliance Tracker
+            Naadferry Music Distribution AI Review & Compliance Tracker
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">{statusData.userMessage}</p>
         </div>

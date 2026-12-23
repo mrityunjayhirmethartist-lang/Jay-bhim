@@ -10,7 +10,7 @@ export const FAQS_DATA: FAQItem[] = [
     id: 'faq-1',
     category: 'Timing & Delivery',
     question: 'How long does it take for a release to be delivered to platforms?',
-    answer: 'Once you submit a release on RUDRAATMAA Music Distribution, our technical desk conducts an initial quality review within 24 to 72 business hours to verify audio specs, artwork guidelines, and metadata completeness. Following approval, delivery ingestion is dispatched to receiving platforms. Each destination processes ingestion according to its own review pipeline — major DSPs typically require 5 to 14 calendar days. We recommend submitting your release at least 14 days before your desired release date to allow buffer for DSP ingestion and editorial playlist pitching windows.'
+    answer: 'Once you submit a release on Naadferry Music Distribution, our technical desk conducts an initial quality review within 24 to 72 business hours to verify audio specs, artwork guidelines, and metadata completeness. Following approval, delivery ingestion is dispatched to receiving platforms. Each destination processes ingestion according to its own review pipeline — major DSPs typically require 5 to 14 calendar days. We recommend submitting your release at least 14 days before your desired release date to allow buffer for DSP ingestion and editorial playlist pitching windows.'
   },
   {
     id: 'faq-2',
@@ -28,7 +28,7 @@ export const FAQS_DATA: FAQItem[] = [
     id: 'faq-4',
     category: 'Rights & Clearance',
     question: 'Do I retain 100% ownership of my master recordings and copyrights?',
-    answer: 'Yes, absolutely. RUDRAATMAA Music Distribution operates as a distribution and administrative conduit. You retain 100% of your copyright, master ownership, and intellectual property. You simply grant us a non-exclusive distribution license to deliver your sound recordings and metadata to DSPs on your behalf.'
+    answer: 'Yes, absolutely. Naadferry Music Distribution operates as a distribution and administrative conduit. You retain 100% of your copyright, master ownership, and intellectual property. You simply grant us a non-exclusive distribution license to deliver your sound recordings and metadata to DSPs on your behalf.'
   },
   {
     id: 'faq-5',
@@ -45,7 +45,7 @@ export const FAQS_DATA: FAQItem[] = [
   {
     id: 'faq-7',
     category: 'Rights & Clearance',
-    question: 'Can I release cover songs or remakes through RUDRAATMAA Music Distribution?',
+    question: 'Can I release cover songs or remakes through Naadferry Music Distribution?',
     answer: 'Cover songs (re-recording the underlying composition without sampling the original sound recording) require appropriate mechanical licensing depending on the distribution territories. In India and worldwide, statutory mechanical licenses or publisher permissions apply. You must mark the release as a cover, credit the original composers and lyricists accurately, and ensure you do not use unauthorized master samples.'
   },
   {

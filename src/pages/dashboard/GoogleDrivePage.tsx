@@ -203,7 +203,7 @@ export const GoogleDrivePage: React.FC = () => {
   // Handle Disconnect
   const handleDisconnect = async () => {
     if (!token) return;
-    if (confirm('Disconnect Google Drive from RUDRAATMAA Music Distribution? Your files in Drive will remain safe.')) {
+    if (confirm('Disconnect Google Drive from Naadferry Music Distribution? Your files in Drive will remain safe.')) {
       await disconnectDrive(token);
       setConnected(false);
       setDriveUser(null);

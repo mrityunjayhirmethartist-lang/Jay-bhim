@@ -106,7 +106,7 @@ dashboardRoutes.get('/api/dashboard/data', async (c) => {
             sql,
             {
               email: user.email,
-              subject: `RUDRAATMAA Subscription Expired: ${dashboard.subscription.planName}`,
+              subject: `Naadferry Subscription Expired: ${dashboard.subscription.planName}`,
               title: 'Subscription Expired',
               body: `Your ${dashboard.subscription.planName} expired on ${dashboard.subscription.expiresAt.slice(0, 10)}. Please renew from your dashboard to continue uploading releases.`,
               purpose: 'subscription_expired'
@@ -124,7 +124,7 @@ dashboardRoutes.get('/api/dashboard/data', async (c) => {
             sql,
             {
               email: user.email,
-              subject: `RUDRAATMAA Subscription Expiring Soon (${remainingDays} days left)`,
+              subject: `Naadferry Subscription Expiring Soon (${remainingDays} days left)`,
               title: 'Subscription Expiring Soon',
               body: `Your ${dashboard.subscription.planName} will expire on ${dashboard.subscription.expiresAt.slice(0, 10)}. Renew early to avoid interruption.`,
               purpose: 'subscription_expiring'
@@ -347,7 +347,7 @@ dashboardRoutes.post('/api/dashboard/releases', requireApprovedArtist, async (c)
     artist: String(body.artist || user.fullName).trim(),
     featuredArtists: body.featuredArtists,
     isVariousArtists: Boolean(body.isVariousArtists),
-    label: String(body.label || 'RUDRAATMAA Independent').trim(),
+    label: String(body.label || 'Naadferry Independent').trim(),
     upc: body.upc?.trim() || generateValidUpc(Date.now() + relNum),
     catalogNumber: body.catalogNumber || `RAD-${relNum}`,
     type: body.type || (Array.isArray(body.tracks) && body.tracks.length > 6 ? 'Album' : Array.isArray(body.tracks) && body.tracks.length > 1 ? 'EP' : 'Single'),
@@ -780,7 +780,7 @@ dashboardRoutes.get('/api/dashboard/royalties/export', requireApprovedArtist, as
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="RUDRAATMAA_Royalty_Summary_${scopeSlug}.pdf"`
+        'Content-Disposition': `attachment; filename="Naadferry_Royalty_Summary_${scopeSlug}.pdf"`
       }
     });
   }
@@ -790,7 +790,7 @@ dashboardRoutes.get('/api/dashboard/royalties/export', requireApprovedArtist, as
     status: 200,
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': `attachment; filename="RUDRAATMAA_Royalty_Statement_${scopeSlug}.csv"`
+      'Content-Disposition': `attachment; filename="Naadferry_Royalty_Statement_${scopeSlug}.csv"`
     }
   });
 });
@@ -862,7 +862,7 @@ dashboardRoutes.get('/api/dashboard/royalties/forecast/export', requireApprovedA
     status: 200,
     headers: {
       'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': `attachment; filename="RUDRAATMAA_ML_Royalty_Forecast.csv"`
+      'Content-Disposition': `attachment; filename="Naadferry_ML_Royalty_Forecast.csv"`
     }
   });
 });
@@ -1225,8 +1225,8 @@ dashboardRoutes.post('/api/artist-profile/submit', async (c) => {
     {
       email: user.email,
       subject: isResubmission
-        ? 'RUDRAATMAA Music Distribution: Updated Artist Profile Resubmitted'
-        : 'RUDRAATMAA Music Distribution: Artist Profile Submitted for Review',
+        ? 'Naadferry Music Distribution: Updated Artist Profile Resubmitted'
+        : 'Naadferry Music Distribution: Artist Profile Submitted for Review',
       title: isResubmission ? 'Profile Resubmitted' : 'Profile Submitted',
       body: isResubmission
         ? `Thank you ${user.fullName}. Your updated Artist Profile has been resubmitted for Super Admin review. Paid plans and uploads will unlock once approved.`

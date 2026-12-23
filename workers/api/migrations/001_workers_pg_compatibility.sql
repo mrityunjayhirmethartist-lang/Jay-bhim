@@ -1,4 +1,4 @@
--- Non-Destructive Idempotent Migration for Rudraatma Music Distribution (Neon PostgreSQL)
+-- Non-Destructive Idempotent Migration for Naadferry Music Distribution (Neon PostgreSQL)
 -- Safe to run on an existing Neon PostgreSQL database containing live user/release/payment records.
 -- Contains ZERO DROP, TRUNCATE, or user-data DELETE statements.
 

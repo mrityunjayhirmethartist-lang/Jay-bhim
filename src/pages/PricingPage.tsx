@@ -103,7 +103,7 @@ export const PricingPage: React.FC = () => {
               Clear &amp; Transparent Global Pricing
             </span>
             <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white font-display mt-2 text-balance">
-              RUDRAATMAA Music Distribution Plans for Artists &amp; Labels
+              Naadferry Music Distribution Plans for Artists &amp; Labels
             </h1>
             <p className="text-sm sm:text-base text-slate-300 mt-4 leading-relaxed">
               {selectedRegion === 'INDIA'

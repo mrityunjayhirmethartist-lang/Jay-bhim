@@ -162,7 +162,7 @@ export function generateRoyaltyPdfBytes(
     cmds = [];
     // Dark banner
     cmds.push('0.043 0.075 0.161 rg 40 730 515 72 re f');
-    pushText('RUDRAATMAA Music Distribution', 56, 782, 9, true, '0.961 0.620 0.043');
+    pushText('Naadferry Music Distribution', 56, 782, 9, true, '0.961 0.620 0.043');
     pushText('Monthly Royalty Earnings Summary', 56, 762, 16, true, '1 1 1');
     pushText(
       `Account: ${meta.artistName} (${meta.artistEmail}) | Period: ${meta.scopeLabel} | Status: ${meta.statusFilter}`,
@@ -233,7 +233,7 @@ export function generateRoyaltyPdfBytes(
     }
   }
 
-  pushText(`Generated UTC: ${meta.generatedAtIso} | RUDRAATMAA Music Distribution`, 40, 42, 7.5, false, '0.45 0.50 0.58');
+  pushText(`Generated UTC: ${meta.generatedAtIso} | Naadferry Music Distribution`, 40, 42, 7.5, false, '0.45 0.50 0.58');
   pagesContent.push(cmds.join('\n'));
 
   // Build valid PDF 1.4 object graph

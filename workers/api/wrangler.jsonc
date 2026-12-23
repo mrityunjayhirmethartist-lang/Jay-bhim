@@ -8,9 +8,9 @@
   },
   "vars": {
     "NODE_ENV": "production",
-    "APP_URL": "https://rudraatmamusicdistribution.online",
-    "FRONTEND_URL": "https://rudraatmamusicdistribution.online",
-    "API_BASE_URL": "https://api-v2.rudraatmamusicdistribution.online",
-    "BACKEND_URL": "https://api-v2.rudraatmamusicdistribution.online"
+    "APP_URL": "https://rudraatmaa.online",
+    "FRONTEND_URL": "https://rudraatmaa.online",
+    "API_BASE_URL": "https://api.rudraatmaa.online",
+    "BACKEND_URL": "https://api.rudraatmaa.online"
   }
 }

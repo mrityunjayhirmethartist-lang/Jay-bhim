@@ -362,7 +362,7 @@ aiRoutes.get('/api/ai/releases/:releaseId/report', async (c) => {
     status: 200,
     headers: {
       'Content-Type': 'application/json',
-      'Content-Disposition': `attachment; filename="RUDRAATMAA_Compliance_Report_${releaseId}.json"`
+      'Content-Disposition': `attachment; filename="Naadferry_Compliance_Report_${releaseId}.json"`
     }
   });
 });
@@ -1021,9 +1021,9 @@ aiRoutes.get('/api/super-admin/ai-automation/campaigns', requireSuperAdmin, asyn
 
 aiRoutes.post('/api/super-admin/ai-automation/campaigns/preview', requireSuperAdmin, async (c) => {
   const body = await parseJsonBody<Record<string, any>>(c);
-  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
+  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmaa.online').trim().replace(/\/+$/, '');
   const rendered = buildPromotionalEmailTemplate({
-    subject: String(body.subject || 'RUDRAATMAA Music Distribution Announcement'),
+    subject: String(body.subject || 'Naadferry Music Distribution Announcement'),
     headline: String(body.headline || body.subject || 'Exciting Platform Update'),
     preheader: body.preheader ? String(body.preheader) : undefined,
     categoryLabel: String(body.categoryLabel || 'ANNOUNCEMENT & OFFERS'),
@@ -1061,14 +1061,14 @@ aiRoutes.post('/api/super-admin/ai-automation/campaigns/ai-draft', requireSuperA
 
   const body = await parseJsonBody<{ topic?: string; audienceSegment?: string }>(c);
   const cleanTopic = String(body.topic || 'New Music Distribution Features & Royalty Tools').trim();
-  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
+  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmaa.online').trim().replace(/\/+$/, '');
 
   let draft = {
-    subject: `${cleanTopic} — RUDRAATMAA Music Distribution`,
+    subject: `${cleanTopic} — Naadferry Music Distribution`,
     headline: cleanTopic,
-    preheader: 'Important update and opportunities for RUDRAATMAA Music Distribution artists.',
+    preheader: 'Important update and opportunities for Naadferry Music Distribution artists.',
     categoryLabel: 'PLATFORM ANNOUNCEMENT',
-    bodyText: `We are excited to share our latest update: ${cleanTopic}.\n\nLog in to your RUDRAATMAA Music Distribution artist dashboard to explore distribution workflows and analytics.`,
+    bodyText: `We are excited to share our latest update: ${cleanTopic}.\n\nLog in to your Naadferry Music Distribution artist dashboard to explore distribution workflows and analytics.`,
     ctaLabel: 'Open Artist Dashboard',
     ctaUrl: `${websiteUrl}/dashboard`
   };
@@ -1080,7 +1080,7 @@ aiRoutes.post('/api/super-admin/ai-automation/campaigns/ai-draft', requireSuperA
         sql,
         {
           model: settings.aiBehaviour.activeModel || 'gemini-2.5-flash',
-          prompt: `Create a high-trust promotional email draft for RUDRAATMAA Music Distribution (segment: ${body.audienceSegment || 'all_eligible'}). Topic: ${cleanTopic}. Return ONLY valid JSON: { "subject": string, "headline": string, "preheader": string, "categoryLabel": string, "bodyText": string, "ctaLabel": string }.`,
+          prompt: `Create a high-trust promotional email draft for Naadferry Music Distribution (segment: ${body.audienceSegment || 'all_eligible'}). Topic: ${cleanTopic}. Return ONLY valid JSON: { "subject": string, "headline": string, "preheader": string, "categoryLabel": string, "bodyText": string, "ctaLabel": string }.`,
           feature: 'promo_campaign_draft',
           actorEmail: admin.email
         },
@@ -1227,7 +1227,7 @@ aiRoutes.post('/api/super-admin/ai-automation/campaigns/:id/send', requireSuperA
   }
 
   const audience = await getEligiblePromoRecipientsFromSql(sql, camp.segment, camp.specificEmails, true);
-  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
+  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmaa.online').trim().replace(/\/+$/, '');
   const results: any[] = [];
   let deliveredCount = 0;
   let failedCount = 0;
@@ -1316,7 +1316,7 @@ aiRoutes.post('/api/super-admin/ai-automation/tickets/:ticketId/analyze', requir
     const ticket: any = (row.data?.tickets || []).find((t) => t.id === ticketId);
     if (ticket) {
       const rawText = String(ticket.messages?.[0]?.text || ticket.subject || '');
-      const draft = `Namaste,\n\nThank you for contacting RUDRAATMAA Music Distribution regarding "${ticket.subject}". Our desk is reviewing your inquiry (${rawText.slice(0, 80)}) and will update you promptly.\n\nBest Regards,\nRUDRAATMAA Music Distribution Support Desk`;
+      const draft = `Namaste,\n\nThank you for contacting Naadferry Music Distribution regarding "${ticket.subject}". Our desk is reviewing your inquiry (${rawText.slice(0, 80)}) and will update you promptly.\n\nBest Regards,\nNaadferry Music Distribution Support Desk`;
       ticket.aiAnalyzedAt = new Date().toISOString();
       ticket.aiDraftReply = draft;
       ticket.aiDraftStatus = 'PENDING_APPROVAL';
@@ -1351,7 +1351,7 @@ aiRoutes.post('/api/super-admin/ai-automation/tickets/:ticketId/approve-draft', 
       if (!textToSend) return c.json({ error: 'No draft reply content available to send.' }, 400);
       ticket.messages = ticket.messages || [];
       ticket.messages.push({
-        sender: 'RUDRAATMAA Music Distribution Support (AI Draft Approved by Super Admin)',
+        sender: 'Naadferry Music Distribution Support (AI Draft Approved by Super Admin)',
         text: textToSend,
         time: new Date().toISOString().replace('T', ' ').slice(0, 16)
       });
@@ -1369,7 +1369,7 @@ aiRoutes.post('/api/super-admin/ai-automation/tickets/:ticketId/approve-draft', 
         title: `Support Response · ${ticket.id}`,
         message: `Our support team responded to "${ticket.subject}".`,
         release_title: ticket.subject,
-        artist_name: 'RUDRAATMAA Music Distribution Support',
+        artist_name: 'Naadferry Music Distribution Support',
         created_at: new Date().toISOString(),
         expires_at: Date.now() + 72 * 3600 * 1000
       });
@@ -1482,7 +1482,7 @@ aiRoutes.get('/api/unsubscribe', async (c) => {
   const user = token ? await verifyUnsubscribeToken(c.env, sql, token) : null;
   if (!user) {
     return c.html(
-      '<!doctype html><html><body style="background:#07070a;color:#f8fafc;font-family:sans-serif;padding:40px;text-align:center;"><h2>Invalid or expired unsubscribe link</h2><p>You can update email preferences inside your RUDRAATMAA Music Distribution dashboard.</p></body></html>',
+      '<!doctype html><html><body style="background:#07070a;color:#f8fafc;font-family:sans-serif;padding:40px;text-align:center;"><h2>Invalid or expired unsubscribe link</h2><p>You can update email preferences inside your Naadferry Music Distribution dashboard.</p></body></html>',
       400
     );
   }
@@ -1490,7 +1490,7 @@ aiRoutes.get('/api/unsubscribe', async (c) => {
   user.promoOptOutAt = new Date().toISOString();
   await dbUpsertUser(sql, user);
   return c.html(
-    `<!doctype html><html><body style="background:#07070a;color:#f8fafc;font-family:sans-serif;padding:40px;text-align:center;"><div style="max-width:500px;margin:auto;background:#0d0d12;border:1px solid #d4af37;border-radius:14px;padding:30px;"><h2 style="color:#facc15;margin-top:0;">Unsubscribed Successfully</h2><p>${user.email} has been opted out of RUDRAATMAA Music Distribution promotional emails.</p></div></body></html>`,
+    `<!doctype html><html><body style="background:#07070a;color:#f8fafc;font-family:sans-serif;padding:40px;text-align:center;"><div style="max-width:500px;margin:auto;background:#0d0d12;border:1px solid #d4af37;border-radius:14px;padding:30px;"><h2 style="color:#facc15;margin-top:0;">Unsubscribed Successfully</h2><p>${user.email} has been opted out of Naadferry Music Distribution promotional emails.</p></div></body></html>`,
     200
   );
 });

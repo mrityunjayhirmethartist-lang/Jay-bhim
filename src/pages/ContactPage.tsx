@@ -53,10 +53,10 @@ export const ContactPage: React.FC = () => {
               Contact Us
             </span>
             <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white font-display">
-              Contact RUDRAATMAA Music Distribution
+              Contact Naadferry Music Distribution
             </h1>
             <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-              Thank you for visiting RUDRAATMAA Music Distribution.
+              Thank you for visiting Naadferry Music Distribution.
             </p>
             <p className="text-sm text-slate-300 leading-relaxed">
               We value your feedback, questions, and suggestions. If you would like to contact us regarding our website, music-related content, distribution inquiries, copyright concerns, or business opportunities, please reach out using the email below.
@@ -208,7 +208,7 @@ export const ContactPage: React.FC = () => {
                   We will do our best to review and respond to genuine inquiries.
                 </p>
                 <p className="text-xs text-slate-400">
-                  Thank you for connecting with RUDRAATMAA Music Distribution.
+                  Thank you for connecting with Naadferry Music Distribution.
                 </p>
               </div>
 

@@ -91,7 +91,7 @@ export const BlogsPage: React.FC<BlogsPageProps> = ({ articleSlug }) => {
               <div className="mt-10 p-5 rounded-xl bg-slate-950/70 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h2 className="text-sm font-bold text-white font-display">
-                    Ready to Release with RUDRAATMAA Music Distribution?
+                    Ready to Release with Naadferry Music Distribution?
                   </h2>
                   <p className="text-xs text-slate-400 mt-1">
                     Explore Indian pricing plans starting at ₹20 one-time or learn about Spotify &amp; YouTube delivery.
@@ -178,7 +178,7 @@ export const BlogsPage: React.FC<BlogsPageProps> = ({ articleSlug }) => {
           {/* Header */}
           <div className="max-w-3xl mb-8">
             <span className="text-xs font-mono uppercase tracking-widest text-blue-400">
-              RUDRAATMAA Music Distribution Knowledge Base
+              Naadferry Music Distribution Knowledge Base
             </span>
             <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white font-display mt-1">
               Music Distribution &amp; Royalty Guides for Indian Artists

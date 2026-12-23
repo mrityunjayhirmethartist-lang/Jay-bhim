@@ -21,13 +21,13 @@ export const AboutPage: React.FC = () => {
                 About Us
               </span>
               <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white font-display">
-                About RUDRAATMAA Music Distribution
+                About Naadferry Music Distribution
               </h1>
               <p className="text-base text-slate-300 leading-relaxed">
-                RUDRAATMAA Music Distribution is an independent Indian digital music distribution platform built for solo singers, composers, producers, and independent record labels.
+                Naadferry Music Distribution is an independent Indian digital music distribution platform built for solo singers, composers, producers, and independent record labels.
               </p>
               <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-                Through our official website (<span className="text-white font-medium">rudraatmamusicdistribution.online</span>), artists can prepare releases, organize ISRC and UPC codes, manage label catalogs, and review verified INR royalty statements while keeping 100% of their master copyrights.
+                Through our official website (<span className="text-white font-medium">rudraatmaa.online</span>), artists can prepare releases, organize ISRC and UPC codes, manage label catalogs, and review verified INR royalty statements while keeping 100% of their master copyrights.
               </p>
             </div>
           </div>
@@ -49,10 +49,10 @@ export const AboutPage: React.FC = () => {
 
                 <div>
                   <h2 className="text-xl font-bold text-white font-display mb-2">
-                    What RUDRAATMAA Music Distribution Offers
+                    What Naadferry Music Distribution Offers
                   </h2>
                   <p>
-                    RUDRAATMAA Music Distribution handles technical release review, metadata and artwork verification, free ISRC &amp; UPC barcode generation, delivery preparation for major global and Indian streaming platforms (including Spotify, Apple Music, YouTube Music, and JioSaavn), and direct INR payouts via IMPS/NEFT or UPI once DSP royalty statements clear.
+                    Naadferry Music Distribution handles technical release review, metadata and artwork verification, free ISRC &amp; UPC barcode generation, delivery preparation for major global and Indian streaming platforms (including Spotify, Apple Music, YouTube Music, and JioSaavn), and direct INR payouts via IMPS/NEFT or UPI once DSP royalty statements clear.
                   </p>
                 </div>
 
@@ -81,7 +81,7 @@ export const AboutPage: React.FC = () => {
                     Official Contact
                   </h2>
                   <p>
-                    For release questions, independent label onboarding, copyright concerns, or business inquiries, reach RUDRAATMAA Music Distribution directly:
+                    For release questions, independent label onboarding, copyright concerns, or business inquiries, reach Naadferry Music Distribution directly:
                   </p>
                   <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#090e1a] border border-slate-800 text-sm">
                     <Mail className="w-4 h-4 text-blue-400 shrink-0" />
@@ -103,7 +103,7 @@ export const AboutPage: React.FC = () => {
                 <div className="rounded-2xl overflow-hidden border border-slate-800 bg-slate-900 shadow-xl">
                   <img
                     src={labVisualPath}
-                    alt="Music Producer Audio Lab Workstation at RUDRAATMAA Music Distribution"
+                    alt="Music Producer Audio Lab Workstation at Naadferry Music Distribution"
                     width={800}
                     height={600}
                     loading="lazy"
@@ -112,7 +112,7 @@ export const AboutPage: React.FC = () => {
                     referrerPolicy="no-referrer"
                   />
                   <div className="p-5 bg-[#090e1a] border-t border-slate-800 text-xs">
-                    <span className="font-bold text-white font-display">RUDRAATMAA Music Distribution</span>
+                    <span className="font-bold text-white font-display">Naadferry Music Distribution</span>
                     <p className="text-slate-400 mt-1">
                       Independent music discovery, distribution updates, and transparent visitor support.
                     </p>
@@ -127,7 +127,7 @@ export const AboutPage: React.FC = () => {
         <section className="py-14 border-t border-slate-900 bg-[#060912]">
           <div className="max-w-3xl mx-auto px-4 text-center space-y-4">
             <h2 className="text-2xl font-bold text-white font-display">
-              Explore RUDRAATMAA Music Distribution
+              Explore Naadferry Music Distribution
             </h2>
             <p className="text-xs text-slate-300">
               Browse our music distribution services, transparent pricing, and contact options.

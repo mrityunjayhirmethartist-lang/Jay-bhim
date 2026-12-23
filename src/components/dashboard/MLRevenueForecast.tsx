@@ -250,7 +250,7 @@ export const MLRevenueForecast: React.FC<MLRevenueForecastProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `RUDRAATMAA_ML_Royalty_Forecast_${forecastResult.quarterLabel.replace(/\s+/g, '_')}.csv`);
+    link.setAttribute('download', `Naadferry_ML_Royalty_Forecast_${forecastResult.quarterLabel.replace(/\s+/g, '_')}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -877,7 +877,7 @@ export const MLRevenueForecast: React.FC<MLRevenueForecastProps> = ({
       <div className="p-5 rounded-2xl bg-slate-950 border border-slate-800/80 text-xs text-slate-400 space-y-3 leading-relaxed">
         <div className="flex items-center gap-2 text-white font-medium">
           <Info className="w-4 h-4 text-cyan-400" />
-          <span>How RUDRAATMAA Music Distribution Calculates Your Revenue Projections</span>
+          <span>How Naadferry Music Distribution Calculates Your Revenue Projections</span>
         </div>
         <p>
           • <strong>Time-Series Architecture:</strong> Projections use a multi-factor ensemble model combining double exponential smoothing (Holt-Winters) with trend slope tracking and quadratic polynomial curvature to model streaming momentum and listener retention.

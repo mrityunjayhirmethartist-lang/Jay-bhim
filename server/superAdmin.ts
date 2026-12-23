@@ -93,11 +93,11 @@ export interface PlatformSettings {
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   maintenanceMode: false,
-  maintenanceMessage: 'RUDRAATMAA Music Distribution is undergoing scheduled maintenance. Please check back shortly.',
+  maintenanceMessage: 'Naadferry Music Distribution is undergoing scheduled maintenance. Please check back shortly.',
   websiteAnnouncement: '',
   homepageBannerTitle: 'Distribution · Devotion · Beyond',
   homepageBannerSubtitle: 'Global music distribution, 100% artist royalties, YouTube Content ID, and studio-grade catalog control.',
-  seoTitle: 'RUDRAATMAA Music Distribution — Global Music Distribution',
+  seoTitle: 'Naadferry Music Distribution — Global Music Distribution',
   seoDescription: 'Independent Indian and global music distribution platform with 100% royalty transparency.',
   adsEnabled: false,
   analyticsId: '',
@@ -895,7 +895,7 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
     const rawEmail = String(req.body?.recipientEmail || '').trim().toLowerCase();
     const recipientEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)
       ? rawEmail
-      : 'artist.preview@rudraatmamusicdistribution.online';
+      : 'artist.preview@rudraatmaa.online';
 
     const rendered = buildOtpEmailTemplate({
       otp: dummyOtp,
@@ -1530,7 +1530,7 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
 
     let notifType: 'approved' | 'rejected' | 'changes_requested' = 'approved';
     let notifTitle = 'Release Approved!';
-    let notifMessage = `Your release "${foundRelease.title}" has been approved by RUDRAATMAA Music Distribution Admin.`;
+    let notifMessage = `Your release "${foundRelease.title}" has been approved by Naadferry Music Distribution Admin.`;
 
     if (action === 'approve') {
       foundRelease.status = 'Approved';
@@ -1768,7 +1768,7 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
           ticket.resolutionHistory.unshift(historyEntry);
           ticket.messages = ticket.messages || [];
           ticket.messages.push({
-            sender: 'RUDRAATMAA Support (Super Admin)',
+            sender: 'Naadferry Support (Super Admin)',
             text: String(response).trim(),
             time: new Date().toISOString()
           });
@@ -1966,7 +1966,7 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
         title: String(title).trim(),
         message: String(message).trim(),
         release_title: 'Platform Announcement',
-        artist_name: 'RUDRAATMAA Music Distribution',
+        artist_name: 'Naadferry Music Distribution',
         created_at: new Date().toISOString(),
         expires_at: Date.now() + 72 * 3600 * 1000
       };

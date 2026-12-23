@@ -18,7 +18,7 @@ const RUDRA_SUBTITLE = 'Executive Assistant';
 const RUDRA_LOGO_SRC = '/assets/aistudio/file_00000000ae888210a9a69884425ffe03_0a3d75a3.png';
 
 const RUDRA_WELCOME_MESSAGE =
-  'Namaste! I am Rudra AI, your RUDRAATMAA Music Distribution executive assistant. Ask about system health, pending KYC or releases, revenue, or operational tasks.';
+  'Namaste! I am Rudra AI, your Naadferry Music Distribution executive assistant. Ask about system health, pending KYC or releases, revenue, or operational tasks.';
 
 const LEGACY_GREETING_PREFIX = 'Namaste! Welcome back to Rudraatma Command Center.';
 

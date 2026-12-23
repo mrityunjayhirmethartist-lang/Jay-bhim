@@ -26,7 +26,7 @@ function resolveSafeMainAppOrigin(): string {
       const host = parsed.hostname.toLowerCase();
       if (
         (parsed.protocol === 'https:' &&
-          (host === 'rudraatmamusicdistribution.online' || host === 'www.rudraatmamusicdistribution.online')) ||
+          (host === 'rudraatmaa.online' || host === 'www.rudraatmaa.online')) ||
         host === 'localhost' ||
         host === '127.0.0.1'
       ) {
@@ -37,12 +37,12 @@ function resolveSafeMainAppOrigin(): string {
     }
   }
   if (typeof window !== 'undefined') {
-    if (window.location.hostname.toLowerCase() === 'admin.rudraatmamusicdistribution.online') {
-      return 'https://rudraatmamusicdistribution.online';
+    if (window.location.hostname.toLowerCase() === 'admin.rudraatmaa.online') {
+      return 'https://rudraatmaa.online';
     }
     return window.location.origin;
   }
-  return 'https://rudraatmamusicdistribution.online';
+  return 'https://rudraatmaa.online';
 }
 
 function formatSecondsMmSs(totalSeconds: number): string {
@@ -639,7 +639,7 @@ export const SuperAdminLoginPage: React.FC = () => {
       </div>
 
       <p className="text-center text-xs text-slate-500 mt-8">
-        RUDRAATMAA Music Distribution · Restricted Super Admin portal
+        Naadferry Music Distribution · Restricted Super Admin portal
       </p>
     </div>
   );

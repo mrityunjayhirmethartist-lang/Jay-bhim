@@ -321,7 +321,7 @@ export const LoginPage: React.FC = () => {
                   )}
                 </div>
                 <h1 className="text-2xl font-bold text-white font-display">
-                  {step === 'otp' ? 'Verify Login Code' : 'Sign In to RUDRAATMAA Music Distribution'}
+                  {step === 'otp' ? 'Verify Login Code' : 'Sign In to Naadferry Music Distribution'}
                 </h1>
                 <p className="text-xs text-slate-400 mt-1">
                   {step === 'otp'

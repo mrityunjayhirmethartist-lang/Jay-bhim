@@ -36,11 +36,11 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   return (
     <div className={`inline-flex items-center gap-3 ${className}`}>
       {/* Icon squircle emblem */}
-      <div className={`relative ${iconSizes[size]} shrink-0 rounded-xl overflow-hidden bg-white border border-amber-400/40 shadow-md group-hover:border-amber-300 transition-all flex items-center justify-center p-0.5`}>
+      <div className={`relative ${iconSizes[size]} shrink-0 rounded-xl overflow-hidden bg-[#0b1224] border border-blue-500/40 shadow-md group-hover:border-sky-400/70 transition-all flex items-center justify-center`}>
         {!imgError ? (
           <img
             src="/icon-192.png"
-            alt="RUDRAATMAA Music Distribution Logo"
+            alt="Naadferry Music Distribution Logo"
             width={64}
             height={64}
             decoding="async"
@@ -48,22 +48,13 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
             onError={() => setImgError(true)}
           />
         ) : (
-          /* High-fidelity Vector Fallback */
-          <svg viewBox="0 0 100 100" className="w-full h-full" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect width="100" height="100" rx="22" fill="#09090b" stroke="#eab308" strokeWidth="2" strokeOpacity="0.4" />
-            {/* Equalizer bars left */}
-            <rect x="14" y="44" width="3" height="12" rx="1.5" fill="#f59e0b" />
-            <rect x="20" y="38" width="3.5" height="24" rx="1.75" fill="#f59e0b" />
-            <rect x="27" y="32" width="3.5" height="36" rx="1.75" fill="#fbbf24" />
-            {/* White R stem */}
-            <path d="M36 28 H48 C58 28 64 34 64 42 C64 49 59 54 51 55 L65 72 H55 L43 57 H42 V72 H36 V28 Z" fill="#ffffff" />
-            {/* Golden Music Note embedded */}
-            <circle cx="48" cy="56" r="6" fill="#f59e0b" />
-            <path d="M52 56 V36 C55 36 60 38 62 43" stroke="#fbbf24" strokeWidth="3" strokeLinecap="round" />
-            {/* Equalizer bars right */}
-            <rect x="70" y="32" width="3.5" height="36" rx="1.75" fill="#fbbf24" />
-            <rect x="77" y="38" width="3.5" height="24" rx="1.75" fill="#f59e0b" />
-            <rect x="83" y="44" width="3" height="12" rx="1.5" fill="#f59e0b" />
+          /* Vector Fallback matching the Naadferry N soundwave mark */
+          <svg viewBox="0 0 512 512" className="w-full h-full" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect width="512" height="512" fill="#0b1224" />
+            <line x1="155" y1="148" x2="357" y2="364" stroke="#38bdf8" strokeWidth="58" strokeLinecap="round" />
+            <line x1="155" y1="148" x2="357" y2="364" stroke="#0ea5e9" strokeWidth="29" strokeLinecap="round" />
+            <rect x="123" y="116" width="64" height="280" rx="32" fill="#f8fafc" />
+            <rect x="325" y="116" width="64" height="280" rx="32" fill="#f8fafc" />
           </svg>
         )}
       </div>
@@ -71,10 +62,10 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       {variant === 'full' && (
         <div className="flex flex-col select-none">
           <span className={`${currentText.title} font-bold tracking-tight text-white font-display leading-tight flex items-center gap-1`}>
-            <span>RUDRAATMAA</span>
+            <span>Naadferry</span>
           </span>
           {showSubtitle && (
-            <span className={`${currentText.sub} font-semibold uppercase tracking-[0.2em] text-amber-400 font-mono -mt-0.5`}>
+            <span className={`${currentText.sub} font-semibold uppercase tracking-[0.2em] text-sky-400 font-mono -mt-0.5`}>
               Music Distribution
             </span>
           )}

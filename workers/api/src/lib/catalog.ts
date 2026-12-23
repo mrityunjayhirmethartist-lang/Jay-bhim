@@ -15,11 +15,11 @@ import {
 
 export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
   maintenanceMode: false,
-  maintenanceMessage: 'RUDRAATMAA Music Distribution is undergoing scheduled maintenance. Please check back shortly.',
+  maintenanceMessage: 'Naadferry Music Distribution is undergoing scheduled maintenance. Please check back shortly.',
   websiteAnnouncement: '',
   homepageBannerTitle: 'Distribution · Devotion · Beyond',
   homepageBannerSubtitle: 'Global music distribution, 100% artist royalties, YouTube Content ID, and studio-grade catalog control.',
-  seoTitle: 'RUDRAATMAA Music Distribution — Global Music Distribution',
+  seoTitle: 'Naadferry Music Distribution — Global Music Distribution',
   seoDescription: 'Independent Indian and global music distribution platform with 100% royalty transparency.',
   adsEnabled: false,
   analyticsId: '',

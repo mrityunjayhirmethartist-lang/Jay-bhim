@@ -144,8 +144,8 @@ export async function generateRoyaltyPdfBuffer(
         margin: 40,
         bufferPages: true,
         info: {
-          Title: `RUDRAATMAA Music Distribution Royalty Summary - ${meta.scopeLabel}`,
-          Author: 'RUDRAATMAA Music Distribution',
+          Title: `Naadferry Music Distribution Royalty Summary - ${meta.scopeLabel}`,
+          Author: 'Naadferry Music Distribution',
           Subject: 'Monthly Royalty Earnings Summary'
         }
       });
@@ -161,7 +161,7 @@ export async function generateRoyaltyPdfBuffer(
       // Brand Header Banner
       doc.save();
       doc.roundedRect(pageLeft, 36, pageWidth, 82, 8).fill('#0b1329');
-      doc.fillColor('#f59e0b').font('Helvetica-Bold').fontSize(9).text('RUDRAATMAA MUSIC DISTRIBUTION', pageLeft + 18, 48, {
+      doc.fillColor('#f59e0b').font('Helvetica-Bold').fontSize(9).text('NAADFERRY MUSIC DISTRIBUTION', pageLeft + 18, 48, {
         characterSpacing: 1.5
       });
       doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(17).text('Monthly Royalty Earnings Summary', pageLeft + 18, 63);
@@ -421,7 +421,7 @@ export async function generateRoyaltyPdfBuffer(
         doc.save();
         doc.strokeColor('#e2e8f0').lineWidth(0.5).moveTo(pageLeft, 795).lineTo(pageLeft + pageWidth, 795).stroke();
         doc.fillColor('#64748b').font('Helvetica').fontSize(7.5).text(
-          'RUDRAATMAA Music Distribution | Official Royalty Accounting Statement | rudraatmaa@gmail.com',
+          'Naadferry Music Distribution | Official Royalty Accounting Statement | rudraatmaa@gmail.com',
           pageLeft,
           802,
           { width: 390 }

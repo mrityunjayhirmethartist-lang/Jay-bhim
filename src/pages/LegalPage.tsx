@@ -27,7 +27,7 @@ export const LegalPage: React.FC = () => {
           title: 'Privacy Policy',
           updated: 'December 13, 2026',
           intro: [
-            'At RUDRAATMAA Music Distribution, accessible through our website, we respect the privacy of our visitors. This Privacy Policy explains what information may be collected, how it may be used, and what choices visitors may have.'
+            'At Naadferry Music Distribution, accessible through our website, we respect the privacy of our visitors. This Privacy Policy explains what information may be collected, how it may be used, and what choices visitors may have.'
           ],
           sections: [
             {
@@ -100,7 +100,7 @@ export const LegalPage: React.FC = () => {
               paragraphs: [
                 'For privacy-related questions or requests, contact:',
                 'Email: rudraatmaa@gmail.com',
-                'Website: RUDRAATMAA Music Distribution'
+                'Website: Naadferry Music Distribution'
               ]
             }
           ]
@@ -142,11 +142,11 @@ export const LegalPage: React.FC = () => {
           sections: [
             {
               heading: '1. Grant of Non-Exclusive License',
-              text: 'You grant RUDRAATMAA Music Distribution a non-exclusive, worldwide license to ingest, transcode, deliver, and authorize the public streaming and digital download of your submitted sound recordings and associated artwork across digital service providers.'
+              text: 'You grant Naadferry Music Distribution a non-exclusive, worldwide license to ingest, transcode, deliver, and authorize the public streaming and digital download of your submitted sound recordings and associated artwork across digital service providers.'
             },
             {
               heading: '2. 100% Artist Ownership Retention',
-              text: 'You retain full and unrestricted ownership of all master copyrights, sound recordings, artwork, and underlying musical works. RUDRAATMAA Music Distribution claims zero ownership equity in your creative works.'
+              text: 'You retain full and unrestricted ownership of all master copyrights, sound recordings, artwork, and underlying musical works. Naadferry Music Distribution claims zero ownership equity in your creative works.'
             },
             {
               heading: '3. Artist Representations & Warranties',
@@ -160,7 +160,7 @@ export const LegalPage: React.FC = () => {
           title: 'Terms and Conditions',
           updated: 'December 13, 2026',
           intro: [
-            'Welcome to RUDRAATMAA Music Distribution. By accessing or using our website, you agree to these Terms and Conditions. If you do not agree, please discontinue using the website.'
+            'Welcome to Naadferry Music Distribution. By accessing or using our website, you agree to these Terms and Conditions. If you do not agree, please discontinue using the website.'
           ],
           sections: [
             {
@@ -180,7 +180,7 @@ export const LegalPage: React.FC = () => {
             {
               heading: '3. Music and Distribution',
               paragraphs: [
-                'RUDRAATMAA Music Distribution manages music distribution activities. Availability, ownership, licensing, and usage rights may vary by individual music release.',
+                'Naadferry Music Distribution manages music distribution activities. Availability, ownership, licensing, and usage rights may vary by individual music release.',
                 'Access to information about a release does not automatically grant permission to reproduce, download, distribute, or commercially use that music.'
               ]
             },
@@ -210,7 +210,7 @@ export const LegalPage: React.FC = () => {
             {
               heading: '7. Limitation of Liability',
               paragraphs: [
-                'To the extent permitted by applicable law, RUDRAATMAA Music Distribution shall not be liable for losses arising from the use of or inability to use the website.',
+                'To the extent permitted by applicable law, Naadferry Music Distribution shall not be liable for losses arising from the use of or inability to use the website.',
                 'Nothing in these terms excludes liability that cannot legally be excluded.'
               ]
             },
@@ -290,7 +290,7 @@ export const LegalPage: React.FC = () => {
                 {policy.title}
               </h1>
               <div className="text-xs text-slate-400 font-mono mt-1">
-                Last Updated: {policy.updated} · RUDRAATMAA Music Distribution
+                Last Updated: {policy.updated} · Naadferry Music Distribution
               </div>
             </div>
 

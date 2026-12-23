@@ -4,7 +4,7 @@ import { SEO_LANDING_PAGES } from '../../data/seoLandingPagesData';
 import { BLOGS_DATA } from '../../data/blogsData';
 import { FAQS_DATA } from '../../data/faqsData';
 
-const CANONICAL_BASE_URL = 'https://rudraatmamusicdistribution.online';
+const CANONICAL_BASE_URL = 'https://rudraatmaa.online';
 const OFFICIAL_LOGO_URL = `${CANONICAL_BASE_URL}/logo.png`;
 
 interface RouteSeoConfig {
@@ -79,23 +79,23 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
   ) {
     if (cleanPath.startsWith('/super-admin')) {
       return {
-        title: 'Super Admin Portal | RUDRAATMAA Music Distribution',
-        description: 'Restricted administrative console for RUDRAATMAA Music Distribution operations.',
+        title: 'Super Admin Portal | Naadferry Music Distribution',
+        description: 'Restricted administrative console for Naadferry Music Distribution operations.',
         noindex: true,
         structuredData: null,
       };
     }
     if (cleanPath.startsWith('/admin')) {
       return {
-        title: 'Admin Console | RUDRAATMAA Music Distribution',
-        description: 'Restricted label administration portal for RUDRAATMAA Music Distribution.',
+        title: 'Admin Console | Naadferry Music Distribution',
+        description: 'Restricted label administration portal for Naadferry Music Distribution.',
         noindex: true,
         structuredData: null,
       };
     }
     if (cleanPath.startsWith('/dashboard')) {
       return {
-        title: 'Artist Dashboard | RUDRAATMAA Music Distribution',
+        title: 'Artist Dashboard | Naadferry Music Distribution',
         description: 'Private workspace for managing releases, royalties, smart links, and payouts.',
         noindex: true,
         structuredData: null,
@@ -103,23 +103,23 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
     }
     if (cleanPath === '/login') {
       return {
-        title: 'Artist Login | RUDRAATMAA Music Distribution',
-        description: 'Sign in to your RUDRAATMAA Music Distribution artist or label dashboard.',
+        title: 'Artist Login | Naadferry Music Distribution',
+        description: 'Sign in to your Naadferry Music Distribution artist or label dashboard.',
         noindex: true,
         structuredData: null,
       };
     }
     if (cleanPath === '/signup') {
       return {
-        title: 'Artist Registration | RUDRAATMAA Music Distribution',
-        description: 'Create your RUDRAATMAA Music Distribution artist or independent label account.',
+        title: 'Artist Registration | Naadferry Music Distribution',
+        description: 'Create your Naadferry Music Distribution artist or independent label account.',
         noindex: true,
         structuredData: null,
       };
     }
     return {
-      title: 'Account Portal | RUDRAATMAA Music Distribution',
-      description: 'Secure account and checkout portal for RUDRAATMAA Music Distribution.',
+      title: 'Account Portal | Naadferry Music Distribution',
+      description: 'Secure account and checkout portal for Naadferry Music Distribution.',
       noindex: true,
       structuredData: null,
     };
@@ -153,7 +153,7 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
             provider: {
               '@type': 'Organization',
               '@id': `${CANONICAL_BASE_URL}/#organization`,
-              name: 'RUDRAATMAA Music Distribution',
+              name: 'Naadferry Music Distribution',
               url: `${CANONICAL_BASE_URL}/`,
             },
           },
@@ -184,7 +184,7 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
     const article = BLOGS_DATA.find((a) => a.slug === slug);
     if (article) {
       const articlePath = `/blogs/${article.slug}`;
-      const title = `${article.title.slice(0, 48)} | RUDRAATMAA`;
+      const title = `${article.title.slice(0, 48)} | Naadferry`;
       const description = article.excerpt.slice(0, 158);
       return {
         title,
@@ -209,7 +209,7 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
               publisher: {
                 '@type': 'Organization',
                 '@id': `${CANONICAL_BASE_URL}/#organization`,
-                name: 'RUDRAATMAA Music Distribution',
+                name: 'Naadferry Music Distribution',
                 logo: {
                   '@type': 'ImageObject',
                   url: OFFICIAL_LOGO_URL,
@@ -232,8 +232,8 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
 
   if (cleanPath.startsWith('/link/')) {
     return {
-      title: 'Listen Now | RUDRAATMAA Music Distribution',
-      description: 'Stream official releases distributed by RUDRAATMAA Music Distribution across Spotify, Apple Music, YouTube Music, and more.',
+      title: 'Listen Now | Naadferry Music Distribution',
+      description: 'Stream official releases distributed by Naadferry Music Distribution across Spotify, Apple Music, YouTube Music, and more.',
       canonicalPath: cleanPath,
       structuredData: null,
     };
@@ -241,8 +241,8 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
 
   switch (cleanPath) {
     case '/services': {
-      const title = 'Music Distribution Services | RUDRAATMAA';
-      const description = 'Global streaming delivery, free ISRC & UPC codes, catalog management, and transparent INR royalty reporting by RUDRAATMAA Music Distribution.';
+      const title = 'Music Distribution Services | Naadferry';
+      const description = 'Global streaming delivery, free ISRC & UPC codes, catalog management, and transparent INR royalty reporting by Naadferry Music Distribution.';
       return {
         title,
         description,
@@ -253,13 +253,13 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
             buildWebPageSchema({ path: '/services', title, description }),
             {
               '@type': 'Service',
-              name: 'RUDRAATMAA Music Distribution Services',
+              name: 'Naadferry Music Distribution Services',
               serviceType: 'Digital Music Distribution & Label Administration',
               areaServed: 'Worldwide',
               provider: {
                 '@type': 'Organization',
                 '@id': `${CANONICAL_BASE_URL}/#organization`,
-                name: 'RUDRAATMAA Music Distribution',
+                name: 'Naadferry Music Distribution',
               },
               url: `${CANONICAL_BASE_URL}/services`,
             },
@@ -272,8 +272,8 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
       };
     }
     case '/pricing': {
-      const title = 'Pricing Plans (INR) | RUDRAATMAA Music Distribution';
-      const description = 'Compare ₹20 single, ₹50 EP/album, monthly, and annual music distribution plans with direct INR payouts on RUDRAATMAA Music Distribution.';
+      const title = 'Pricing Plans (INR) | Naadferry Music Distribution';
+      const description = 'Compare ₹20 single, ₹50 EP/album, monthly, and annual music distribution plans with direct INR payouts on Naadferry Music Distribution.';
       return {
         title,
         description,
@@ -284,12 +284,12 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
             buildWebPageSchema({ path: '/pricing', title, description }),
             {
               '@type': 'Service',
-              name: 'RUDRAATMAA Music Distribution Pricing Plans',
+              name: 'Naadferry Music Distribution Pricing Plans',
               serviceType: 'Digital Music Distribution',
               provider: {
                 '@type': 'Organization',
                 '@id': `${CANONICAL_BASE_URL}/#organization`,
-                name: 'RUDRAATMAA Music Distribution',
+                name: 'Naadferry Music Distribution',
               },
               url: `${CANONICAL_BASE_URL}/pricing`,
             },
@@ -302,8 +302,8 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
       };
     }
     case '/blogs': {
-      const title = 'Music Distribution Guides | RUDRAATMAA';
-      const description = 'Original guides on Spotify & YouTube distribution, Indian royalty payouts, mastering QC, and ISRC/UPC codes from RUDRAATMAA Music Distribution.';
+      const title = 'Music Distribution Guides | Naadferry';
+      const description = 'Original guides on Spotify & YouTube distribution, Indian royalty payouts, mastering QC, and ISRC/UPC codes from Naadferry Music Distribution.';
       return {
         title,
         description,
@@ -326,8 +326,8 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
       };
     }
     case '/about': {
-      const title = 'About RUDRAATMAA Music Distribution';
-      const description = 'Learn how RUDRAATMAA Music Distribution empowers independent Indian artists and labels with 100% copyright retention and clear INR payouts.';
+      const title = 'About Naadferry Music Distribution';
+      const description = 'Learn how Naadferry Music Distribution empowers independent Indian artists and labels with 100% copyright retention and clear INR payouts.';
       return {
         title,
         description,
@@ -350,8 +350,8 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
       };
     }
     case '/contact': {
-      const title = 'Contact Us | RUDRAATMAA Music Distribution';
-      const description = 'Contact RUDRAATMAA Music Distribution at rudraatmaa@gmail.com for release support, label onboarding, royalty questions, and copyright inquiries.';
+      const title = 'Contact Us | Naadferry Music Distribution';
+      const description = 'Contact Naadferry Music Distribution at rudraatmaa@gmail.com for release support, label onboarding, royalty questions, and copyright inquiries.';
       return {
         title,
         description,
@@ -374,8 +374,8 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
       };
     }
     case '/terms': {
-      const title = 'Terms & Conditions | RUDRAATMAA Music Distribution';
-      const description = 'Review the Terms and Conditions for music distribution and artist accounts on RUDRAATMAA Music Distribution.';
+      const title = 'Terms & Conditions | Naadferry Music Distribution';
+      const description = 'Review the Terms and Conditions for music distribution and artist accounts on Naadferry Music Distribution.';
       return {
         title,
         description,
@@ -394,8 +394,8 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
     }
     case '/privacy-policy':
     case '/privacy': {
-      const title = 'Privacy Policy | RUDRAATMAA Music Distribution';
-      const description = 'Read the official Privacy Policy explaining how RUDRAATMAA Music Distribution collects, uses, and protects user information.';
+      const title = 'Privacy Policy | Naadferry Music Distribution';
+      const description = 'Read the official Privacy Policy explaining how Naadferry Music Distribution collects, uses, and protects user information.';
       return {
         title,
         description,
@@ -414,8 +414,8 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
       };
     }
     case '/refund-policy': {
-      const title = 'Refund Policy | RUDRAATMAA Music Distribution';
-      const description = 'Understand release fee and subscription refund policies for RUDRAATMAA Music Distribution plans.';
+      const title = 'Refund Policy | Naadferry Music Distribution';
+      const description = 'Understand release fee and subscription refund policies for Naadferry Music Distribution plans.';
       return {
         title,
         description,
@@ -433,8 +433,8 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
       };
     }
     case '/cancellation-policy': {
-      const title = 'Cancellation Policy | RUDRAATMAA Music Distribution';
-      const description = 'Learn how subscription cancellations and catalog retention work at RUDRAATMAA Music Distribution.';
+      const title = 'Cancellation Policy | Naadferry Music Distribution';
+      const description = 'Learn how subscription cancellations and catalog retention work at Naadferry Music Distribution.';
       return {
         title,
         description,
@@ -452,8 +452,8 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
       };
     }
     case '/distribution-agreement': {
-      const title = 'Distribution Agreement | RUDRAATMAA';
-      const description = 'Read the non-exclusive RUDRAATMAA Music Distribution agreement confirming 100% artist master copyright ownership.';
+      const title = 'Distribution Agreement | Naadferry';
+      const description = 'Read the non-exclusive Naadferry Music Distribution agreement confirming 100% artist master copyright ownership.';
       return {
         title,
         description,
@@ -472,8 +472,8 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
     }
     case '/':
     default: {
-      const title = 'RUDRAATMAA Music Distribution – Digital Music Distribution';
-      const description = 'Distribute music globally from India with RUDRAATMAA Music Distribution. INR plans from ₹20, free ISRC & UPC codes, and IMPS/UPI royalty payouts.';
+      const title = 'Naadferry Music Distribution – Digital Music Distribution';
+      const description = 'Distribute music globally from India with Naadferry Music Distribution. INR plans from ₹20, free ISRC & UPC codes, and IMPS/UPI royalty payouts.';
       return {
         title,
         description,
@@ -557,19 +557,19 @@ export const SeoHead: React.FC = () => {
     upsertMetaTag('name', 'robots', seo.noindex ? 'noindex, nofollow' : 'index, follow');
     upsertMetaTag('name', 'googlebot', seo.noindex ? 'noindex, nofollow' : 'index, follow');
 
-    upsertMetaTag('property', 'og:site_name', 'RUDRAATMAA Music Distribution');
+    upsertMetaTag('property', 'og:site_name', 'Naadferry Music Distribution');
     upsertMetaTag('property', 'og:locale', 'en_IN');
     upsertMetaTag('property', 'og:title', seo.title);
     upsertMetaTag('property', 'og:description', seo.description);
     upsertMetaTag('property', 'og:url', canonicalUrl || `${CANONICAL_BASE_URL}/`);
     upsertMetaTag('property', 'og:image', OFFICIAL_LOGO_URL);
-    upsertMetaTag('property', 'og:image:alt', 'RUDRAATMAA Music Distribution Official Logo');
+    upsertMetaTag('property', 'og:image:alt', 'Naadferry Music Distribution Official Logo');
 
     upsertMetaTag('name', 'twitter:url', canonicalUrl || `${CANONICAL_BASE_URL}/`);
     upsertMetaTag('name', 'twitter:title', seo.title);
     upsertMetaTag('name', 'twitter:description', seo.description);
     upsertMetaTag('name', 'twitter:image', OFFICIAL_LOGO_URL);
-    upsertMetaTag('name', 'twitter:image:alt', 'RUDRAATMAA Music Distribution Official Logo');
+    upsertMetaTag('name', 'twitter:image:alt', 'Naadferry Music Distribution Official Logo');
 
     setCanonicalLink(canonicalUrl);
     setRouteStructuredData(seo.structuredData);

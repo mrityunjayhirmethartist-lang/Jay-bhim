@@ -69,7 +69,7 @@ const RouteRenderer: React.FC = () => {
   if (loading) {
     return (
       <div className="min-h-screen bg-[#070b14] flex items-center justify-center text-xs font-mono text-slate-500">
-        Loading RUDRAATMAA Music Distribution...
+        Loading Naadferry Music Distribution...
       </div>
     );
   }

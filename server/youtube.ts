@@ -160,7 +160,7 @@ function buildPopupCallbackHtml(params: {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${escapeHtml(params.title)} — RUDRAATMAA Music Distribution</title>
+  <title>${escapeHtml(params.title)} — Naadferry Music Distribution</title>
   <style>
     body {
       margin: 0;
@@ -494,7 +494,7 @@ export function registerYoutubeRoutes(app: express.Express, deps: YoutubeRouteDe
         buildPopupCallbackHtml({
           success: true,
           title: 'YouTube Channel Connected',
-          message: `Successfully linked "${channel.channelTitle}" to your RUDRAATMAA Music Distribution account. You may close this window.`,
+          message: `Successfully linked "${channel.channelTitle}" to your Naadferry Music Distribution account. You may close this window.`,
           channel: {
             id: channel.channelId,
             title: channel.channelTitle,

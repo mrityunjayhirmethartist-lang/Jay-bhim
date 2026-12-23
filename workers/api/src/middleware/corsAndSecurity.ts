@@ -15,9 +15,9 @@ export function isOriginAllowed(origin: string | undefined, env: WorkerEnv): boo
     env.APP_URL,
     env.ADMIN_LOGIN_URL,
     ...extraOrigins,
-    'https://rudraatmamusicdistribution.online',
-    'https://www.rudraatmamusicdistribution.online',
-    'https://admin.rudraatmamusicdistribution.online'
+    'https://rudraatmaa.online',
+    'https://www.rudraatmaa.online',
+    'https://admin.rudraatmaa.online'
   ]
     .filter((o): o is string => Boolean(o && o.trim()))
     .map((o) => o.trim().replace(/\/+$/, ''));

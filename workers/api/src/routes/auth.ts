@@ -158,7 +158,7 @@ async function handleVerifySignupOtp(c: any) {
   }
   if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
     return c.json(
-      { error: user.statusReason || `Your account has been ${user.accountStatus}. Contact RUDRAATMAA Music Distribution Support.` },
+      { error: user.statusReason || `Your account has been ${user.accountStatus}. Contact Naadferry Music Distribution Support.` },
       403
     );
   }
@@ -288,7 +288,7 @@ authRoutes.post('/api/auth/login', authIpRateLimiter, async (c) => {
 
   if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
     return c.json(
-      { error: user.statusReason || `Your account has been ${user.accountStatus}. Contact RUDRAATMAA Music Distribution Support.` },
+      { error: user.statusReason || `Your account has been ${user.accountStatus}. Contact Naadferry Music Distribution Support.` },
       403
     );
   }

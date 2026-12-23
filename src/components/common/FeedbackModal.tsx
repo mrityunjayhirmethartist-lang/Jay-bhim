@@ -59,7 +59,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({ isOpen, onClose })
             </div>
             <div>
               <h3 className="text-base font-bold text-white font-display">Share Artist Feedback</h3>
-              <p className="text-xs text-slate-400">Directly reviewed by RUDRAATMAA Music Distribution product operations</p>
+              <p className="text-xs text-slate-400">Directly reviewed by Naadferry Music Distribution product operations</p>
             </div>
           </div>
           <button

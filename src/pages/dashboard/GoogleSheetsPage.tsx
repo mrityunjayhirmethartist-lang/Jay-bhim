@@ -214,7 +214,7 @@ export const GoogleSheetsPage: React.FC = () => {
   // Handle Disconnect
   const handleDisconnect = async () => {
     if (!token) return;
-    if (confirm('Disconnect Google Sheets from RUDRAATMAA Music Distribution?')) {
+    if (confirm('Disconnect Google Sheets from Naadferry Music Distribution?')) {
       await disconnectSheets(token);
       setConnected(false);
       setSheetsUser(null);
@@ -611,7 +611,7 @@ export const GoogleSheetsPage: React.FC = () => {
               {lastSyncTime && (
                 <div className="text-[11px] font-mono text-emerald-400 flex items-center gap-1.5 pt-2 border-t border-slate-800/60">
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Last synchronized with RUDRAATMAA Music Distribution catalog at {lastSyncTime}</span>
+                  <span>Last synchronized with Naadferry Music Distribution catalog at {lastSyncTime}</span>
                 </div>
               )}
             </div>
@@ -788,7 +788,7 @@ export const GoogleSheetsPage: React.FC = () => {
                   required
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder={`e.g. RUDRAATMAA Music Distribution – Master Catalog 2026`}
+                  placeholder={`e.g. Naadferry Music Distribution – Master Catalog 2026`}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   autoFocus
                 />

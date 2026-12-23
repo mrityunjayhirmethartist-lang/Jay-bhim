@@ -73,7 +73,7 @@ function renderOAuthPopupHtml(params: {
 
   return `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8" /><title>RUDRAATMAA Music Distribution — YouTube Connection</title></head>
+<head><meta charset="utf-8" /><title>Naadferry Music Distribution — YouTube Connection</title></head>
 <body style="background:#07070b;color:#f8fafc;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;">
   <div style="max-width:440px;background:#11131a;border:1px solid ${params.ok ? '#16a34a' : '#dc2626'};border-radius:14px;padding:24px;text-align:center;">
     <h2 style="margin:0 0 8px 0;">${params.ok ? 'YouTube Channel Connected' : 'YouTube Authorization Failed'}</h2>
@@ -616,9 +616,9 @@ function generateUserSheetData(user: StoredUser, dashboard: UserDashboardData) {
     {
       range: 'Overview!A1:D13',
       values: [
-        ['RUDRAATMAA Music Distribution – ARTIST CATALOG & REVENUE MASTER'],
+        ['Naadferry Music Distribution – ARTIST CATALOG & REVENUE MASTER'],
         ['Account Holder:', user.fullName, 'Account Email:', user.email],
-        ['Portal Synchronized:', new Date().toISOString(), 'Platform:', 'RUDRAATMAA Music Distribution'],
+        ['Portal Synchronized:', new Date().toISOString(), 'Platform:', 'Naadferry Music Distribution'],
         [],
         ['SUMMARY METRICS', 'CURRENT VALUE', 'STATUS / NOTES'],
         ['Active Artists & Performers', String(artists.length), 'Registered under account'],
@@ -724,7 +724,7 @@ integrationRoutes.post('/api/sheets/create', async (c) => {
   if (!conn) return c.json({ error: 'Google Sheets is not connected.' }, 400);
 
   const { title, type } = await parseJsonBody<{ title?: string; type?: string }>(c);
-  const spreadSheetTitle = title?.trim() || `RUDRAATMAA Music Distribution – Master Catalog & Royalties (${user.fullName})`;
+  const spreadSheetTitle = title?.trim() || `Naadferry Music Distribution – Master Catalog & Royalties (${user.fullName})`;
   const isMasterCatalog = type !== 'blank';
   const sheetsToCreate = isMasterCatalog
     ? ['Overview', 'Artists', 'Labels', 'Releases', 'Royalties', 'Streaming'].map((t) => ({ properties: { title: t, gridProperties: { frozenRowCount: 1 } } }))
@@ -914,7 +914,7 @@ integrationRoutes.get('/api/sheets/:spreadsheetId/export', async (c) => {
     status: 200,
     headers: {
       'Content-Type': mime,
-      'Content-Disposition': `attachment; filename="RUDRAATMAA_Sheet_Export.${format}"`
+      'Content-Disposition': `attachment; filename="Naadferry_Sheet_Export.${format}"`
     }
   });
 });

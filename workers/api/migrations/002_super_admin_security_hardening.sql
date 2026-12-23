@@ -1,4 +1,4 @@
--- Non-Destructive Idempotent Security Hardening Migration for Rudraatma Music Distribution (rudraatma-api-v2)
+-- Non-Destructive Idempotent Security Hardening Migration for Naadferry Music Distribution (rudraatma-api-v2)
 -- Safe for existing Neon PostgreSQL databases with live artist, release, order, and royalty data.
 -- Contains ZERO DROP, TRUNCATE, or user-data DELETE statements.
 

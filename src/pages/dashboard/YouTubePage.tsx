@@ -518,7 +518,7 @@ export const YouTubePage: React.FC = () => {
               </button>
             </div>
             <p className="text-xs text-slate-300 leading-relaxed">
-              This will revoke RUDRAATMAA Music Distribution&apos;s OAuth access to{' '}
+              This will revoke Naadferry Music Distribution&apos;s OAuth access to{' '}
               <span className="font-semibold text-white">{channel?.title || 'your YouTube channel'}</span>{' '}
               and delete all stored access and refresh tokens from our database. Your YouTube videos and channel remain unaffected.
             </p>

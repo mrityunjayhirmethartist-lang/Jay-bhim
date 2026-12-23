@@ -511,7 +511,7 @@ export const ArtistOnboardingPanel: React.FC<
                     targetType: 'artist_profile',
                     targetId: target.userId,
                     title: `Approve Artist Profile · ${target.email}`,
-                    explanation: `Approves ${target.email} as a verified RUDRAATMAA Music Distribution artist and checks eligibility for First-10 Free Plan.`,
+                    explanation: `Approves ${target.email} as a verified Naadferry Music Distribution artist and checks eligibility for First-10 Free Plan.`,
                     consequences:
                       'Unlocks Artist Profile approval; if slots remain (<10) and artist is verified & unpaid, grants 1 month free access.',
                     proposedChanges: { userId: target.userId, status: 'Approved' },

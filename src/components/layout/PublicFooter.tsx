@@ -16,7 +16,7 @@ export const PublicFooter: React.FC = () => {
               <BrandLogo size="md" />
             </a>
             <p className="text-slate-400 text-sm leading-relaxed max-w-sm">
-              RUDRAATMAA Music Distribution is an independent digital music distribution and music label platform delivering global catalog administration and verified royalty tracking.
+              Naadferry Music Distribution is an independent digital music distribution and music label platform delivering global catalog administration and verified royalty tracking.
             </p>
             <div className="pt-2 space-y-2 text-xs text-slate-400">
               <div className="flex items-center gap-2">
@@ -64,7 +64,7 @@ export const PublicFooter: React.FC = () => {
               </li>
               <li>
                 <a href="/about" onClick={(e) => { e.preventDefault(); navigate('/about'); }} className="hover:text-white transition-colors text-left inline-block">
-                  About RUDRAATMAA Music Distribution
+                  About Naadferry Music Distribution
                 </a>
               </li>
               <li>
@@ -157,7 +157,7 @@ export const PublicFooter: React.FC = () => {
         {/* Bottom bar */}
         <div className="mt-12 pt-8 border-t border-slate-900 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-400">
           <div>
-            © 2026 RUDRAATMAA Music Distribution. All Rights Reserved.
+            © 2026 Naadferry Music Distribution. All Rights Reserved.
           </div>
           <div className="flex items-center gap-4 text-slate-400">
             <span>All visible content in English</span>

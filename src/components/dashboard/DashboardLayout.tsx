@@ -409,7 +409,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, titl
           {/* Sidebar Footer */}
           {!collapsed && (
             <div className="p-3 border-t border-slate-800 text-[11px] text-slate-400 font-mono">
-              RUDRAATMAA Portal · v2.6
+              Naadferry Portal · v2.6
             </div>
           )}
         </aside>
@@ -535,7 +535,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, titl
           {/* Footer */}
           <footer className="mt-16 pt-6 border-t border-slate-800/80 text-xs text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2">
             <div>
-              © 2026 RUDRAATMAA Music Distribution. All Rights Reserved.
+              © 2026 Naadferry Music Distribution. All Rights Reserved.
             </div>
             <div className="flex items-center gap-4 text-slate-400">
               <span>Encrypted Session</span>

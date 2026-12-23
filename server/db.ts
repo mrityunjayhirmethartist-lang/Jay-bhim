@@ -49,7 +49,7 @@ export async function initDatabase(): Promise<void> {
 
   if (primaryUrl && isRenderInternalHost(primaryHost) && !isRender && externalUrl) {
     console.warn(
-      `[Rudraatma DB] Primary DATABASE_URL uses Render-internal host (${primaryHost}) outside Render; using EXTERNAL_DATABASE_URL instead.`
+      `[Naadferry DB] Primary DATABASE_URL uses Render-internal host (${primaryHost}) outside Render; using EXTERNAL_DATABASE_URL instead.`
     );
     activeUrl = externalUrl;
   }
@@ -61,7 +61,7 @@ export async function initDatabase(): Promise<void> {
       );
     }
     console.warn(
-      `[Rudraatma DB] DATABASE_URL not set (${isCloudRun ? 'Cloud Run preview' : 'development'}). Running with in-memory storage.`
+      `[Naadferry DB] DATABASE_URL not set (${isCloudRun ? 'Cloud Run preview' : 'development'}). Running with in-memory storage.`
     );
     return;
   }
@@ -69,7 +69,7 @@ export async function initDatabase(): Promise<void> {
   const activeHost = extractDbHostname(activeUrl);
   if (isCloudRun && !isRender && isRenderInternalHost(activeHost)) {
     console.warn(
-      `[Rudraatma DB] Skipping Render-internal PostgreSQL host (${activeHost}) on Google Cloud Run because dpg-*-a only resolves inside Render's private network. Set EXTERNAL_DATABASE_URL for persistent Cloud Run DB.`
+      `[Naadferry DB] Skipping Render-internal PostgreSQL host (${activeHost}) on Google Cloud Run because dpg-*-a only resolves inside Render's private network. Set EXTERNAL_DATABASE_URL for persistent Cloud Run DB.`
     );
     return;
   }
@@ -90,19 +90,19 @@ export async function initDatabase(): Promise<void> {
   });
 
   pool.on('error', (err) => {
-    console.error('[Rudraatma DB] Unexpected PostgreSQL pool error:', err.message);
+    console.error('[Naadferry DB] Unexpected PostgreSQL pool error:', err.message);
   });
 
   try {
     await pool.query('SELECT 1');
     dbEnabled = true;
-    console.log(`[Rudraatma DB] Connected to PostgreSQL (${activeHost || 'configured host'}) successfully.`);
+    console.log(`[Naadferry DB] Connected to PostgreSQL (${activeHost || 'configured host'}) successfully.`);
   } catch (err: any) {
     if (isProduction && !(isCloudRun && !isRender)) {
       throw new Error(`[FATAL] Failed to connect to PostgreSQL in production: ${err.message}`);
     }
     console.error(
-      `[Rudraatma DB] PostgreSQL connection failed (${isCloudRun ? 'Cloud Run preview' : 'development'}): ${err.message}`
+      `[Naadferry DB] PostgreSQL connection failed (${isCloudRun ? 'Cloud Run preview' : 'development'}): ${err.message}`
     );
     pool = null;
     dbEnabled = false;
@@ -234,7 +234,7 @@ async function runMigrations(): Promise<void> {
     );
     CREATE INDEX IF NOT EXISTS idx_uploaded_files_user_id ON uploaded_files (user_id);
 
-    -- ======================== RUDRAATMA AI TABLES ========================
+    -- ======================== Naadferry AI TABLES ========================
     CREATE TABLE IF NOT EXISTS ai_review_jobs (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
@@ -511,7 +511,7 @@ async function runMigrations(): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_oauth_states_expires ON oauth_states (expires_at);
   `);
 
-  console.log('[Rudraatma DB] PostgreSQL migrations and indexes verified.');
+  console.log('[Naadferry DB] PostgreSQL migrations and indexes verified.');
 }
 
 // ======================== CRUD HELPERS ========================
@@ -736,7 +736,7 @@ export async function dbGetAllPlatformSettings(): Promise<Record<string, any>> {
   return out;
 }
 
-// ======================== RUDRAATMA AI DB HELPERS ========================
+// ======================== Naadferry AI DB HELPERS ========================
 
 export async function dbSaveAiJob(job: Record<string, any>): Promise<void> {
   if (!pool) return;

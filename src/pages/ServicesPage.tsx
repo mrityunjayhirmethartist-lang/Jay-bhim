@@ -92,10 +92,10 @@ export const ServicesPage: React.FC = () => {
                 Core Offerings
               </span>
               <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold tracking-tight text-white font-display mt-2">
-                RUDRAATMAA Music Distribution Services
+                Naadferry Music Distribution Services
               </h1>
               <p className="text-base text-slate-300 mt-4 leading-relaxed">
-                RUDRAATMAA Music Distribution delivers a comprehensive technical suite for independent artists, producers, and RUDRAATMAA Music Distribution label catalogs. Explore our distribution architecture, release validation tools, and transparent royalty accounting.
+                Naadferry Music Distribution delivers a comprehensive technical suite for independent artists, producers, and Naadferry Music Distribution label catalogs. Explore our distribution architecture, release validation tools, and transparent royalty accounting.
               </p>
             </div>
           </div>

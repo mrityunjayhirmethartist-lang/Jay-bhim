@@ -1,5 +1,5 @@
 /**
- * RUDRAATMAA Music Distribution - Google Apps Script Transactional Email Relay
+ * Naadferry Music Distribution - Google Apps Script Transactional Email Relay
  *
  * Deployment configuration:
  * 1. Set Script Property `GOOGLE_SCRIPT_SECRET` in Apps Script
@@ -94,7 +94,7 @@ function doPost(e) {
       subject: subject,
       body: textBody,
       htmlBody: htmlBody,
-      name: 'RUDRAATMAA Music Distribution',
+      name: 'Naadferry Music Distribution',
       replyTo: replyTo
     });
 

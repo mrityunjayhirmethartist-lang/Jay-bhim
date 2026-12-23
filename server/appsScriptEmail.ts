@@ -1,11 +1,11 @@
 import dns from 'dns';
 
-export const OFFICIAL_DOMAIN = 'rudraatmamusicdistribution.online';
-export const OFFICIAL_SENDER_NAME = 'RUDRAATMAA Music Distribution';
+export const OFFICIAL_DOMAIN = 'rudraatmaa.online';
+export const OFFICIAL_SENDER_NAME = 'Naadferry Music Distribution';
 export const OFFICIAL_COMPANY_EMAIL = 'rudraatmaa@gmail.com';
 export const OFFICIAL_SUPPORT_EMAIL = 'rudraatmaa@gmail.com';
-export const OFFICIAL_SENDER_EMAIL = 'no-reply@rudraatmamusicdistribution.online';
-export const OFFICIAL_LOGO_URL = 'https://rudraatmamusicdistribution.online/assets/aistudio/1797715536149_029539ef.png';
+export const OFFICIAL_SENDER_EMAIL = 'no-reply@rudraatmaa.online';
+export const OFFICIAL_LOGO_URL = 'https://rudraatmaa.online/logo.png';
 
 const DEFAULT_APPS_SCRIPT_TIMEOUT_MS = 15_000;
 
@@ -150,15 +150,15 @@ export function logEmailStartupDiagnostics(): void {
   const diag = getSafeEmailDiagnostics();
   if (diag.configured) {
     console.log(
-      `[Rudraatma Email] Ready (${diag.provider}, transport=${diag.transport}, timeout=${diag.timeoutMs}ms, urlConfigured=${diag.urlConfigured}, secretConfigured=${diag.secretConfigured})`
+      `[Naadferry Email] Ready (${diag.provider}, transport=${diag.transport}, timeout=${diag.timeoutMs}ms, urlConfigured=${diag.urlConfigured}, secretConfigured=${diag.secretConfigured})`
     );
   } else {
     console.warn(
-      `[Rudraatma Email] Incomplete configuration (${diag.provider}): missing=[${diag.missingVars.join(', ')}]`
+      `[Naadferry Email] Incomplete configuration (${diag.provider}): missing=[${diag.missingVars.join(', ')}]`
     );
   }
   for (const warning of diag.warnings) {
-    console.warn(`[Rudraatma Email Warning] ${warning}`);
+    console.warn(`[Naadferry Email Warning] ${warning}`);
   }
 }
 
@@ -197,8 +197,8 @@ export async function verifyAppsScriptNetworkReadiness(): Promise<{
   }
 }
 
-export const OFFICIAL_WEBSITE_URL = 'https://rudraatmamusicdistribution.online';
-export const OTP_EMAIL_SUBJECT = 'Your RUDRAATMAA Music Distribution Verification Code';
+export const OFFICIAL_WEBSITE_URL = 'https://rudraatmaa.online';
+export const OTP_EMAIL_SUBJECT = 'Your Naadferry Music Distribution Verification Code';
 export const OTP_EXPIRY_MINUTES = 10;
 
 function escapeHtml(value: string): string {
@@ -248,12 +248,12 @@ export function buildOtpEmailTemplate(params: {
               <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:0 auto 14px auto;">
                 <tr>
                   <td align="center" style="padding:6px;background-color:#ffffff;border-radius:14px;border:2px solid #d4af37;">
-                    <img src="${OFFICIAL_LOGO_URL}" alt="RUDRAATMAA Music Distribution Logo" width="64" height="64" border="0" style="display:block;width:64px;height:64px;border:0;outline:none;text-decoration:none;border-radius:10px;" />
+                    <img src="${OFFICIAL_LOGO_URL}" alt="Naadferry Music Distribution Logo" width="64" height="64" border="0" style="display:block;width:64px;height:64px;border:0;outline:none;text-decoration:none;border-radius:10px;" />
                   </td>
                 </tr>
               </table>
               <div style="display:inline-block;padding:6px 16px;border:1px solid #8a6d1f;border-radius:999px;background-color:#15120a;color:#facc15;font-size:11px;font-weight:700;letter-spacing:1.8px;text-transform:uppercase;">
-                RUDRAATMAA Music Distribution
+                Naadferry Music Distribution
               </div>
             </td>
           </tr>
@@ -266,11 +266,11 @@ export function buildOtpEmailTemplate(params: {
               </p>
 
               <p style="margin:0 0 16px 0;font-size:18px;line-height:1.45;font-weight:700;color:#facc15;">
-                Welcome to RUDRAATMAA Music Distribution!
+                Welcome to Naadferry Music Distribution!
               </p>
 
               <p style="margin:0 0 22px 0;font-size:15px;line-height:1.65;color:#e2e8f0;">
-                Your One-Time Password (OTP) for verifying your email address and securely accessing your RUDRAATMAA Music Distribution account is:
+                Your One-Time Password (OTP) for verifying your email address and securely accessing your Naadferry Music Distribution account is:
               </p>
 
               <!-- Gold-Bordered OTP Box -->
@@ -294,7 +294,7 @@ export function buildOtpEmailTemplate(params: {
                     <ul style="margin:0;padding-left:18px;font-size:13.5px;line-height:1.7;color:#cbd5e1;">
                       <li>This OTP is valid for ${expiryMinutes} minutes only.</li>
                       <li>Do not share this verification code with anyone.</li>
-                      <li>RUDRAATMAA Music Distribution representatives will never ask you to disclose your OTP.</li>
+                      <li>Naadferry Music Distribution representatives will never ask you to disclose your OTP.</li>
                       <li>If you did not request this verification code, please ignore this email.</li>
                       <li>For your security, never forward this email or disclose its contents to anyone.</li>
                     </ul>
@@ -307,12 +307,12 @@ export function buildOtpEmailTemplate(params: {
               </p>
 
               <p style="margin:0 0 24px 0;font-size:14px;line-height:1.65;color:#cbd5e1;">
-                Thank you for choosing RUDRAATMAA Music Distribution. We are committed to providing a secure, reliable and professional music distribution experience.
+                Thank you for choosing Naadferry Music Distribution. We are committed to providing a secure, reliable and professional music distribution experience.
               </p>
 
               <div style="padding-top:18px;border-top:1px solid #262115;font-size:13.5px;line-height:1.7;color:#e2e8f0;">
                 <p style="margin:0;">Best Regards,</p>
-                <p style="margin:0;font-weight:700;color:#facc15;">RUDRAATMAA Music Distribution</p>
+                <p style="margin:0;font-weight:700;color:#facc15;">Naadferry Music Distribution</p>
                 <p style="margin:4px 0 0 0;color:#cbd5e1;">
                   Official Website: <a href="${OFFICIAL_WEBSITE_URL}" style="color:#facc15;text-decoration:none;">${OFFICIAL_WEBSITE_URL}</a>
                 </p>
@@ -341,9 +341,9 @@ export function buildOtpEmailTemplate(params: {
   const textBody = [
     'Hello,',
     '',
-    'Welcome to RUDRAATMAA Music Distribution!',
+    'Welcome to Naadferry Music Distribution!',
     '',
-    'Your One-Time Password (OTP) for verifying your email address and securely accessing your RUDRAATMAA Music Distribution account is:',
+    'Your One-Time Password (OTP) for verifying your email address and securely accessing your Naadferry Music Distribution account is:',
     '',
     rawOtp,
     '',
@@ -351,16 +351,16 @@ export function buildOtpEmailTemplate(params: {
     '',
     `- This OTP is valid for ${expiryMinutes} minutes only.`,
     '- Do not share this verification code with anyone.',
-    '- RUDRAATMAA Music Distribution representatives will never ask you to disclose your OTP.',
+    '- Naadferry Music Distribution representatives will never ask you to disclose your OTP.',
     '- If you did not request this verification code, please ignore this email.',
     '- For your security, never forward this email or disclose its contents to anyone.',
     '',
     'Your Account Security Matters to Us.',
     '',
-    'Thank you for choosing RUDRAATMAA Music Distribution. We are committed to providing a secure, reliable and professional music distribution experience.',
+    'Thank you for choosing Naadferry Music Distribution. We are committed to providing a secure, reliable and professional music distribution experience.',
     '',
     'Best Regards,',
-    'RUDRAATMAA Music Distribution',
+    'Naadferry Music Distribution',
     `Official Website: ${OFFICIAL_WEBSITE_URL}`,
     `Support Email: ${OFFICIAL_COMPANY_EMAIL}`,
     '',
@@ -385,7 +385,7 @@ export async function sendAppsScriptOtpEmail(params: {
 
   if (!config.configured) {
     console.error(
-      `[Rudraatma Email] OTP email aborted for ${params.email} (${params.purpose}): missing [${config.missingVars.join(', ')}].`
+      `[Naadferry Email] OTP email aborted for ${params.email} (${params.purpose}): missing [${config.missingVars.join(', ')}].`
     );
     return {
       success: false,
@@ -424,7 +424,7 @@ export async function sendAppsScriptOtpEmail(params: {
         otp: cleanOtp,
         type: 'otp',
         purpose: params.purpose,
-        brandName: 'RUDRAATMAA Music Distribution',
+        brandName: 'Naadferry Music Distribution',
         expiresInMinutes: OTP_EXPIRY_MINUTES,
         websiteUrl: OFFICIAL_WEBSITE_URL,
         supportEmail: OFFICIAL_COMPANY_EMAIL,
@@ -467,7 +467,7 @@ export async function sendAppsScriptOtpEmail(params: {
             : 'Email relay did not return {"success":true}.';
 
       console.error(
-        `[Rudraatma Email] Apps Script delivery rejected for ${normalizedEmail} (${params.purpose}) status=${response.status} (${latencyMs}ms): ${upstreamError}`
+        `[Naadferry Email] Apps Script delivery rejected for ${normalizedEmail} (${params.purpose}) status=${response.status} (${latencyMs}ms): ${upstreamError}`
       );
       return {
         success: false,
@@ -480,7 +480,7 @@ export async function sendAppsScriptOtpEmail(params: {
     }
 
     console.log(
-      `[Rudraatma Email] Delivered ${params.purpose} OTP email to ${normalizedEmail} via Google Apps Script MailApp (${latencyMs}ms)`
+      `[Naadferry Email] Delivered ${params.purpose} OTP email to ${normalizedEmail} via Google Apps Script MailApp (${latencyMs}ms)`
     );
     return {
       success: true,
@@ -498,7 +498,7 @@ export async function sendAppsScriptOtpEmail(params: {
     const safeReason = redactSensitiveText(String(rawReason), config.url, config.secret);
 
     console.error(
-      `[Rudraatma Email] Apps Script delivery error for ${normalizedEmail} (${params.purpose}) (${latencyMs}ms): ${safeReason}`
+      `[Naadferry Email] Apps Script delivery error for ${normalizedEmail} (${params.purpose}) (${latencyMs}ms): ${safeReason}`
     );
     return {
       success: false,
@@ -569,7 +569,7 @@ export async function sendArtistNotificationEmail(params: {
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:580px;background-color:#0d0d12;border:1px solid #8a6d1f;border-radius:16px;overflow:hidden;">
         <tr><td style="height:4px;background-color:#d4af37;font-size:0;line-height:0;">&nbsp;</td></tr>
         <tr><td style="padding:24px 32px;border-bottom:1px solid #262115;background-color:#0a0a0e;">
-          <div style="color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">RUDRAATMAA Music Distribution</div>
+          <div style="color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">Naadferry Music Distribution</div>
           <h1 style="margin:10px 0 0 0;font-size:20px;line-height:1.3;color:#ffffff;">${safeTitle}</h1>
         </td></tr>
         <tr><td style="padding:26px 32px;font-size:14px;line-height:1.65;color:#e2e8f0;">${safeBody}</td></tr>
@@ -582,7 +582,7 @@ export async function sendArtistNotificationEmail(params: {
   </table>
 </body>
 </html>`;
-  const notificationTextBody = `${params.title}\n\n${params.body}\n\nRUDRAATMAA Music Distribution\nWebsite: ${OFFICIAL_WEBSITE_URL}\nSupport: ${OFFICIAL_SUPPORT_EMAIL}`;
+  const notificationTextBody = `${params.title}\n\n${params.body}\n\nNaadferry Music Distribution\nWebsite: ${OFFICIAL_WEBSITE_URL}\nSupport: ${OFFICIAL_SUPPORT_EMAIL}`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.timeoutMs);
@@ -672,7 +672,7 @@ export function buildPromotionalEmailTemplate(params: {
   htmlBody: string;
   textBody: string;
 } {
-  const safeSubject = escapeHtml(params.subject.trim() || 'RUDRAATMAA Music Distribution Update');
+  const safeSubject = escapeHtml(params.subject.trim() || 'Naadferry Music Distribution Update');
   const safeHeadline = escapeHtml(params.headline.trim() || params.subject.trim());
   const safePreheader = escapeHtml((params.preheader || '').trim());
   const safeCategory = escapeHtml((params.categoryLabel || 'ANNOUNCEMENT & OFFERS').trim().toUpperCase());
@@ -729,7 +729,7 @@ export function buildPromotionalEmailTemplate(params: {
           <tr>
             <td style="padding:26px 32px 20px 32px;border-bottom:1px solid #262115;background-color:#0a0a0e;">
               <div style="color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;">
-                RUDRAATMAA Music Distribution · ${safeCategory}
+                Naadferry Music Distribution · ${safeCategory}
               </div>
               <h1 style="margin:12px 0 0 0;font-size:22px;line-height:1.35;color:#ffffff;font-weight:700;">
                 ${safeHeadline}
@@ -745,7 +745,7 @@ export function buildPromotionalEmailTemplate(params: {
               ${ctaHtml}
               <div style="margin-top:22px;padding-top:18px;border-top:1px solid #262115;font-size:13.5px;line-height:1.65;color:#cbd5e1;">
                 <p style="margin:0;">Best Regards,</p>
-                <p style="margin:0;font-weight:700;color:#facc15;">RUDRAATMAA Music Distribution</p>
+                <p style="margin:0;font-weight:700;color:#facc15;">Naadferry Music Distribution</p>
                 <p style="margin:4px 0 0 0;">
                   Official Website: <a href="${OFFICIAL_WEBSITE_URL}" style="color:#facc15;text-decoration:none;">${OFFICIAL_WEBSITE_URL}</a>
                 </p>
@@ -758,7 +758,7 @@ export function buildPromotionalEmailTemplate(params: {
           <tr>
             <td style="padding:18px 32px 22px 32px;background-color:#09090d;border-top:1px solid #262115;text-align:center;">
               <p style="margin:0 0 6px 0;font-size:12px;line-height:1.55;color:#94a3b8;">
-                You received this promotional update as a registered RUDRAATMAA Music Distribution user.
+                You received this promotional update as a registered Naadferry Music Distribution user.
               </p>
               <p style="margin:0;font-size:12px;line-height:1.55;color:#94a3b8;">
                 Prefer not to receive promotional emails?
@@ -774,7 +774,7 @@ export function buildPromotionalEmailTemplate(params: {
 </html>`;
 
   const textParts = [
-    'RUDRAATMAA Music Distribution',
+    'Naadferry Music Distribution',
     params.headline.trim(),
     '',
     greetingPlain,
@@ -787,7 +787,7 @@ export function buildPromotionalEmailTemplate(params: {
   textParts.push(
     '',
     'Best Regards,',
-    'RUDRAATMAA Music Distribution',
+    'Naadferry Music Distribution',
     `Official Website: ${OFFICIAL_WEBSITE_URL}`,
     `Support: ${OFFICIAL_COMPANY_EMAIL}`,
     '',

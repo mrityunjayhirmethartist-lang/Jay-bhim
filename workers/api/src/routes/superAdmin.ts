@@ -477,7 +477,7 @@ async function buildPlatformIntelligence(
   if (emailDiag.configured) {
     working.push(
       emailDiag.provider === 'brevo'
-        ? 'Brevo Transactional Email API configured (no-reply@rudraatmamusicdistribution.online)'
+        ? 'Brevo Transactional Email API configured (no-reply@rudraatmaa.online)'
         : 'Google Apps Script Email OTP Relay configured'
     );
   } else {
@@ -1465,7 +1465,7 @@ superAdminRoutes.post('/api/super-admin/otp-email-preview', requireSuperAdmin, a
     recipientEmail?: string;
   }>(c);
   const sampleOtp = String(dummyOtp || otp || '482910');
-  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmamusicdistribution.online').trim().replace(/\/+$/, '');
+  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmaa.online').trim().replace(/\/+$/, '');
   const cleanPurpose = purpose === 'login' || purpose === 'reset' ? purpose : 'signup';
   const rendered = buildOtpEmailTemplate({
     otp: sampleOtp,
@@ -2061,7 +2061,7 @@ superAdminRoutes.post('/api/super-admin/releases/:id/review', requireSuperAdmin,
 
       let notifType: 'approved' | 'rejected' | 'changes_requested' = 'approved';
       let notifTitle = 'Release Approved!';
-      let notifMessage = `Your release "${rel.title}" has been approved by RUDRAATMAA Admin.`;
+      let notifMessage = `Your release "${rel.title}" has been approved by Naadferry Admin.`;
 
       if (action === 'approve') {
         rel.status = 'Approved';
@@ -2288,7 +2288,7 @@ superAdminRoutes.post('/api/super-admin/payments/:orderId/refund', requireSuperA
       sql,
       {
         email: owner.email,
-        subject: `RUDRAATMAA Refund Processed: ${order.planName} (${formattedAmt})`,
+        subject: `Naadferry Refund Processed: ${order.planName} (${formattedAmt})`,
         title: 'Refund Processed',
         body: `Your refund of ${formattedAmt} (${cur}) for order ${order.orderId} has been marked as processed.\nReason: ${cleanReason}`,
         purpose: 'refund_processed'
@@ -2429,7 +2429,7 @@ superAdminRoutes.post('/api/super-admin/support/:id/respond', requireSuperAdmin,
         ticket.resolutionHistory.unshift(historyEntry);
         ticket.messages = ticket.messages || [];
         ticket.messages.push({
-          sender: 'RUDRAATMAA Support (Super Admin)',
+          sender: 'Naadferry Support (Super Admin)',
           text: response.trim(),
           time: new Date().toISOString()
         });
@@ -2508,7 +2508,7 @@ superAdminRoutes.post('/api/super-admin/support/:id/ai-suggest', requireSuperAdm
     return c.json({ error: 'Ticket subject or message context required.' }, 400);
   }
 
-  const fallbackDraft = `Hello,\n\nThank you for contacting RUDRAATMAA Music Distribution regarding "${subject || 'your support inquiry'}". We have reviewed your message and our artist support team is actively looking into this.\n\nPlease ensure your release metadata and KYC details match your registered artist profile. We will update you shortly once processed.\n\nBest regards,\nRUDRAATMAA Support Team`;
+  const fallbackDraft = `Hello,\n\nThank you for contacting Naadferry Music Distribution regarding "${subject || 'your support inquiry'}". We have reviewed your message and our artist support team is actively looking into this.\n\nPlease ensure your release metadata and KYC details match your registered artist profile. We will update you shortly once processed.\n\nBest regards,\nNaadferry Support Team`;
 
   if (!c.env.GEMINI_API_KEY?.trim()) {
     return c.json({ draft: fallbackDraft, aiStatus: 'NOT_CONFIGURED' });
@@ -2524,7 +2524,7 @@ superAdminRoutes.post('/api/super-admin/support/:id/ai-suggest', requireSuperAdm
         actorEmail: admin.email,
         entityId: c.req.param('id'),
         systemInstruction:
-          'You are drafting a polite, accurate support reply for RUDRAATMAA Music Distribution. Never promise refunds, guaranteed DSP dates, or policy exceptions.',
+          'You are drafting a polite, accurate support reply for Naadferry Music Distribution. Never promise refunds, guaranteed DSP dates, or policy exceptions.',
         prompt: `Source Type: ${sourceType || 'ticket'}\nSubject: ${subject || ''}\nMessage: ${message || ''}\nWrite ONLY the customer-ready plain text reply.`
       },
       c.get('fetcher')
@@ -2569,7 +2569,7 @@ superAdminRoutes.post('/api/super-admin/notifications/broadcast', requireSuperAd
       title: title.trim(),
       message: message.trim(),
       release_title: 'Platform Announcement',
-      artist_name: 'RUDRAATMAA Music Distribution',
+      artist_name: 'Naadferry Music Distribution',
       created_at: nowIso,
       expires_at: Date.now() + 7 * 86_400_000
     });
@@ -2936,7 +2936,7 @@ async function executeArtistProfileDecision(params: {
         : 'Artist Profile Approved!',
       message: promoClaimed
         ? `Your artist profile has been approved and complimentary 1-month distribution (up to 5 releases) is now active.`
-        : 'Your artist profile has been verified and approved by RUDRAATMAA Music Distribution.',
+        : 'Your artist profile has been verified and approved by Naadferry Music Distribution.',
       release_title: 'Artist Profile Verification',
       artist_name: (profileData as any).stageName || user.fullName,
       created_at: nowIso,
@@ -2949,8 +2949,8 @@ async function executeArtistProfileDecision(params: {
       {
         email: user.email,
         subject: promoClaimed
-          ? 'RUDRAATMAA Music Distribution: Artist Profile Approved + 1-Month Free Distribution Activated'
-          : 'RUDRAATMAA Music Distribution: Artist Profile Approved',
+          ? 'Naadferry Music Distribution: Artist Profile Approved + 1-Month Free Distribution Activated'
+          : 'Naadferry Music Distribution: Artist Profile Approved',
         title: promoClaimed ? `Welcome to First-10 Free Plan (Slot #${promoClaimed.slotNumber})` : 'Artist Profile Verified',
         body: promoClaimed
           ? `Congratulations ${user.fullName}! Your artist profile was approved and Slot #${promoClaimed.slotNumber} (1 month free, up to 5 releases) is now active.`
@@ -2979,7 +2979,7 @@ async function executeArtistProfileDecision(params: {
       sql,
       {
         email: user.email,
-        subject: isRej ? 'RUDRAATMAA Music Distribution: Artist Profile Rejected' : 'RUDRAATMAA Music Distribution: Profile Changes Requested',
+        subject: isRej ? 'Naadferry Music Distribution: Artist Profile Rejected' : 'Naadferry Music Distribution: Profile Changes Requested',
         title: isRej ? 'Artist Profile Not Approved' : 'Updates Needed on Your Artist Profile',
         body: `Reason: ${reason?.trim() || 'Updates required.'}`,
         purpose: isRej ? 'profile_rejected' : 'profile_changes_requested'
@@ -3428,7 +3428,7 @@ superAdminRoutes.post('/api/super-admin/ai-assistant/chat', requireSuperAdmin, a
         feature: 'executive_assistant',
         actorEmail: admin.email,
         systemInstruction:
-          'You are Rudra AI inside RUDRAATMAA Music Distribution Command Center. Cite ONLY numbers from LIVE_CONTEXT. Never claim you executed any state change without Owner confirmation.',
+          'You are Rudra AI inside Naadferry Music Distribution Command Center. Cite ONLY numbers from LIVE_CONTEXT. Never claim you executed any state change without Owner confirmation.',
         prompt: `LIVE_CONTEXT:\n${JSON.stringify(contextSummary, null, 2)}\n${recentHistory ? `\nRECENT:\n${recentHistory}\n` : ''}\nSUPER_ADMIN_MESSAGE: ${message.trim()}`
       },
       c.get('fetcher')

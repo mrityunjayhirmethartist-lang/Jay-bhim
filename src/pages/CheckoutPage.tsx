@@ -365,9 +365,9 @@ export const CheckoutPage: React.FC = () => {
           key: orderData.keyId,
           amount: orderData.amountPaise,
           currency: 'INR',
-          name: 'RUDRAATMAA Music Distribution',
+          name: 'Naadferry Music Distribution',
           description: `${selectedPlan.name} – ${selectedPlan.type === 'one-time' ? 'One-time Release' : 'Music Distribution'}`,
-          image: '/assets/aistudio/1797715536149_029539ef.png',
+          image: '/logo.png',
           order_id: orderData.orderId,
           prefill: { name: user.fullName, email: user.email, contact: '' },
           notes: { planId: selectedPlan.id, planName: selectedPlan.name, userId: user.id },
@@ -735,7 +735,7 @@ export const CheckoutPage: React.FC = () => {
                               className="mt-0.5 rounded border-slate-700 bg-slate-900 text-blue-600 focus:ring-blue-500 h-4 w-4"
                             />
                             <span className="text-xs text-slate-200 select-none">
-                              I authorize RUDRAATMAA Music Distribution to bill {formattedPrice} {selectedPlan.billingText} until cancelled.
+                              I authorize Naadferry Music Distribution to bill {formattedPrice} {selectedPlan.billingText} until cancelled.
                             </span>
                           </label>
                         </div>

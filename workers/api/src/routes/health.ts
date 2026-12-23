@@ -239,7 +239,7 @@ healthRoutes.post('/api/contact', async (c) => {
     success: true,
     ticketNumber: `RAD-${Date.now().toString().slice(-6)}`,
     message:
-      'Thank you for contacting RUDRAATMAA Music Distribution. Our artist relations desk will review your inquiry and respond within 24 to 48 business hours.'
+      'Thank you for contacting Naadferry Music Distribution. Our artist relations desk will review your inquiry and respond within 24 to 48 business hours.'
   });
 });
 
@@ -263,6 +263,6 @@ healthRoutes.post('/api/feedback', async (c) => {
   await dbSavePlatformSetting(sql, 'artist_feedbacks', existing.slice(0, 500));
   return c.json({
     success: true,
-    message: 'Thank you for your feedback! The RUDRAATMAA Music Distribution team directly reviews all suggestions to enhance our artist tools.'
+    message: 'Thank you for your feedback! The Naadferry Music Distribution team directly reviews all suggestions to enhance our artist tools.'
   });
 });

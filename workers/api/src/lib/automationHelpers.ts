@@ -79,7 +79,7 @@ export interface AiAutomationSettings {
 
 export const DEFAULT_AI_AUTOMATION_SETTINGS: AiAutomationSettings = {
   general: {
-    brandName: 'RUDRAATMAA Music Distribution',
+    brandName: 'Naadferry Music Distribution',
     supportEmail: OFFICIAL_COMPANY_EMAIL,
     defaultLanguage: 'English',
     timezone: 'Asia/Kolkata'
