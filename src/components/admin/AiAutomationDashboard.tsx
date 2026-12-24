@@ -64,7 +64,7 @@ export const AiAutomationDashboard: React.FC<Props> = ({
     categoryLabel: 'ANNOUNCEMENT & OFFERS',
     bodyText: '',
     ctaLabel: 'Open Artist Dashboard',
-    ctaUrl: 'https://rudraatmaa.online/dashboard',
+    ctaUrl: 'https://naadferry.online/dashboard',
     segment: 'all_eligible',
     specificEmailsRaw: '',
     scheduledFor: ''
@@ -186,7 +186,7 @@ export const AiAutomationDashboard: React.FC<Props> = ({
       categoryLabel: 'ANNOUNCEMENT & OFFERS',
       bodyText: '',
       ctaLabel: 'Open Artist Dashboard',
-      ctaUrl: 'https://rudraatmaa.online/dashboard',
+      ctaUrl: 'https://naadferry.online/dashboard',
       segment: 'all_eligible',
       specificEmailsRaw: '',
       scheduledFor: ''

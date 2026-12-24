@@ -41,7 +41,7 @@ export const OtpEmailPreviewModal: React.FC<OtpEmailPreviewModalProps> = ({
 }) => {
   const [purpose, setPurpose] = useState<'signup' | 'login' | 'reset'>('signup');
   const [dummyOtp, setDummyOtp] = useState('482917');
-  const [recipientEmail, setRecipientEmail] = useState('artist.preview@rudraatmaa.online');
+  const [recipientEmail, setRecipientEmail] = useState('artist.preview@naadferry.online');
   const [viewMode, setViewMode] = useState<'html' | 'text' | 'source'>('html');
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop');
   const [loading, setLoading] = useState(false);
@@ -188,7 +188,7 @@ export const OtpEmailPreviewModal: React.FC<OtpEmailPreviewModalProps> = ({
               type="email"
               value={recipientEmail}
               onChange={(e) => setRecipientEmail(e.target.value)}
-              placeholder="artist.preview@rudraatmaa.online"
+              placeholder="artist.preview@naadferry.online"
               className="w-full h-10 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-slate-200 focus:outline-none focus:border-[#d4af37]/60"
             />
           </div>
@@ -226,7 +226,7 @@ export const OtpEmailPreviewModal: React.FC<OtpEmailPreviewModalProps> = ({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 tabular-nums">
-              <span>From: {preview?.senderEmail || 'no-reply@rudraatmaa.online'}</span>
+              <span>From: {preview?.senderEmail || 'no-reply@naadferry.online'}</span>
               <span>To: {preview?.recipientEmail || recipientEmail}</span>
               <span>Valid: {preview?.expiryMinutes ?? 10} min</span>
             </div>

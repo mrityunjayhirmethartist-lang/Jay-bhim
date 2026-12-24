@@ -477,7 +477,7 @@ async function buildPlatformIntelligence(
   if (emailDiag.configured) {
     working.push(
       emailDiag.provider === 'brevo'
-        ? 'Brevo Transactional Email API configured (no-reply@rudraatmaa.online)'
+        ? 'Brevo Transactional Email API configured (no-reply@naadferry.online)'
         : 'Google Apps Script Email OTP Relay configured'
     );
   } else {
@@ -1465,7 +1465,7 @@ superAdminRoutes.post('/api/super-admin/otp-email-preview', requireSuperAdmin, a
     recipientEmail?: string;
   }>(c);
   const sampleOtp = String(dummyOtp || otp || '482910');
-  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmaa.online').trim().replace(/\/+$/, '');
+  const websiteUrl = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://naadferry.online').trim().replace(/\/+$/, '');
   const cleanPurpose = purpose === 'login' || purpose === 'reset' ? purpose : 'signup';
   const rendered = buildOtpEmailTemplate({
     otp: sampleOtp,

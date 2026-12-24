@@ -4,7 +4,7 @@ import { SEO_LANDING_PAGES } from '../../data/seoLandingPagesData';
 import { BLOGS_DATA } from '../../data/blogsData';
 import { FAQS_DATA } from '../../data/faqsData';
 
-const CANONICAL_BASE_URL = 'https://rudraatmaa.online';
+const CANONICAL_BASE_URL = 'https://naadferry.online';
 const OFFICIAL_LOGO_URL = `${CANONICAL_BASE_URL}/logo.png`;
 
 interface RouteSeoConfig {

@@ -128,9 +128,9 @@ const configuredOrigins = [
   process.env.APP_URL,
   process.env.ADMIN_LOGIN_URL,
   ...extraAllowedOrigins,
-  'https://rudraatmaa.online',
-  'https://www.rudraatmaa.online',
-  'https://admin.rudraatmaa.online',
+  'https://naadferry.online',
+  'https://www.naadferry.online',
+  'https://admin.naadferry.online',
   'https://rudraatmamusic.netlify.app',
   'https://rudraatma-music.netlify.app',
   'https://rudraatmamusic.com',
@@ -360,7 +360,7 @@ const artworkUpload = multer({
 });
 
 // ======================== COMPANY TRANSACTIONAL EMAIL CONFIGURATION ========================
-export const OFFICIAL_SENDER_EMAIL = 'no-reply@rudraatmaa.online';
+export const OFFICIAL_SENDER_EMAIL = 'no-reply@naadferry.online';
 
 // Email delivery helper via Google Apps Script MailApp Web App (server-to-server HTTPS POST)
 async function sendEmailOtp(

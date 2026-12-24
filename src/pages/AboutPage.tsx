@@ -27,7 +27,7 @@ export const AboutPage: React.FC = () => {
                 Naadferry Music Distribution is an independent Indian digital music distribution platform built for solo singers, composers, producers, and independent record labels.
               </p>
               <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
-                Through our official website (<span className="text-white font-medium">rudraatmaa.online</span>), artists can prepare releases, organize ISRC and UPC codes, manage label catalogs, and review verified INR royalty statements while keeping 100% of their master copyrights.
+                Through our official website (<span className="text-white font-medium">naadferry.online</span>), artists can prepare releases, organize ISRC and UPC codes, manage label catalogs, and review verified INR royalty statements while keeping 100% of their master copyrights.
               </p>
             </div>
           </div>

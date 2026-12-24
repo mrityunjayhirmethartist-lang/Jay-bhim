@@ -1,11 +1,11 @@
 import dns from 'dns';
 
-export const OFFICIAL_DOMAIN = 'rudraatmaa.online';
+export const OFFICIAL_DOMAIN = 'naadferry.online';
 export const OFFICIAL_SENDER_NAME = 'Naadferry Music Distribution';
 export const OFFICIAL_COMPANY_EMAIL = 'rudraatmaa@gmail.com';
 export const OFFICIAL_SUPPORT_EMAIL = 'rudraatmaa@gmail.com';
-export const OFFICIAL_SENDER_EMAIL = 'no-reply@rudraatmaa.online';
-export const OFFICIAL_LOGO_URL = 'https://rudraatmaa.online/logo.png';
+export const OFFICIAL_SENDER_EMAIL = 'no-reply@naadferry.online';
+export const OFFICIAL_LOGO_URL = 'https://naadferry.online/logo.png';
 
 const DEFAULT_APPS_SCRIPT_TIMEOUT_MS = 15_000;
 
@@ -197,7 +197,7 @@ export async function verifyAppsScriptNetworkReadiness(): Promise<{
   }
 }
 
-export const OFFICIAL_WEBSITE_URL = 'https://rudraatmaa.online';
+export const OFFICIAL_WEBSITE_URL = 'https://naadferry.online';
 export const OTP_EMAIL_SUBJECT = 'Your Naadferry Music Distribution Verification Code';
 export const OTP_EXPIRY_MINUTES = 10;
 

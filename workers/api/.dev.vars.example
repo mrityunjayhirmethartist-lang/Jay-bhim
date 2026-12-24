@@ -3,14 +3,14 @@
 
 # --- Environment Mode & Public URLs ---
 NODE_ENV=development
-APP_URL=https://rudraatmaa.online
-FRONTEND_URL=https://rudraatmaa.online
-ADMIN_LOGIN_URL=https://admin.rudraatmaa.online
+APP_URL=https://naadferry.online
+FRONTEND_URL=https://naadferry.online
+ADMIN_LOGIN_URL=https://admin.naadferry.online
 # Optional comma-separated list of additional HTTPS origins (e.g. Cloudflare Pages external Admin Login site):
 ALLOWED_ORIGINS=
 # Public URL of this API Worker (used to build default OAuth callbacks if provider redirect URI is omitted):
-API_BASE_URL=https://api.rudraatmaa.online
-BACKEND_URL=https://api.rudraatmaa.online
+API_BASE_URL=https://api.naadferry.online
+BACKEND_URL=https://api.naadferry.online
 
 # --- Neon PostgreSQL Database (Required in Production) ---
 DATABASE_URL=

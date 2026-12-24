@@ -306,7 +306,7 @@ async function runJobWithRetry(ctx: AiQueueContext, job: AiReviewJob) {
         await dbSaveAiJob(job);
         await appendReviewHistory(ctx, {
           releaseId: job.releaseId,
-          actorEmail: 'system@rudraatmaa.online',
+          actorEmail: 'system@naadferry.online',
           actorRole: 'AI_ENGINE',
           action: 'AI_SCAN_FAILED',
           notes: `Job failed after ${job.attempts} attempt(s): ${job.errorDetails}. Remaining pending for manual review.`
@@ -645,7 +645,7 @@ async function executeAiReviewPipeline(ctx: AiQueueContext, job: AiReviewJob) {
 
   await appendReviewHistory(ctx, {
     releaseId: release.id,
-    actorEmail: 'ai-engine@rudraatmaa.online',
+    actorEmail: 'ai-engine@naadferry.online',
     actorRole: 'AI_ENGINE',
     action: 'AI_SCAN_COMPLETED',
     previousStatus: 'Submitted',

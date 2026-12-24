@@ -558,7 +558,7 @@ export const GmailPage: React.FC = () => {
                 <span>Privacy & Account Separation</span>
               </div>
               <p className="text-slate-400 leading-relaxed">
-                Your personal Gmail connection is isolated to your workspace session and stored securely on the backend. Official Naadferry Music Distribution emails (<span className="font-mono text-slate-300">no-reply@rudraatmaa.online</span> / <span className="font-mono text-slate-300">rudraatmaa@gmail.com</span>) remain completely separate, and no email is ever sent from your account without your explicit confirmation.
+                Your personal Gmail connection is isolated to your workspace session and stored securely on the backend. Official Naadferry Music Distribution emails (<span className="font-mono text-slate-300">no-reply@naadferry.online</span> / <span className="font-mono text-slate-300">rudraatmaa@gmail.com</span>) remain completely separate, and no email is ever sent from your account without your explicit confirmation.
               </p>
             </div>
 

@@ -383,7 +383,7 @@ export const SignUpPage: React.FC = () => {
                   <div className="flex flex-col sm:flex-row items-center justify-center gap-2 text-[11px] text-cyan-400 bg-cyan-950/30 border border-cyan-800/40 py-1.5 px-3 rounded-xl mx-auto w-fit mt-3">
                     <span className="flex items-center gap-1.5">
                       <span className="w-1.5 h-1.5 rounded-full bg-cyan-400"></span>
-                      <span>Sender: no-reply@rudraatmaa.online</span>
+                      <span>Sender: no-reply@naadferry.online</span>
                     </span>
                     <span className="hidden sm:inline text-slate-500">|</span>
                     <span className="text-slate-300">
@@ -526,7 +526,7 @@ export const SignUpPage: React.FC = () => {
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         required
-                        placeholder="artist@rudraatmaa.online"
+                        placeholder="artist@naadferry.online"
                         className="w-full pl-10 pr-3.5 py-2.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
                       />
                     </div>

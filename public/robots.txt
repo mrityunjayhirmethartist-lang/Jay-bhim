@@ -70,4 +70,4 @@ Disallow: /super-admin
 Disallow: /super-admin/
 Disallow: /api/
 
-Sitemap: https://rudraatmaa.online/sitemap.xml
+Sitemap: https://naadferry.online/sitemap.xml

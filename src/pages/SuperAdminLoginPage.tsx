@@ -26,7 +26,7 @@ function resolveSafeMainAppOrigin(): string {
       const host = parsed.hostname.toLowerCase();
       if (
         (parsed.protocol === 'https:' &&
-          (host === 'rudraatmaa.online' || host === 'www.rudraatmaa.online')) ||
+          (host === 'naadferry.online' || host === 'www.naadferry.online')) ||
         host === 'localhost' ||
         host === '127.0.0.1'
       ) {
@@ -37,12 +37,12 @@ function resolveSafeMainAppOrigin(): string {
     }
   }
   if (typeof window !== 'undefined') {
-    if (window.location.hostname.toLowerCase() === 'admin.rudraatmaa.online') {
-      return 'https://rudraatmaa.online';
+    if (window.location.hostname.toLowerCase() === 'admin.naadferry.online') {
+      return 'https://naadferry.online';
     }
     return window.location.origin;
   }
-  return 'https://rudraatmaa.online';
+  return 'https://naadferry.online';
 }
 
 function formatSecondsMmSs(totalSeconds: number): string {

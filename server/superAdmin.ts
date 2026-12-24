@@ -895,7 +895,7 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
     const rawEmail = String(req.body?.recipientEmail || '').trim().toLowerCase();
     const recipientEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)
       ? rawEmail
-      : 'artist.preview@rudraatmaa.online';
+      : 'artist.preview@naadferry.online';
 
     const rendered = buildOtpEmailTemplate({
       otp: dummyOtp,

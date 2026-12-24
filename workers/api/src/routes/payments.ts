@@ -890,7 +890,7 @@ paymentRoutes.post('/api/paypal/create-order', requireApprovedArtist, async (c) 
       return c.json({ error: auth.error || 'Failed to authenticate with PayPal API.' }, 502);
     }
     try {
-      const origin = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://rudraatmaa.online').replace(/\/+$/, '');
+      const origin = (c.env.FRONTEND_URL || c.env.APP_URL || 'https://naadferry.online').replace(/\/+$/, '');
       const ppRes = await c.get('fetcher')(`${getPayPalApiBase(c.env)}/v2/checkout/orders`, {
         method: 'POST',
         headers: {

@@ -1013,11 +1013,11 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     capturedEmails = [];
     env = {
       NODE_ENV: 'production',
-      APP_URL: 'https://rudraatmaa.online',
-      FRONTEND_URL: 'https://rudraatmaa.online',
-      ADMIN_LOGIN_URL: 'https://admin.rudraatmaa.online',
+      APP_URL: 'https://naadferry.online',
+      FRONTEND_URL: 'https://naadferry.online',
+      ADMIN_LOGIN_URL: 'https://admin.naadferry.online',
       ALLOWED_ORIGINS: 'https://custom-admin-portal.example',
-      API_BASE_URL: 'https://api.rudraatmaa.online',
+      API_BASE_URL: 'https://api.naadferry.online',
       DATABASE_URL: 'postgres://user:pass@ep-test.neon.tech/neondb?sslmode=require',
       GOOGLE_SCRIPT_URL: 'https://script.google.com/macros/stub/exec',
       GOOGLE_SCRIPT_SECRET: 'test-script-secret',
@@ -1042,9 +1042,9 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     customEnv: WorkerEnv = env
   ) {
     const headers = new Headers(init.headers || {});
-    if (!headers.has('Origin')) headers.set('Origin', 'https://rudraatmaa.online');
+    if (!headers.has('Origin')) headers.set('Origin', 'https://naadferry.online');
     if (!headers.has('x-forwarded-for')) headers.set('x-forwarded-for', '203.0.113.10');
-    return app.fetch(new Request(`https://api.rudraatmaa.online${path}`, { ...init, headers }), customEnv);
+    return app.fetch(new Request(`https://api.naadferry.online${path}`, { ...init, headers }), customEnv);
   }
 
   async function registerAndVerifyArtist(email = 'artist1@example.com', password = 'Password123') {
@@ -1868,19 +1868,19 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
 
     const preflightRoot = await req(workerA, '/api/auth/login', {
       method: 'OPTIONS',
-      headers: { Origin: 'https://rudraatmaa.online' }
+      headers: { Origin: 'https://naadferry.online' }
     });
     expect(preflightRoot.status).toBe(204);
-    expect(preflightRoot.headers.get('Access-Control-Allow-Origin')).toBe('https://rudraatmaa.online');
+    expect(preflightRoot.headers.get('Access-Control-Allow-Origin')).toBe('https://naadferry.online');
     expect(preflightRoot.headers.get('Access-Control-Allow-Credentials')).toBe('true');
     expect(preflightRoot.headers.get('Vary')).toBe('Origin');
 
     const preflightWww = await req(workerA, '/api/auth/login', {
       method: 'OPTIONS',
-      headers: { Origin: 'https://www.rudraatmaa.online' }
+      headers: { Origin: 'https://www.naadferry.online' }
     });
     expect(preflightWww.status).toBe(204);
-    expect(preflightWww.headers.get('Access-Control-Allow-Origin')).toBe('https://www.rudraatmaa.online');
+    expect(preflightWww.headers.get('Access-Control-Allow-Origin')).toBe('https://www.naadferry.online');
     expect(preflightWww.headers.get('Access-Control-Allow-Credentials')).toBe('true');
     expect(preflightWww.headers.get('Vary')).toBe('Origin');
 
@@ -1981,7 +1981,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     );
     expect(blockedOtpResend.status).toBe(403);
 
-    // 4. Separate Admin Login portal (external origin e.g. https://admin.rudraatmaa.online) completes Step 1 + mandatory 6-digit email OTP Step 2
+    // 4. Separate Admin Login portal (external origin e.g. https://admin.naadferry.online) completes Step 1 + mandatory 6-digit email OTP Step 2
     const directSaStep1 = await req(
       workerB,
       '/api/super-admin/login',
@@ -1989,7 +1989,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Origin: 'https://admin.rudraatmaa.online',
+          Origin: 'https://admin.naadferry.online',
           'x-forwarded-for': '203.0.113.122'
         },
         body: JSON.stringify({ email: 'owner@rudraatma.com', password: plainPass })
@@ -1997,7 +1997,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
       adminEnv
     );
     expect(directSaStep1.status).toBe(200);
-    expect(directSaStep1.headers.get('access-control-allow-origin')).toBe('https://admin.rudraatmaa.online');
+    expect(directSaStep1.headers.get('access-control-allow-origin')).toBe('https://admin.naadferry.online');
     const step1Payload = (await directSaStep1.json()) as any;
     expect(step1Payload.requiresOtp).toBe(true);
     expect(step1Payload.token).toBeUndefined();
@@ -2011,7 +2011,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Origin: 'https://admin.rudraatmaa.online',
+          Origin: 'https://admin.naadferry.online',
           'x-forwarded-for': '203.0.113.122'
         },
         body: JSON.stringify({ email: 'owner@rudraatma.com', code: adminLoginOtp })
@@ -2019,7 +2019,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
       adminEnv
     );
     expect(directSaRes.status).toBe(200);
-    expect(directSaRes.headers.get('access-control-allow-origin')).toBe('https://admin.rudraatmaa.online');
+    expect(directSaRes.headers.get('access-control-allow-origin')).toBe('https://admin.naadferry.online');
     const verifyData = (await directSaRes.json()) as any;
     expect(verifyData.requiresOtp).toBe(false);
     expect(verifyData.redirectTo).toBe('/super-admin');
@@ -2337,7 +2337,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
       if (url === 'https://api.brevo.com/v3/smtp/email') {
         const body = init?.body ? JSON.parse(String(init.body)) : {};
         brevoPayloads.push(body);
-        return new Response(JSON.stringify({ messageId: '<brevo-test-msg-001@rudraatmaa.online>' }), {
+        return new Response(JSON.stringify({ messageId: '<brevo-test-msg-001@naadferry.online>' }), {
           status: 201,
           headers: { 'Content-Type': 'application/json' }
         });
@@ -2368,7 +2368,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     const emailStatusJson = (await emailStatusRes.json()) as any;
     expect(emailStatusJson.configured).toBe(true);
     expect(emailStatusJson.provider).toBe('brevo');
-    expect(emailStatusJson.senderEmail).toBe('no-reply@rudraatmaa.online');
+    expect(emailStatusJson.senderEmail).toBe('no-reply@naadferry.online');
     expect(emailStatusJson.replyTo).toBe('rudraatmaa@gmail.com');
 
     // 2. Super Admin (rudraatmaa@gmail.com) is rejected on Artist /api/auth/login and logs in via dedicated /api/super-admin/login without OTP
@@ -2401,7 +2401,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     expect(brevoPayloads.length).toBe(1);
     const saBrevoMail = brevoPayloads[0];
     expect(saBrevoMail.sender.name).toBe('Naadferry Music Distribution');
-    expect(saBrevoMail.sender.email).toBe('no-reply@rudraatmaa.online');
+    expect(saBrevoMail.sender.email).toBe('no-reply@naadferry.online');
     expect(saBrevoMail.replyTo.email).toBe('rudraatmaa@gmail.com');
     const saOtpMatch = saBrevoMail.textContent.match(/\b(\d{6})\b/);
     expect(saOtpMatch).not.toBeNull();
@@ -2439,10 +2439,10 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     expect(brevoPayloads.length).toBe(2);
     const mail = brevoPayloads[1];
     expect(mail.sender.name).toBe('Naadferry Music Distribution');
-    expect(mail.sender.email).toBe('no-reply@rudraatmaa.online');
+    expect(mail.sender.email).toBe('no-reply@naadferry.online');
     expect(mail.replyTo.email).toBe('rudraatmaa@gmail.com');
     expect(mail.subject).toBe('Your Naadferry Music Distribution Verification Code');
-    expect(mail.htmlContent).toContain('https://rudraatmaa.online/logo.png');
+    expect(mail.htmlContent).toContain('https://naadferry.online/logo.png');
     expect(mail.htmlContent).toContain('alt="Naadferry Music Distribution Logo"');
     expect(mail.htmlContent).toContain('align="center"');
     expect(mail.htmlContent).toContain('Welcome to Naadferry Music Distribution!');
@@ -2510,10 +2510,10 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     );
     expect(previewRes.status).toBe(200);
     const previewJson = (await previewRes.json()) as any;
-    expect(previewJson.senderEmail).toBe('no-reply@rudraatmaa.online');
+    expect(previewJson.senderEmail).toBe('no-reply@naadferry.online');
     expect(previewJson.replyTo).toBe('rudraatmaa@gmail.com');
     expect(previewJson.htmlBody).toContain('739104');
-    expect(previewJson.htmlBody).toContain('https://rudraatmaa.online/logo.png');
+    expect(previewJson.htmlBody).toContain('https://naadferry.online/logo.png');
   });
 
   it('enforces 4-part anti-escalation gates on gated Super Admin signup and prevents Artist role escalation', async () => {

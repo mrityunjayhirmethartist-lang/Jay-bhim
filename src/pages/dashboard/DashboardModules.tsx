@@ -2951,7 +2951,7 @@ export const SmartLinksPage: React.FC = () => {
               <span>Smart Link Domain</span>
               <Link2 className="w-4 h-4 text-cyan-400" />
             </div>
-            <div className="text-xs font-mono font-bold text-cyan-300 truncate">rudraatmaa.online/link</div>
+            <div className="text-xs font-mono font-bold text-cyan-300 truncate">naadferry.online/link</div>
             <div className="text-[11px] text-emerald-400 mt-1">SSL Encrypted & Ultra Fast</div>
           </div>
         </div>
@@ -3078,7 +3078,7 @@ export const SmartLinksPage: React.FC = () => {
                         </div>
                         <div className="text-[10px] text-slate-500 font-mono flex items-center gap-1">
                           <LinkIcon className="w-3 h-3 text-slate-400" />
-                          <span>Link: https://rudraatmaa.online/link/{slug || 'your-slug'}</span>
+                          <span>Link: https://naadferry.online/link/{slug || 'your-slug'}</span>
                         </div>
                       </div>
 
@@ -3536,7 +3536,7 @@ export const SmartLinksPage: React.FC = () => {
                       {/* Public URL Box */}
                       <div className="mt-4 p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2 font-mono text-xs">
                         <div className="truncate text-cyan-300">
-                          https://rudraatmaa.online/link/<span className="font-bold text-white">{sml.slug}</span>
+                          https://naadferry.online/link/<span className="font-bold text-white">{sml.slug}</span>
                         </div>
                         <button
                           onClick={() => handleCopyLink(sml.slug, sml.id)}

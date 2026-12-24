@@ -1,14 +1,14 @@
 import { SqlDriver, WorkerEnv } from '../types';
 import { dbQueueEmailJob } from '../db/neon';
 
-export const OFFICIAL_DOMAIN = 'rudraatmaa.online';
+export const OFFICIAL_DOMAIN = 'naadferry.online';
 export const OFFICIAL_SENDER_NAME = 'Naadferry Music Distribution';
 export const OFFICIAL_COMPANY_EMAIL = 'rudraatmaa@gmail.com';
 export const OFFICIAL_SUPPORT_EMAIL = 'rudraatmaa@gmail.com';
-export const OFFICIAL_SENDER_EMAIL = 'no-reply@rudraatmaa.online';
+export const OFFICIAL_SENDER_EMAIL = 'no-reply@naadferry.online';
 export const OTP_EMAIL_SUBJECT = 'Your Naadferry Music Distribution Verification Code';
 export const OTP_EXPIRY_MINUTES = 10;
-export const OFFICIAL_LOGO_URL = 'https://rudraatmaa.online/logo.png';
+export const OFFICIAL_LOGO_URL = 'https://naadferry.online/logo.png';
 
 const DEFAULT_APPS_SCRIPT_TIMEOUT_MS = 15_000;
 
@@ -181,8 +181,8 @@ function escapeHtml(value: string): string {
 }
 
 function resolveOfficialWebsiteUrl(env: WorkerEnv): string {
-  const url = (env.FRONTEND_URL || env.APP_URL || 'https://rudraatmaa.online').trim().replace(/\/+$/, '');
-  return url || 'https://rudraatmaa.online';
+  const url = (env.FRONTEND_URL || env.APP_URL || 'https://naadferry.online').trim().replace(/\/+$/, '');
+  return url || 'https://naadferry.online';
 }
 
 export function buildOtpEmailTemplate(params: {
@@ -194,7 +194,7 @@ export function buildOtpEmailTemplate(params: {
   const rawOtp = String(params.otp || '').trim();
   const cleanOtp = escapeHtml(rawOtp);
   const expiryMinutes = params.expiryMinutes ?? OTP_EXPIRY_MINUTES;
-  const websiteUrl = params.websiteUrl || 'https://rudraatmaa.online';
+  const websiteUrl = params.websiteUrl || 'https://naadferry.online';
 
   const htmlBody = `<!doctype html>
 <html lang="en">
@@ -684,7 +684,7 @@ export function buildPromotionalEmailTemplate(params: {
   unsubscribeUrl?: string;
   websiteUrl?: string;
 }): { subject: string; htmlBody: string; textBody: string } {
-  const websiteUrl = params.websiteUrl || 'https://rudraatmaa.online';
+  const websiteUrl = params.websiteUrl || 'https://naadferry.online';
   const safeSubject = escapeHtml(params.subject.trim() || 'Naadferry Music Distribution Update');
   const safeHeadline = escapeHtml(params.headline.trim() || params.subject.trim());
   const safeCategory = escapeHtml((params.categoryLabel || 'ANNOUNCEMENT & OFFERS').trim().toUpperCase());
