@@ -36,7 +36,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
   return (
     <div className={`inline-flex items-center gap-3 ${className}`}>
       {/* Icon squircle emblem */}
-      <div className={`relative ${iconSizes[size]} shrink-0 rounded-xl overflow-hidden bg-[#0b1224] border border-blue-500/40 shadow-md group-hover:border-sky-400/70 transition-all flex items-center justify-center`}>
+      <div className={`relative ${iconSizes[size]} shrink-0 rounded-xl overflow-hidden bg-[#0b0e14] border border-slate-700/50 shadow-md group-hover:border-sky-400/60 transition-all flex items-center justify-center`}>
         {!imgError ? (
           <img
             src="/icon-192.png"
@@ -44,7 +44,7 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
             width={64}
             height={64}
             decoding="async"
-            className="w-full h-full object-contain"
+            className="w-full h-full object-cover"
             onError={() => setImgError(true)}
           />
         ) : (

@@ -247,8 +247,8 @@ export function buildOtpEmailTemplate(params: {
             <td align="center" style="padding:28px 32px 22px 32px;border-bottom:1px solid #262115;text-align:center;background-color:#0a0a0e;">
               <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:0 auto 14px auto;">
                 <tr>
-                  <td align="center" style="padding:6px;background-color:#ffffff;border-radius:14px;border:2px solid #d4af37;">
-                    <img src="${OFFICIAL_LOGO_URL}" alt="Naadferry Music Distribution Logo" width="64" height="64" border="0" style="display:block;width:64px;height:64px;border:0;outline:none;text-decoration:none;border-radius:10px;" />
+                  <td align="center" style="padding:2px;background-color:#0b0f19;border-radius:14px;border:1px solid #8a6d1f;">
+                    <img src="${OFFICIAL_LOGO_URL}" alt="Naadferry Music Distribution Logo" width="64" height="64" border="0" style="display:block;width:64px;height:64px;border:0;outline:none;text-decoration:none;border-radius:12px;" />
                   </td>
                 </tr>
               </table>

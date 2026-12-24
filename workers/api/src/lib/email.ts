@@ -208,10 +208,10 @@ export function buildOtpEmailTemplate(params: {
           <table role="presentation" align="center" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;">
             <tr>
               <td align="center" style="padding-bottom:12px;">
-                <table role="presentation" align="center" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;background-color:#ffffff;border:2px solid #d4af37;border-radius:14px;">
+                <table role="presentation" align="center" cellspacing="0" cellpadding="0" border="0" style="margin:0 auto;background-color:#0b0f19;border:1px solid #8a6d1f;border-radius:14px;">
                   <tr>
-                    <td align="center" valign="middle" style="padding:6px;">
-                      <img src="${OFFICIAL_LOGO_URL}" alt="Naadferry Music Distribution Logo" width="64" height="64" border="0" style="display:block;margin:0 auto;width:64px;height:64px;max-width:64px;border:0;outline:none;text-decoration:none;border-radius:10px;" />
+                    <td align="center" valign="middle" style="padding:2px;">
+                      <img src="${OFFICIAL_LOGO_URL}" alt="Naadferry Music Distribution Logo" width="64" height="64" border="0" style="display:block;margin:0 auto;width:64px;height:64px;max-width:64px;border:0;outline:none;text-decoration:none;border-radius:12px;" />
                     </td>
                   </tr>
                 </table>
@@ -498,7 +498,7 @@ export async function sendArtistNotificationEmail(
 
   const safeTitle = escapeHtml(params.title);
   const safeBody = escapeHtml(params.body).replace(/\r?\n/g, '<br />');
-  const htmlBody = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /></head><body style="margin:0;padding:24px;background:#07070a;color:#f8fafc;font-family:sans-serif;"><div style="max-width:580px;margin:0 auto;background:#0d0d12;border:1px solid #8a6d1f;border-radius:14px;padding:24px;"><div style="text-align:center;margin-bottom:14px;"><img src="${OFFICIAL_LOGO_URL}" alt="Naadferry Music Distribution Logo" width="48" height="48" border="0" style="display:inline-block;width:48px;height:48px;background:#ffffff;padding:4px;border-radius:10px;border:1px solid #d4af37;" /></div><div style="color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-align:center;">Naadferry Music Distribution</div><h1 style="color:#fff;font-size:20px;">${safeTitle}</h1><div style="font-size:14px;line-height:1.6;color:#e2e8f0;">${safeBody}</div><hr style="border:none;border-top:1px solid #262115;margin:20px 0;" /><div style="font-size:12px;color:#94a3b8;">${escapeHtml(websiteUrl)} | ${OFFICIAL_SUPPORT_EMAIL}</div></div></body></html>`;
+  const htmlBody = `<!doctype html><html lang="en"><head><meta charset="UTF-8" /></head><body style="margin:0;padding:24px;background:#07070a;color:#f8fafc;font-family:sans-serif;"><div style="max-width:580px;margin:0 auto;background:#0d0d12;border:1px solid #8a6d1f;border-radius:14px;padding:24px;"><div style="text-align:center;margin-bottom:14px;"><img src="${OFFICIAL_LOGO_URL}" alt="Naadferry Music Distribution Logo" width="48" height="48" border="0" style="display:inline-block;width:48px;height:48px;background:#0b0f19;padding:2px;border-radius:12px;border:1px solid #8a6d1f;" /></div><div style="color:#facc15;font-size:11px;font-weight:700;letter-spacing:2px;text-align:center;">Naadferry Music Distribution</div><h1 style="color:#fff;font-size:20px;">${safeTitle}</h1><div style="font-size:14px;line-height:1.6;color:#e2e8f0;">${safeBody}</div><hr style="border:none;border-top:1px solid #262115;margin:20px 0;" /><div style="font-size:12px;color:#94a3b8;">${escapeHtml(websiteUrl)} | ${OFFICIAL_SUPPORT_EMAIL}</div></div></body></html>`;
   const textBody = `${params.title}\n\n${params.body}\n\nNaadferry Music Distribution\nWebsite: ${websiteUrl}\nSupport: ${OFFICIAL_SUPPORT_EMAIL}`;
 
   if (brevoApiKey) {
