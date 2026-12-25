@@ -168,8 +168,13 @@ export const PublicFooter: React.FC = () => {
                 </a>
               </li>
               <li>
-                <a href="/distribution-agreement" onClick={(e) => { e.preventDefault(); navigate('/distribution-agreement'); }} className="hover:text-white transition-colors text-left inline-block">
+                <a href="/music-distribution-agreement" onClick={(e) => { e.preventDefault(); navigate('/music-distribution-agreement'); }} className="hover:text-white transition-colors text-left inline-block">
                   Music Distribution Agreement
+                </a>
+              </li>
+              <li>
+                <a href="/distribution-agreement" onClick={(e) => { e.preventDefault(); navigate('/distribution-agreement'); }} className="hover:text-white transition-colors text-left inline-block">
+                  Distribution Summary
                 </a>
               </li>
             </ul>

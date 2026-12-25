@@ -470,6 +470,26 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
         },
       };
     }
+    case '/music-distribution-agreement': {
+      const title = 'Music Distribution Agreement | Naadferry';
+      const description =
+        'Read the Naadferry Music Distribution Agreement, including distribution rights, artist responsibilities, royalties, payments, release policies and legal terms.';
+      return {
+        title,
+        description,
+        canonicalPath: '/music-distribution-agreement',
+        structuredData: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            buildWebPageSchema({ path: '/music-distribution-agreement', title, description }),
+            buildBreadcrumbSchema([
+              { name: 'Home', path: '/' },
+              { name: 'Music Distribution Agreement', path: '/music-distribution-agreement' },
+            ]),
+          ],
+        },
+      };
+    }
     case '/':
     default: {
       const title = 'Naadferry Music Distribution – Digital Music Distribution';

@@ -11,6 +11,7 @@ import { AboutPage } from './pages/AboutPage';
 import { ContactPage } from './pages/ContactPage';
 import { LegalPage } from './pages/LegalPage';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
+import { MusicDistributionAgreementPage } from './pages/MusicDistributionAgreementPage';
 import { LoginPage } from './pages/LoginPage';
 import { SignUpPage } from './pages/SignUpPage';
 import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
@@ -191,6 +192,11 @@ const RouteRenderer: React.FC = () => {
   if (path === '/signup') return <SignUpPage />;
   if (path === '/verify-otp') return <VerifyOtpPage />;
   if (path === '/forgot-password') return <ForgotPasswordPage />;
+
+  // Dedicated Public Music Distribution Agreement Webpage (no login required, no acceptance form)
+  if (path === '/music-distribution-agreement' || path === '/music-distribution-agreement/') {
+    return <MusicDistributionAgreementPage />;
+  }
 
   // Standalone Privacy Policy Route (zero site chrome)
   if (path === '/privacy-policy' || path === '/privacy') {
