@@ -1132,7 +1132,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
       FRONTEND_URL: 'https://naadferry.online',
       ADMIN_LOGIN_URL: 'https://admin.naadferry.online',
       ALLOWED_ORIGINS: 'https://custom-admin-portal.example',
-      API_BASE_URL: 'https://api.rudraatmaa.online',
+      API_BASE_URL: 'https://api.naadferry.online',
       DATABASE_URL: 'postgres://user:pass@ep-test.neon.tech/neondb?sslmode=require',
       GOOGLE_SCRIPT_URL: 'https://script.google.com/macros/stub/exec',
       GOOGLE_SCRIPT_SECRET: 'test-script-secret',
@@ -1159,7 +1159,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     const headers = new Headers(init.headers || {});
     if (!headers.has('Origin')) headers.set('Origin', 'https://naadferry.online');
     if (!headers.has('x-forwarded-for')) headers.set('x-forwarded-for', '203.0.113.10');
-    return app.fetch(new Request(`https://api.rudraatmaa.online${path}`, { ...init, headers }), customEnv);
+    return app.fetch(new Request(`https://api.naadferry.online${path}`, { ...init, headers }), customEnv);
   }
 
   async function registerAndVerifyArtist(email = 'artist1@example.com', password = 'Password123') {

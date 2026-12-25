@@ -37,11 +37,11 @@ function isAllowedHostHeader(hostHeader: string): boolean {
   if (
     hostname === 'localhost' ||
     hostname === '127.0.0.1' ||
-    hostname === 'rudraatma-music-w7ql.onrender.com' ||
-    /^rudraatma[^.]*\.(onrender\.com|netlify\.app)$/i.test(hostname) ||
-    /^ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(hostname) ||
-    hostname === 'rudraatmamusic.com' ||
-    hostname === 'www.rudraatmamusic.com'
+    hostname === 'api.naadferry.online' ||
+    hostname === 'naadferry.online' ||
+    hostname === 'www.naadferry.online' ||
+    hostname === 'admin.naadferry.online' ||
+    /^ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(hostname)
   ) {
     return true;
   }
@@ -71,9 +71,8 @@ export function resolveYoutubeRedirectUri(req: express.Request): string {
   }
 
   const envOrigin = (
-    process.env.RENDER_EXTERNAL_URL ||
     process.env.APP_URL ||
-    'https://rudraatma-music.onrender.com'
+    'https://api.naadferry.online'
   )
     .trim()
     .replace(/\/+$/, '');

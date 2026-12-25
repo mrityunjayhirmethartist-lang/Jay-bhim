@@ -48,7 +48,8 @@ import {
   ExternalLink,
   ChevronUp,
   ChevronDown,
-  Radio
+  Radio,
+  Download
 } from 'lucide-react';
 
 const GENRE_SUBGENRES: Record<string, string[]> = {
@@ -689,8 +690,91 @@ export const ReleasesPage: React.FC = () => {
     try {
       const inspection = await inspectAudioFile(file);
 
+      // For large masters (> 20MB), attempt opaque chunked streaming upload first (falls back transparently)
+      if (file.size > 20 * 1024 * 1024) {
+        try {
+          const initRes = await fetch(apiUrl('/api/dashboard/upload/audio/init'), {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify({
+              fileName: file.name,
+              mimeType: file.type || 'audio/wav',
+              sizeBytes: file.size,
+              releaseId: draftId || undefined
+            })
+          });
+          const initData = await initRes.json().catch(() => ({}));
+          if (initRes.ok && initData.success && initData.uploadSessionId && !initData.useStandardUpload) {
+            const chunkSize = Number(initData.chunkSize) || 8 * 1024 * 1024;
+            let offset = 0;
+            while (offset < file.size) {
+              const end = Math.min(offset + chunkSize, file.size);
+              const chunk = file.slice(offset, end);
+              const chunkRes = await fetch(apiUrl(`/api/dashboard/upload/audio/chunk/${initData.uploadSessionId}`), {
+                method: 'PUT',
+                headers: {
+                  'Content-Type': file.type || 'audio/wav',
+                  'Content-Range': `bytes ${offset}-${end - 1}/${file.size}`,
+                  ...(token ? { Authorization: `Bearer ${token}` } : {})
+                },
+                body: chunk
+              });
+              if (!chunkRes.ok) {
+                throw new Error('Chunked upload interrupted. Please try again.');
+              }
+              offset = end;
+              const pct = Math.min(95, Math.round((offset / file.size) * 95));
+              setTracks(prev => prev.map((t, i) => (i === trackIndex ? { ...t, uploadProgress: pct } : t)));
+            }
+            const doneRes = await fetch(apiUrl(`/api/dashboard/upload/audio/complete/${initData.uploadSessionId}`), {
+              method: 'POST',
+              headers: token ? { Authorization: `Bearer ${token}` } : {}
+            });
+            const doneData = await doneRes.json().catch(() => ({}));
+            if (!doneRes.ok || !doneData.fileUrl) {
+              throw new Error(doneData.error || 'Upload verification failed.');
+            }
+            setTracks(prev =>
+              prev.map((t, i) =>
+                i === trackIndex
+                  ? {
+                      ...t,
+                      uploading: false,
+                      uploadProgress: 100,
+                      audioFileName: doneData.fileName || file.name,
+                      audioFileUrl: doneData.fileUrl,
+                      audioFileSize: doneData.size || file.size,
+                      duration: inspection.durationFormatted,
+                      title: t.title.trim() ? t.title : file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' '),
+                      inspection,
+                      audioQuality: {
+                        format: inspection.format,
+                        sampleRate: inspection.sampleRate,
+                        bitDepth: inspection.bitDepth,
+                        channels: inspection.channels,
+                        duration: inspection.durationSeconds,
+                        bitrate: inspection.bitrateKbps,
+                        cbrVbr: inspection.encodingType,
+                        isCompliant: inspection.isCompliant,
+                        issues: inspection.warnings
+                      }
+                    }
+                  : t
+              )
+            );
+            return;
+          }
+        } catch {
+          // Fall back silently to standard upload handler below
+        }
+      }
+
       const formData = new FormData();
       formData.append('audioFile', file);
+      if (draftId) formData.append('releaseId', draftId);
 
       const xhr = new XMLHttpRequest();
       xhr.open('POST', apiUrl('/api/dashboard/upload/audio'), true);
@@ -2590,7 +2674,38 @@ export const ReleasesPage: React.FC = () => {
                       <span className="font-mono text-slate-400 tabular-nums">ISRC: {t.isrc || 'Pending'}</span>
                     </div>
                     {t.audioFileUrl && (
-                      <audio controls preload="metadata" src={apiUrl(t.audioFileUrl)} className="w-full h-9" />
+                      <div className="space-y-2">
+                        <audio controls preload="metadata" src={apiUrl(t.audioFileUrl)} className="w-full h-9" />
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await fetch(
+                                  apiUrl(`/api/dashboard/releases/${rel.id}/tracks/${t.trackNumber || i + 1}/download`),
+                                  { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+                                );
+                                if (!res.ok) return;
+                                const blob = await res.blob();
+                                const url = URL.createObjectURL(blob);
+                                const a = document.createElement('a');
+                                a.href = url;
+                                a.download = t.audioFileName || `${t.title || 'master'}.wav`;
+                                document.body.appendChild(a);
+                                a.click();
+                                a.remove();
+                                URL.revokeObjectURL(url);
+                              } catch {
+                                // Silent graceful failure
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-medium text-slate-200 transition-colors"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Download Master
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
                 ))}

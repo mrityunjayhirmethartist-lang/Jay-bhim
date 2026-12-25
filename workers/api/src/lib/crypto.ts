@@ -235,3 +235,46 @@ export function base64DecodeToBytes(base64: string): Uint8Array {
 export function base64EncodeText(text: string): string {
   return base64EncodeBytes(encoder.encode(text));
 }
+
+const decoder = new TextDecoder();
+
+async function deriveAes256GcmKey(secretMaterial: string): Promise<CryptoKey> {
+  const clean = secretMaterial.trim();
+  if (!clean) {
+    throw new Error('Token encryption key is not configured.');
+  }
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(clean));
+  return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+}
+
+/**
+ * Encrypts sensitive backend tokens (e.g., OAuth refresh tokens) with AES-256-GCM.
+ * Format: v1:<ivHex>:<cipherAndTagHex>
+ */
+export async function encryptSecret(plaintext: string, secretMaterial: string): Promise<string> {
+  const key = await deriveAes256GcmKey(secretMaterial);
+  const iv = randomBytes(12);
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: new Uint8Array(iv) },
+    key,
+    encoder.encode(plaintext)
+  );
+  return `v1:${toHex(iv)}:${toHex(new Uint8Array(ciphertext))}`;
+}
+
+export async function decryptSecret(encoded: string, secretMaterial: string): Promise<string> {
+  const parts = encoded.split(':');
+  if (parts.length !== 3 || parts[0] !== 'v1' || !parts[1] || !parts[2]) {
+    throw new Error('Encrypted token format is invalid.');
+  }
+  const key = await deriveAes256GcmKey(secretMaterial);
+  const iv = fromHex(parts[1]);
+  const ciphertext = fromHex(parts[2]);
+  const plainBuf = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: new Uint8Array(iv) },
+    key,
+    new Uint8Array(ciphertext)
+  );
+  return decoder.decode(plainBuf);
+}
+

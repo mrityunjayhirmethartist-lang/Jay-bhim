@@ -10,6 +10,7 @@ import { dashboardRoutes } from './routes/dashboard';
 import { integrationRoutes } from './routes/integrations';
 import { documentRoutes } from './routes/documents';
 import { agreementRoutes } from './routes/agreements';
+import { archiveRoutes } from './routes/archive';
 import { adminRoutes } from './routes/admin';
 import { aiRoutes } from './routes/ai';
 import { superAdminRoutes } from './routes/superAdmin';
@@ -113,6 +114,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
   app.route('/', integrationRoutes);
   app.route('/', documentRoutes);
   app.route('/', agreementRoutes);
+  app.route('/', archiveRoutes);
   app.route('/', adminRoutes);
   app.route('/', aiRoutes);
   app.route('/', superAdminRoutes);

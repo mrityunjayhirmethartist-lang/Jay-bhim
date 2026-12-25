@@ -1,26 +1,38 @@
 // Centralized API Base URL helper for separated Cloudflare Workers architecture:
 // - Frontend Worker (rudraatma-music): https://naadferry.online
-// - Backend API Worker (rudraatma-api-v2): https://api.rudraatmaa.online
-// Production builds use PRODUCTION_API_URL directly without relying on Cloudflare environment variables.
+// - Backend API Worker (rudraatma-api-v2): https://api.naadferry.online
+// Production builds use VITE_API_BASE_URL (when set to a valid current origin) or default to PRODUCTION_API_URL.
 // Local dev and AI Studio preview keep relative /api/* paths.
 
-export const PRODUCTION_API_URL = 'https://api.rudraatmaa.online';
+export const PRODUCTION_API_URL = 'https://api.naadferry.online';
+
+function readConfiguredApiBaseUrl(): string {
+  const raw = String(import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (!raw || /^https?:\/\/api\.rudraatmaa\.online$/i.test(raw)) {
+    return '';
+  }
+  return raw;
+}
 
 function resolveApiBaseUrl(): string {
-  if (import.meta.env.PROD) {
-    if (typeof window !== 'undefined') {
-      const host = window.location.hostname.toLowerCase();
-      const isLocalOrPreview =
-        host === 'localhost' ||
-        host === '127.0.0.1' ||
-        host.endsWith('.run.app');
-      if (isLocalOrPreview) {
-        return '';
-      }
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    const isLocalOrPreview =
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.endsWith('.run.app');
+    if (isLocalOrPreview) {
+      return '';
     }
-    return PRODUCTION_API_URL;
+    const isProductionDomain =
+      host === 'naadferry.online' ||
+      host.endsWith('.naadferry.online');
+    if (import.meta.env.PROD || isProductionDomain) {
+      return readConfiguredApiBaseUrl() || PRODUCTION_API_URL;
+    }
+    return '';
   }
-  return '';
+  return import.meta.env.PROD ? (readConfiguredApiBaseUrl() || PRODUCTION_API_URL) : '';
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();

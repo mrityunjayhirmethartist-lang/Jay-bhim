@@ -6,6 +6,13 @@ import {
   AiReviewResult,
   AiServiceSettings,
   AuditLog,
+  DriveArchiveConnectionRecord,
+  DriveArchiveEntityType,
+  DriveArchiveFileKind,
+  DriveArchiveFileRecord,
+  DriveArchiveFileStatus,
+  DriveArchiveLogRecord,
+  DriveConnectionStatus,
   OAuthStateRecord,
   OtpPurpose,
   OtpRecord,
@@ -2547,4 +2554,341 @@ export async function dbUpdateSignedAgreementReview(
     ]
   );
 }
+
+// ==================== INVISIBLE GOOGLE DRIVE ARCHIVE ====================
+
+function mapDriveConnectionRow(r: any): DriveArchiveConnectionRecord {
+  return {
+    id: String(r.id || 'primary'),
+    status: (r.status || 'disconnected') as DriveConnectionStatus,
+    accessTokenEnc: r.access_token_enc || null,
+    refreshTokenEnc: r.refresh_token_enc || null,
+    tokenType: r.token_type || 'Bearer',
+    scope: r.scope || null,
+    expiryDate: r.expiry_date !== null && r.expiry_date !== undefined ? Number(r.expiry_date) : null,
+    googleAccountEmail: r.google_account_email || null,
+    googleAccountName: r.google_account_name || null,
+    rootFolderId: r.root_folder_id || null,
+    rootFolderName: String(r.root_folder_name || 'Naadferry Artist Archive'),
+    quotaLimitBytes: r.quota_limit_bytes !== null && r.quota_limit_bytes !== undefined ? Number(r.quota_limit_bytes) : null,
+    quotaUsageBytes: r.quota_usage_bytes !== null && r.quota_usage_bytes !== undefined ? Number(r.quota_usage_bytes) : null,
+    quotaUsageDriveBytes: r.quota_usage_drive_bytes !== null && r.quota_usage_drive_bytes !== undefined ? Number(r.quota_usage_drive_bytes) : null,
+    quotaUsageTrashBytes: r.quota_usage_trash_bytes !== null && r.quota_usage_trash_bytes !== undefined ? Number(r.quota_usage_trash_bytes) : null,
+    quotaCheckedAt: r.quota_checked_at ? new Date(r.quota_checked_at).toISOString() : null,
+    lastError: r.last_error || null,
+    connectedBy: r.connected_by || null,
+    connectedAt: r.connected_at ? new Date(r.connected_at).toISOString() : null,
+    updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : new Date().toISOString()
+  };
+}
+
+export async function dbGetDriveArchiveConnection(sql: SqlDriver): Promise<DriveArchiveConnectionRecord | null> {
+  const res = await sql.query(`SELECT * FROM drive_archive_connection WHERE id = 'primary' LIMIT 1`);
+  return res.rows[0] ? mapDriveConnectionRow(res.rows[0]) : null;
+}
+
+export async function dbUpsertDriveArchiveConnection(
+  sql: SqlDriver,
+  conn: Partial<DriveArchiveConnectionRecord> & { status: DriveConnectionStatus; updatedAt?: string }
+): Promise<void> {
+  const nowIso = conn.updatedAt || new Date().toISOString();
+  await sql.query(
+    `INSERT INTO drive_archive_connection (
+       id, status, access_token_enc, refresh_token_enc, token_type, scope, expiry_date,
+       google_account_email, google_account_name, root_folder_id, root_folder_name,
+       quota_limit_bytes, quota_usage_bytes, quota_usage_drive_bytes, quota_usage_trash_bytes,
+       quota_checked_at, last_error, connected_by, connected_at, updated_at
+     ) VALUES (
+       'primary', $1, $2, $3, $4, $5, $6,
+       $7, $8, $9, $10,
+       $11, $12, $13, $14,
+       $15, $16, $17, $18, $19
+     )
+     ON CONFLICT (id) DO UPDATE SET
+       status = EXCLUDED.status,
+       access_token_enc = EXCLUDED.access_token_enc,
+       refresh_token_enc = EXCLUDED.refresh_token_enc,
+       token_type = EXCLUDED.token_type,
+       scope = EXCLUDED.scope,
+       expiry_date = EXCLUDED.expiry_date,
+       google_account_email = EXCLUDED.google_account_email,
+       google_account_name = EXCLUDED.google_account_name,
+       root_folder_id = EXCLUDED.root_folder_id,
+       root_folder_name = EXCLUDED.root_folder_name,
+       quota_limit_bytes = EXCLUDED.quota_limit_bytes,
+       quota_usage_bytes = EXCLUDED.quota_usage_bytes,
+       quota_usage_drive_bytes = EXCLUDED.quota_usage_drive_bytes,
+       quota_usage_trash_bytes = EXCLUDED.quota_usage_trash_bytes,
+       quota_checked_at = EXCLUDED.quota_checked_at,
+       last_error = EXCLUDED.last_error,
+       connected_by = EXCLUDED.connected_by,
+       connected_at = EXCLUDED.connected_at,
+       updated_at = EXCLUDED.updated_at`,
+    [
+      conn.status,
+      conn.accessTokenEnc ?? null,
+      conn.refreshTokenEnc ?? null,
+      conn.tokenType || 'Bearer',
+      conn.scope ?? null,
+      conn.expiryDate ?? null,
+      conn.googleAccountEmail ?? null,
+      conn.googleAccountName ?? null,
+      conn.rootFolderId ?? null,
+      conn.rootFolderName || 'Naadferry Artist Archive',
+      conn.quotaLimitBytes ?? null,
+      conn.quotaUsageBytes ?? null,
+      conn.quotaUsageDriveBytes ?? null,
+      conn.quotaUsageTrashBytes ?? null,
+      conn.quotaCheckedAt ?? null,
+      conn.lastError ?? null,
+      conn.connectedBy ?? null,
+      conn.connectedAt ?? null,
+      nowIso
+    ]
+  );
+}
+
+export async function dbGetDriveFolderByPath(sql: SqlDriver, folderPath: string): Promise<{ driveFolderId: string; parentFolderId?: string | null } | null> {
+  const res = await sql.query(
+    `SELECT drive_folder_id, parent_folder_id FROM drive_archive_folders WHERE folder_path = $1 LIMIT 1`,
+    [folderPath]
+  );
+  if (!res.rows[0]) return null;
+  return {
+    driveFolderId: String(res.rows[0].drive_folder_id),
+    parentFolderId: res.rows[0].parent_folder_id || null
+  };
+}
+
+export async function dbUpsertDriveFolder(
+  sql: SqlDriver,
+  params: { id: string; folderPath: string; driveFolderId: string; parentFolderId?: string | null; folderName: string }
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  await sql.query(
+    `INSERT INTO drive_archive_folders (id, folder_path, drive_folder_id, parent_folder_id, folder_name, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $6)
+     ON CONFLICT (folder_path) DO UPDATE SET
+       drive_folder_id = EXCLUDED.drive_folder_id,
+       parent_folder_id = EXCLUDED.parent_folder_id,
+       folder_name = EXCLUDED.folder_name,
+       updated_at = EXCLUDED.updated_at`,
+    [params.id, params.folderPath, params.driveFolderId, params.parentFolderId || null, params.folderName, nowIso]
+  );
+}
+
+function mapDriveArchiveFileRow(r: any): DriveArchiveFileRecord {
+  return {
+    id: String(r.id),
+    ownerUserId: String(r.owner_user_id),
+    entityType: (r.entity_type || 'artist') as DriveArchiveEntityType,
+    entityId: String(r.entity_id),
+    releaseId: r.release_id || null,
+    trackNumber: r.track_number !== null && r.track_number !== undefined ? Number(r.track_number) : null,
+    fileKind: r.file_kind as DriveArchiveFileKind,
+    sourceFileId: r.source_file_id || null,
+    originalName: String(r.original_name),
+    mimeType: String(r.mime_type),
+    sizeBytes: Number(r.size_bytes || 0),
+    checksumSha256: r.checksum_sha256 || null,
+    checksumMd5: r.checksum_md5 || null,
+    driveFileId: r.drive_file_id || null,
+    driveFolderId: r.drive_folder_id || null,
+    driveFolderPath: r.drive_folder_path || null,
+    uploadSessionUrlEnc: r.upload_session_url_enc || null,
+    status: (r.status || 'pending') as DriveArchiveFileStatus,
+    verified: Boolean(r.verified),
+    verifiedAt: r.verified_at ? new Date(r.verified_at).toISOString() : null,
+    attempts: Number(r.attempts || 0),
+    lastError: r.last_error || null,
+    duplicateOfId: r.duplicate_of_id || null,
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+    updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : new Date().toISOString()
+  };
+}
+
+export async function dbInsertDriveArchiveFile(sql: SqlDriver, rec: DriveArchiveFileRecord): Promise<void> {
+  await sql.query(
+    `INSERT INTO drive_archive_files (
+       id, owner_user_id, entity_type, entity_id, release_id, track_number, file_kind,
+       source_file_id, original_name, mime_type, size_bytes, checksum_sha256, checksum_md5,
+       drive_file_id, drive_folder_id, drive_folder_path, upload_session_url_enc,
+       status, verified, verified_at, attempts, last_error, duplicate_of_id, created_at, updated_at
+     ) VALUES (
+       $1,$2,$3,$4,$5,$6,$7,
+       $8,$9,$10,$11,$12,$13,
+       $14,$15,$16,$17,
+       $18,$19,$20,$21,$22,$23,$24,$25
+     )`,
+    [
+      rec.id,
+      rec.ownerUserId,
+      rec.entityType,
+      rec.entityId,
+      rec.releaseId || null,
+      rec.trackNumber ?? null,
+      rec.fileKind,
+      rec.sourceFileId || null,
+      rec.originalName,
+      rec.mimeType,
+      rec.sizeBytes,
+      rec.checksumSha256 || null,
+      rec.checksumMd5 || null,
+      rec.driveFileId || null,
+      rec.driveFolderId || null,
+      rec.driveFolderPath || null,
+      rec.uploadSessionUrlEnc || null,
+      rec.status,
+      rec.verified,
+      rec.verifiedAt || null,
+      rec.attempts,
+      rec.lastError || null,
+      rec.duplicateOfId || null,
+      rec.createdAt,
+      rec.updatedAt
+    ]
+  );
+}
+
+export async function dbUpdateDriveArchiveFile(
+  sql: SqlDriver,
+  id: string,
+  patch: Partial<{
+    entityType: DriveArchiveEntityType;
+    entityId: string;
+    releaseId: string | null;
+    trackNumber: number | null;
+    sizeBytes: number;
+    checksumSha256: string | null;
+    checksumMd5: string | null;
+    driveFileId: string | null;
+    driveFolderId: string | null;
+    driveFolderPath: string | null;
+    uploadSessionUrlEnc: string | null;
+    status: DriveArchiveFileStatus;
+    verified: boolean;
+    verifiedAt: string | null;
+    attempts: number;
+    lastError: string | null;
+    duplicateOfId: string | null;
+  }>
+): Promise<void> {
+  const existing = await dbGetDriveArchiveFileById(sql, id);
+  if (!existing) return;
+  const nowIso = new Date().toISOString();
+  await sql.query(
+    `UPDATE drive_archive_files SET
+       entity_type = $2,
+       entity_id = $3,
+       release_id = $4,
+       track_number = $5,
+       size_bytes = $6,
+       checksum_sha256 = $7,
+       checksum_md5 = $8,
+       drive_file_id = $9,
+       drive_folder_id = $10,
+       drive_folder_path = $11,
+       upload_session_url_enc = $12,
+       status = $13,
+       verified = $14,
+       verified_at = $15,
+       attempts = $16,
+       last_error = $17,
+       duplicate_of_id = $18,
+       updated_at = $19
+     WHERE id = $1`,
+    [
+      id,
+      patch.entityType ?? existing.entityType,
+      patch.entityId ?? existing.entityId,
+      patch.releaseId !== undefined ? patch.releaseId : existing.releaseId ?? null,
+      patch.trackNumber !== undefined ? patch.trackNumber : existing.trackNumber ?? null,
+      patch.sizeBytes !== undefined ? patch.sizeBytes : existing.sizeBytes,
+      patch.checksumSha256 !== undefined ? patch.checksumSha256 : existing.checksumSha256 ?? null,
+      patch.checksumMd5 !== undefined ? patch.checksumMd5 : existing.checksumMd5 ?? null,
+      patch.driveFileId !== undefined ? patch.driveFileId : existing.driveFileId ?? null,
+      patch.driveFolderId !== undefined ? patch.driveFolderId : existing.driveFolderId ?? null,
+      patch.driveFolderPath !== undefined ? patch.driveFolderPath : existing.driveFolderPath ?? null,
+      patch.uploadSessionUrlEnc !== undefined ? patch.uploadSessionUrlEnc : existing.uploadSessionUrlEnc ?? null,
+      patch.status ?? existing.status,
+      patch.verified !== undefined ? patch.verified : existing.verified,
+      patch.verifiedAt !== undefined ? patch.verifiedAt : existing.verifiedAt ?? null,
+      patch.attempts !== undefined ? patch.attempts : existing.attempts,
+      patch.lastError !== undefined ? patch.lastError : existing.lastError ?? null,
+      patch.duplicateOfId !== undefined ? patch.duplicateOfId : existing.duplicateOfId ?? null,
+      nowIso
+    ]
+  );
+}
+
+export async function dbGetDriveArchiveFileById(sql: SqlDriver, id: string): Promise<DriveArchiveFileRecord | null> {
+  const res = await sql.query(`SELECT * FROM drive_archive_files WHERE id = $1 LIMIT 1`, [id]);
+  return res.rows[0] ? mapDriveArchiveFileRow(res.rows[0]) : null;
+}
+
+export async function dbGetDriveArchiveFileBySourceId(sql: SqlDriver, sourceFileId: string): Promise<DriveArchiveFileRecord | null> {
+  const res = await sql.query(
+    `SELECT * FROM drive_archive_files WHERE source_file_id = $1 ORDER BY created_at DESC LIMIT 1`,
+    [sourceFileId]
+  );
+  return res.rows[0] ? mapDriveArchiveFileRow(res.rows[0]) : null;
+}
+
+export async function dbFindDuplicateVerifiedArchive(
+  sql: SqlDriver,
+  ownerUserId: string,
+  checksumSha256: string,
+  fileKind: DriveArchiveFileKind
+): Promise<DriveArchiveFileRecord | null> {
+  if (!checksumSha256) return null;
+  const res = await sql.query(
+    `SELECT * FROM drive_archive_files
+     WHERE owner_user_id = $1 AND checksum_sha256 = $2 AND file_kind = $3 AND verified = true AND status = 'archived'
+     ORDER BY created_at ASC LIMIT 1`,
+    [ownerUserId, checksumSha256, fileKind]
+  );
+  return res.rows[0] ? mapDriveArchiveFileRow(res.rows[0]) : null;
+}
+
+export async function dbListDriveArchiveFiles(sql: SqlDriver): Promise<DriveArchiveFileRecord[]> {
+  const res = await sql.query(`SELECT * FROM drive_archive_files ORDER BY created_at DESC`);
+  return res.rows.map(mapDriveArchiveFileRow);
+}
+
+export async function dbInsertDriveArchiveLog(sql: SqlDriver, log: DriveArchiveLogRecord): Promise<void> {
+  await sql.query(
+    `INSERT INTO drive_archive_logs (id, archive_file_id, actor_user_id, actor_email, actor_role, action, status, details, metadata, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10)`,
+    [
+      log.id,
+      log.archiveFileId || null,
+      log.actorUserId || null,
+      log.actorEmail || null,
+      log.actorRole,
+      log.action,
+      log.status || 'ok',
+      log.details,
+      JSON.stringify(log.metadata || {}),
+      log.createdAt || new Date().toISOString()
+    ]
+  );
+}
+
+export async function dbListDriveArchiveLogs(sql: SqlDriver, limit = 150): Promise<DriveArchiveLogRecord[]> {
+  const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+  const res = await sql.query(`SELECT * FROM drive_archive_logs ORDER BY created_at DESC LIMIT $1`, [safeLimit]);
+  return res.rows.map((r: any) => ({
+    id: String(r.id),
+    archiveFileId: r.archive_file_id || null,
+    actorUserId: r.actor_user_id || null,
+    actorEmail: r.actor_email || null,
+    actorRole: String(r.actor_role),
+    action: String(r.action),
+    status: String(r.status || 'ok'),
+    details: String(r.details),
+    metadata: r.metadata && typeof r.metadata === 'object' ? r.metadata : {},
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString()
+  }));
+}
+
 

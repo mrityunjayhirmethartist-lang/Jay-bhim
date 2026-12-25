@@ -9,6 +9,7 @@ export type AdminTab =
   | 'distribution'
   | 'documents'
   | 'agreements'
+  | 'archive'
   | 'support'
   | 'website'
   | 'security'
@@ -158,6 +159,17 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
     submenus: [
       { id: 'signed-agreements', label: 'Signed Agreements Queue' },
       { id: 'agreement-templates', label: 'Artist & Label Templates' }
+    ]
+  },
+  {
+    id: 'archive',
+    label: 'Storage Archive',
+    shortLabel: 'Archive',
+    submenus: [
+      { id: 'archive-overview', label: 'Connection & Capacity' },
+      { id: 'archive-files', label: 'Archived Files' },
+      { id: 'archive-failed', label: 'Failed & Pending' },
+      { id: 'archive-logs', label: 'Archive & Download Logs' }
     ]
   },
   {

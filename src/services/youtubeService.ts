@@ -47,7 +47,7 @@ function isTrustedCallbackOrigin(origin: string): boolean {
     }
   }
   return (
-    /^https:\/\/rudraatma[^.]*\.(onrender\.com|netlify\.app)$/i.test(origin) ||
+    /^https:\/\/([a-z0-9-]+\.)?naadferry\.online$/i.test(origin) ||
     /^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(origin) ||
     /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)
   );

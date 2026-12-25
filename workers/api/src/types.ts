@@ -29,6 +29,11 @@ export interface WorkerEnv {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GMAIL_REDIRECT_URI?: string;
+  DRIVE_CLIENT_ID?: string;
+  DRIVE_CLIENT_SECRET?: string;
+  DRIVE_REDIRECT_URI?: string;
+  DRIVE_TOKEN_ENCRYPTION_KEY?: string;
+  DRIVE_ROOT_FOLDER_NAME?: string;
   BREVO_API_KEY?: string;
   GEMINI_API_KEY?: string;
   ACOUSTID_API_KEY?: string;
@@ -757,4 +762,74 @@ export interface PlatformDocumentRecord {
   createdAt: string;
   updatedAt: string;
 }
+
+export type DriveConnectionStatus = 'connected' | 'needs_reconnect' | 'disconnected' | 'error';
+export type DriveArchiveEntityType = 'artist' | 'label';
+export type DriveArchiveFileKind = 'master' | 'artwork' | 'metadata' | 'artist_image';
+export type DriveArchiveFileStatus = 'pending' | 'uploading' | 'verifying' | 'archived' | 'failed';
+
+export interface DriveArchiveConnectionRecord {
+  id: string;
+  status: DriveConnectionStatus;
+  accessTokenEnc?: string | null;
+  refreshTokenEnc?: string | null;
+  tokenType?: string | null;
+  scope?: string | null;
+  expiryDate?: number | null;
+  googleAccountEmail?: string | null;
+  googleAccountName?: string | null;
+  rootFolderId?: string | null;
+  rootFolderName: string;
+  quotaLimitBytes?: number | null;
+  quotaUsageBytes?: number | null;
+  quotaUsageDriveBytes?: number | null;
+  quotaUsageTrashBytes?: number | null;
+  quotaCheckedAt?: string | null;
+  lastError?: string | null;
+  connectedBy?: string | null;
+  connectedAt?: string | null;
+  updatedAt: string;
+}
+
+export interface DriveArchiveFileRecord {
+  id: string;
+  ownerUserId: string;
+  entityType: DriveArchiveEntityType;
+  entityId: string;
+  releaseId?: string | null;
+  trackNumber?: number | null;
+  fileKind: DriveArchiveFileKind;
+  sourceFileId?: string | null;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  checksumSha256?: string | null;
+  checksumMd5?: string | null;
+  driveFileId?: string | null;
+  driveFolderId?: string | null;
+  driveFolderPath?: string | null;
+  uploadSessionUrlEnc?: string | null;
+  status: DriveArchiveFileStatus;
+  verified: boolean;
+  verifiedAt?: string | null;
+  attempts: number;
+  lastError?: string | null;
+  duplicateOfId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DriveArchiveLogRecord {
+  id: string;
+  archiveFileId?: string | null;
+  actorUserId?: string | null;
+  actorEmail?: string | null;
+  actorRole: string;
+  action: string;
+  status: string;
+  details: string;
+  metadata?: Record<string, any>;
+  createdAt: string;
+}
+
 

@@ -37,6 +37,17 @@ import { generateRoyaltyForecast } from '../lib/forecast';
 import { filterMonthlyRoyalties, generateRoyaltyCsv, generateRoyaltyPdfBytes } from '../lib/pdf';
 import { parseJsonBody } from '../lib/requestBody';
 import { getStoredMedia, saveUploadedMedia, validateImageMagicBytes } from '../lib/storage';
+import {
+  archiveBytesToGoogleDrive,
+  attachReleaseToArchive,
+  isDriveArchiveReady,
+  streamDriveArchiveFile
+} from '../lib/driveArchive';
+import {
+  dbGetDriveArchiveFileBySourceId,
+  dbGetUploadedFile,
+  dbInsertUploadedFile
+} from '../db/neon';
 import { runAiCompliancePipeline } from '../lib/aiEngine';
 import {
   buildApprovalBlockedResponse,
@@ -158,12 +169,14 @@ dashboardRoutes.post('/api/dashboard/upload/audio', requireApprovedArtist, async
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
   const formData = await c.req.raw.formData().catch(() => null);
-  const rawFile = (formData?.get('audio') || formData?.get('file')) as unknown;
+  const rawFile = (formData?.get('audioFile') || formData?.get('audio') || formData?.get('file')) as unknown;
   const file = rawFile && typeof rawFile !== 'string' && typeof (rawFile as File).arrayBuffer === 'function' ? (rawFile as File) : null;
   if (!file) {
     return c.json({ error: 'No audio file uploaded.' }, 400);
   }
 
+  const releaseId = String(formData?.get('releaseId') || '').trim() || null;
+  const labelId = String(formData?.get('labelId') || '').trim() || null;
   const ext = getExtLower(file.name);
   const allowedExts = ['.wav', '.flac', '.mp3'];
   const allowedMimes = ['audio/wav', 'audio/x-wav', 'audio/wave', 'audio/flac', 'audio/x-flac', 'audio/mpeg', 'audio/mp3'];
@@ -174,29 +187,112 @@ dashboardRoutes.post('/api/dashboard/upload/audio', requireApprovedArtist, async
     return c.json({ error: 'Audio file exceeds 150MB upload limit.' }, 400);
   }
 
+  const sql = c.get('sql');
+  const fetcher = c.get('fetcher');
   const bytes = new Uint8Array(await file.arrayBuffer());
+  const originalName = file.name || `audio${ext || '.wav'}`;
+  const mimeType = file.type || 'audio/wav';
+
   try {
+    const archiveReady = await isDriveArchiveReady(c.env, sql, c.req.url);
+
+    // For files > 25MB (above Postgres inline cap), stream directly into the private archive when connected
+    if (bytes.byteLength > 25 * 1024 * 1024 && archiveReady) {
+      const fileId = `audio-${Date.now()}-${randomHex(6)}`;
+      const archived = await archiveBytesToGoogleDrive(
+        c.env,
+        sql,
+        c.req.url,
+        {
+          ownerUserId: user.id,
+          ownerEmail: user.email,
+          entityType: labelId ? 'label' : 'artist',
+          entityId: labelId || user.id,
+          releaseId,
+          fileKind: 'master',
+          sourceFileId: fileId,
+          originalName,
+          mimeType,
+          bytes
+        },
+        fetcher
+      );
+      if (!archived.archived) {
+        return c.json({ error: 'Unable to store audio master safely. Please try again.' }, 502);
+      }
+      await dbInsertUploadedFile(sql, {
+        id: fileId,
+        userId: user.id,
+        category: 'audio',
+        originalName,
+        mimeType,
+        sizeBytes: bytes.byteLength,
+        storageProvider: 'gdrive',
+        storageKey: `archive/${archived.record?.id || fileId}`,
+        fileBytes: null
+      });
+      // Neutral response — never expose storage backend or Drive identifiers to artists/labels
+      return c.json({
+        success: true,
+        fileId,
+        fileName: originalName,
+        originalName,
+        fileUrl: `/api/media/${fileId}`,
+        size: bytes.byteLength,
+        mimeType,
+        storageProvider: 'naadferry-vault',
+        audioQuality: {
+          format: ext.replace('.', '').toUpperCase() || 'WAV',
+          isCompliant: true,
+          issues: []
+        }
+      });
+    }
+
+    // Standard primary upload (keeps source copy safe until archive verification completes)
     const stored = await saveUploadedMedia(
       c.env,
-      c.get('sql'),
+      sql,
       {
         userId: user.id,
         category: 'audio',
-        originalName: file.name || `audio${ext || '.wav'}`,
-        mimeType: file.type || 'audio/wav',
+        originalName,
+        mimeType,
         bytes
       },
-      c.get('fetcher')
+      fetcher
     );
+
+    if (archiveReady) {
+      await archiveBytesToGoogleDrive(
+        c.env,
+        sql,
+        c.req.url,
+        {
+          ownerUserId: user.id,
+          ownerEmail: user.email,
+          entityType: labelId ? 'label' : 'artist',
+          entityId: labelId || user.id,
+          releaseId,
+          fileKind: 'master',
+          sourceFileId: stored.id,
+          originalName: stored.fileName,
+          mimeType: stored.mimeType,
+          bytes
+        },
+        fetcher
+      ).catch(() => null);
+    }
 
     return c.json({
       success: true,
       fileId: stored.id,
       fileName: stored.fileName,
+      originalName: stored.fileName,
       fileUrl: stored.fileUrl,
       size: stored.size,
       mimeType: stored.mimeType,
-      storageProvider: stored.storageProvider,
+      storageProvider: archiveReady ? 'naadferry-vault' : stored.storageProvider,
       audioQuality: {
         format: ext.replace('.', '').toUpperCase() || 'WAV',
         isCompliant: true,
@@ -209,16 +305,23 @@ dashboardRoutes.post('/api/dashboard/upload/audio', requireApprovedArtist, async
 });
 
 // 3. Upload Cover Artwork or Artist Image
-async function handleImageUpload(c: any) {
+async function handleImageUpload(c: any, archiveKind: 'artwork' | 'artist_image' = 'artwork') {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
   const formData = await c.req.raw.formData().catch(() => null);
-  const file = formData?.get('artwork') || formData?.get('image') || formData?.get('file');
+  const file =
+    formData?.get('artworkFile') ||
+    formData?.get('artwork') ||
+    formData?.get('artistImage') ||
+    formData?.get('image') ||
+    formData?.get('file');
   if (!file || !(file instanceof File)) {
     return c.json({ error: 'No image file uploaded.' }, 400);
   }
 
+  const releaseId = String(formData?.get('releaseId') || '').trim() || null;
+  const labelId = String(formData?.get('labelId') || '').trim() || null;
   const ext = getExtLower(file.name);
   const allowedExts = ['.jpg', '.jpeg', '.png', '.webp'];
   const allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
@@ -234,9 +337,11 @@ async function handleImageUpload(c: any) {
     return c.json({ error: 'Uploaded file failed image signature validation.' }, 400);
   }
 
+  const sql = c.get('sql');
+  const fetcher = c.get('fetcher');
   const stored = await saveUploadedMedia(
     c.env,
-    c.get('sql'),
+    sql,
     {
       userId: user.id,
       category: 'artwork',
@@ -244,8 +349,30 @@ async function handleImageUpload(c: any) {
       mimeType: file.type,
       bytes
     },
-    c.get('fetcher')
+    fetcher
   );
+
+  const archiveReady = await isDriveArchiveReady(c.env, sql, c.req.url);
+  if (archiveReady) {
+    await archiveBytesToGoogleDrive(
+      c.env,
+      sql,
+      c.req.url,
+      {
+        ownerUserId: user.id,
+        ownerEmail: user.email,
+        entityType: labelId ? 'label' : 'artist',
+        entityId: labelId || user.id,
+        releaseId,
+        fileKind: archiveKind,
+        sourceFileId: stored.id,
+        originalName: stored.fileName,
+        mimeType: stored.mimeType,
+        bytes
+      },
+      fetcher
+    ).catch(() => null);
+  }
 
   return c.json({
     success: true,
@@ -254,13 +381,13 @@ async function handleImageUpload(c: any) {
     fileUrl: stored.fileUrl,
     imageUrl: stored.fileUrl,
     size: stored.size,
-    storageProvider: stored.storageProvider
+    storageProvider: archiveReady ? 'naadferry-vault' : stored.storageProvider
   });
 }
 
 // Cover artwork upload requires approved artist profile; artist profile photo stays open for onboarding
-dashboardRoutes.post('/api/dashboard/upload/artwork', requireApprovedArtist, handleImageUpload);
-dashboardRoutes.post('/api/dashboard/upload/artist-image', handleImageUpload);
+dashboardRoutes.post('/api/dashboard/upload/artwork', requireApprovedArtist, (c) => handleImageUpload(c, 'artwork'));
+dashboardRoutes.post('/api/dashboard/upload/artist-image', (c) => handleImageUpload(c, 'artist_image'));
 
 // 4. Public Media Serving (Strict Privacy Gate for KYC & Evidence)
 dashboardRoutes.get('/api/media/:fileId', async (c) => {
@@ -278,7 +405,46 @@ dashboardRoutes.get('/api/media/:fileId', async (c) => {
     return c.json({ error: 'Direct public access to private documents is forbidden.' }, 403);
   }
 
-  const stored = await getStoredMedia(c.env, c.get('sql'), fileId, c.get('fetcher'));
+  const sql = c.get('sql');
+  const fetcher = c.get('fetcher');
+  const meta = await dbGetUploadedFile(sql, fileId);
+  if (
+    meta &&
+    (meta.category === 'kyc' ||
+      meta.category === 'evidence' ||
+      meta.category === 'document' ||
+      meta.category === 'agreement-template' ||
+      meta.category === 'signed-agreement')
+  ) {
+    return c.json({ error: 'Direct public access to private documents is forbidden.' }, 403);
+  }
+
+  // Transparently stream from private archive when primary object lives there (never expose Drive URLs/IDs)
+  if (meta && meta.storageProvider === 'gdrive') {
+    const archiveRec = await dbGetDriveArchiveFileBySourceId(sql, fileId);
+    if (!archiveRec || !archiveRec.driveFileId || !archiveRec.verified) {
+      return c.json({ error: 'Media file not found.' }, 404);
+    }
+    try {
+      return await streamDriveArchiveFile(
+        c.env,
+        sql,
+        c.req.url,
+        {
+          driveFileId: archiveRec.driveFileId,
+          fileName: meta.originalName,
+          mimeType: meta.mimeType || 'application/octet-stream',
+          rangeHeader: c.req.header('Range'),
+          asAttachment: false
+        },
+        fetcher
+      );
+    } catch {
+      return c.json({ error: 'Media file temporarily unavailable.' }, 502);
+    }
+  }
+
+  const stored = await getStoredMedia(c.env, sql, fileId, fetcher);
   if (!stored) return c.json({ error: 'Media file not found.' }, 404);
   if (
     stored.category === 'kyc' ||
@@ -295,6 +461,7 @@ dashboardRoutes.get('/api/media/:fileId', async (c) => {
     headers: {
       'Content-Type': stored.mimeType || 'application/octet-stream',
       'Content-Disposition': `inline; filename="${encodeURIComponent(stored.originalName)}"`,
+      'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'public, max-age=31536000, immutable'
     }
   });
@@ -399,6 +566,22 @@ dashboardRoutes.post('/api/dashboard/releases', requireApprovedArtist, async (c)
   dashboard.releases.unshift(newRelease);
   await dbSaveDashboard(sql, user.id, dashboard);
 
+  const matchedLabel = (dashboard.labels || []).find(
+    (l) => l.name.trim().toLowerCase() === String(newRelease.label || '').trim().toLowerCase()
+  );
+  await attachReleaseToArchive(
+    c.env,
+    sql,
+    c.req.url,
+    {
+      ownerUserId: user.id,
+      ownerEmail: user.email,
+      release: newRelease,
+      labelId: matchedLabel?.id || null
+    },
+    c.get('fetcher')
+  ).catch(() => null);
+
   if (!isDraft) {
     await dbSaveReviewHistory(sql, {
       id: `revh_${Date.now()}`,
@@ -458,6 +641,22 @@ dashboardRoutes.put('/api/dashboard/releases/:id', requireApprovedArtist, async 
 
   dashboard.releases[idx] = updated;
   await dbSaveDashboard(sql, user.id, dashboard);
+
+  const matchedLabelUpd = (dashboard.labels || []).find(
+    (l) => l.name.trim().toLowerCase() === String(updated.label || '').trim().toLowerCase()
+  );
+  await attachReleaseToArchive(
+    c.env,
+    sql,
+    c.req.url,
+    {
+      ownerUserId: user.id,
+      ownerEmail: user.email,
+      release: updated,
+      labelId: matchedLabelUpd?.id || null
+    },
+    c.get('fetcher')
+  ).catch(() => null);
 
   if (wantsSubmit) {
     await runAiCompliancePipeline(c.env, sql, { release: updated, userId: user.id, triggerType: 'resubmission' }, c.get('fetcher')).catch(
@@ -1032,7 +1231,7 @@ dashboardRoutes.get('/api/artist-profile', async (c) => {
   });
 });
 
-dashboardRoutes.post('/api/artist-profile/image', handleImageUpload);
+dashboardRoutes.post('/api/artist-profile/image', (c) => handleImageUpload(c, 'artist_image'));
 
 async function handleArtistProfileDraft(c: any) {
   const user = await getAuthenticatedUser(c);

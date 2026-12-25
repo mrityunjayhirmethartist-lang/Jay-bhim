@@ -9,8 +9,8 @@ ADMIN_LOGIN_URL=https://admin.naadferry.online
 # Optional comma-separated list of additional HTTPS origins (e.g. Cloudflare Pages external Admin Login site):
 ALLOWED_ORIGINS=
 # Public URL of this API Worker (used to build default OAuth callbacks if provider redirect URI is omitted):
-API_BASE_URL=https://api.rudraatmaa.online
-BACKEND_URL=https://api.rudraatmaa.online
+API_BASE_URL=https://api.naadferry.online
+BACKEND_URL=https://api.naadferry.online
 
 # --- Neon PostgreSQL Database (Required in Production) ---
 DATABASE_URL=
@@ -46,9 +46,20 @@ YOUTUBE_REDIRECT_URI=
 # Optional YouTube Data API key:
 YOUTUBE_API_KEY=
 
-# --- Google Workspace OAuth (Legacy Drive/Sheets/Gmail removed; keep YouTube OAuth above if enabled) ---
+# --- Google Workspace OAuth (Legacy artist-facing Drive/Sheets/Gmail removed; keep YouTube OAuth above if enabled) ---
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
+
+# --- Invisible Private Google Drive Archive (Super Admin Backend-Only Storage) ---
+# Least-privilege OAuth 2.0 scope: https://www.googleapis.com/auth/drive.file
+DRIVE_CLIENT_ID=
+DRIVE_CLIENT_SECRET=
+# Exact redirect URI registered in Google Cloud Console (defaults to ${API_BASE_URL}/api/super-admin/archive/oauth/callback):
+DRIVE_REDIRECT_URI=https://api.naadferry.online/api/super-admin/archive/oauth/callback
+# Required 32+ byte random secret for AES-256-GCM encryption of stored OAuth refresh/access tokens:
+DRIVE_TOKEN_ENCRYPTION_KEY=
+# Private root folder inside the connected Google Workspace Drive:
+DRIVE_ROOT_FOLDER_NAME=Naadferry Artist Archive
 
 # --- AI & Audio Compliance APIs (Gemini + AcoustID) ---
 GEMINI_API_KEY=

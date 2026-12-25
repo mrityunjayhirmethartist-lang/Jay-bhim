@@ -67,6 +67,7 @@ import { AiAutomationDashboard } from '../components/admin/AiAutomationDashboard
 import { SuperAdminSettingsHub } from '../components/admin/SuperAdminSettingsHub';
 import { SuperAdminDocumentsManager } from '../components/admin/SuperAdminDocumentsManager';
 import { SuperAdminAgreementsManager } from '../components/admin/SuperAdminAgreementsManager';
+import { SuperAdminArchiveManager } from '../components/admin/SuperAdminArchiveManager';
 import { CompanyContactsDirectory } from '../components/common/CompanyContactsDirectory';
 
 const PAGE_SIZE = 15;
@@ -2307,6 +2308,15 @@ export const SuperAdminDashboardPage: React.FC = () => {
               token={token}
               activeSubmenu={activeSubmenu}
               showToast={showToast}
+            />
+          )}
+
+          {/* ==================== 7D. PRIVATE STORAGE ARCHIVE (SUPER ADMIN ONLY) ==================== */}
+          {activeTab === 'archive' && (
+            <SuperAdminArchiveManager
+              token={token}
+              activeSubmenu={activeSubmenu}
+              showToast={(msg, type) => showToast(type === 'error' ? 'err' : 'ok', msg)}
             />
           )}
 
