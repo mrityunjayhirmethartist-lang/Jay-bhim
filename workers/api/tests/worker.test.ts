@@ -23,6 +23,8 @@ function createMockPgDriver(): SqlDriver {
   const platformSettings = new Map<string, any>();
   const uploadedFiles = new Map<string, Record<string, any>>();
   const artistProfileSubmissions = new Map<string, Record<string, any>>();
+  const agreementTemplates = new Map<string, Record<string, any>>();
+  const signedAgreements = new Map<string, Record<string, any>>();
   const promotionalAllocations = new Map<string, Record<string, any>>();
   const approvalRequests = new Map<string, Record<string, any>>();
   const aiUsageLogs: Array<Record<string, any>> = [];
@@ -461,6 +463,119 @@ function createMockPgDriver(): SqlDriver {
       }
       if (sqlLower.startsWith('select * from artist_profile_submissions order by updated_at desc')) {
         return ok([...artistProfileSubmissions.values()] as T[]);
+      }
+
+      // AGREEMENT TEMPLATES & SIGNED AGREEMENTS
+      if (sqlLower.startsWith('select coalesce(max(version), 0)::int as max_ver from agreement_templates')) {
+        const type = String(params[0] || 'artist').toLowerCase();
+        const maxVer = [...agreementTemplates.values()]
+          .filter((t) => String(t.agreement_type).toLowerCase() === type)
+          .reduce((m, t) => Math.max(m, Number(t.version || 0)), 0);
+        return ok([{ max_ver: maxVer } as T]);
+      }
+      if (sqlLower.startsWith('insert into agreement_templates')) {
+        agreementTemplates.set(String(params[0]), {
+          id: params[0],
+          agreement_type: params[1],
+          title: params[2],
+          description: params[3],
+          version: Number(params[4]),
+          file_id: params[5],
+          original_name: params[6],
+          mime_type: params[7],
+          size_bytes: Number(params[8]),
+          storage_provider: params[9],
+          is_active: Boolean(params[10]),
+          uploaded_by_id: params[11],
+          uploaded_by_email: params[12],
+          created_at: params[13],
+          updated_at: params[14]
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('update agreement_templates set is_active = false')) {
+        const type = String(params[0] || '').toLowerCase();
+        const excludeId = params[1] ? String(params[1]) : null;
+        for (const t of agreementTemplates.values()) {
+          if (String(t.agreement_type).toLowerCase() === type && (!excludeId || t.id !== excludeId)) {
+            t.is_active = false;
+          }
+        }
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from agreement_templates where agreement_type = $1 and is_active = true')) {
+        const type = String(params[0] || '').toLowerCase();
+        const found = [...agreementTemplates.values()]
+          .filter((t) => String(t.agreement_type).toLowerCase() === type && t.is_active)
+          .sort((a, b) => Number(b.version) - Number(a.version))[0];
+        return ok(found ? [found as T] : []);
+      }
+      if (sqlLower.startsWith('select * from agreement_templates where agreement_type = $1')) {
+        const type = String(params[0] || '').toLowerCase();
+        return ok([...agreementTemplates.values()].filter((t) => String(t.agreement_type).toLowerCase() === type) as T[]);
+      }
+      if (sqlLower.startsWith('select * from agreement_templates order by')) {
+        return ok([...agreementTemplates.values()] as T[]);
+      }
+      if (sqlLower.startsWith('select * from agreement_templates where id = $1 or file_id = $1')) {
+        const needle = String(params[0]);
+        const found = [...agreementTemplates.values()].find((t) => t.id === needle || t.file_id === needle);
+        return ok(found ? [found as T] : []);
+      }
+      if (sqlLower.startsWith('insert into signed_agreements')) {
+        signedAgreements.set(String(params[0]), {
+          id: params[0],
+          user_id: params[1],
+          user_email: params[2],
+          artist_name: params[3],
+          account_type: params[4],
+          template_id: params[5],
+          template_version: Number(params[6] || 1),
+          template_title: params[7],
+          file_id: params[8],
+          original_name: params[9],
+          mime_type: params[10],
+          size_bytes: Number(params[11]),
+          storage_provider: params[12],
+          status: params[13],
+          rejection_reason: params[14],
+          review_notes: params[15],
+          reviewed_by: params[16],
+          submitted_at: params[17],
+          reviewed_at: params[18],
+          updated_at: params[19]
+        });
+        return ok([], 1);
+      }
+      if (sqlLower.startsWith('select * from signed_agreements where user_id = $1')) {
+        const rows = [...signedAgreements.values()]
+          .filter((r) => r.user_id === String(params[0]))
+          .sort((a, b) => String(b.submitted_at).localeCompare(String(a.submitted_at)));
+        return ok(rows as T[]);
+      }
+      if (sqlLower.startsWith('select * from signed_agreements where id = $1 or file_id = $1')) {
+        const needle = String(params[0]);
+        const found = [...signedAgreements.values()].find((r) => r.id === needle || r.file_id === needle);
+        return ok(found ? [found as T] : []);
+      }
+      if (sqlLower.startsWith('select * from signed_agreements order by')) {
+        const rows = [...signedAgreements.values()].sort((a, b) =>
+          String(b.submitted_at).localeCompare(String(a.submitted_at))
+        );
+        return ok(rows as T[]);
+      }
+      if (sqlLower.startsWith('update signed_agreements set status = $2')) {
+        const row = signedAgreements.get(String(params[0]));
+        if (row) {
+          row.status = params[1];
+          row.rejection_reason = params[2];
+          row.review_notes = params[3];
+          row.reviewed_by = params[4];
+          row.reviewed_at = params[5];
+          row.updated_at = params[5];
+          return ok([], 1);
+        }
+        return ok([], 0);
       }
 
       // PROMOTIONAL ALLOCATIONS
@@ -1017,7 +1132,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
       FRONTEND_URL: 'https://naadferry.online',
       ADMIN_LOGIN_URL: 'https://admin.naadferry.online',
       ALLOWED_ORIGINS: 'https://custom-admin-portal.example',
-      API_BASE_URL: 'https://api.naadferry.online',
+      API_BASE_URL: 'https://api.rudraatmaa.online',
       DATABASE_URL: 'postgres://user:pass@ep-test.neon.tech/neondb?sslmode=require',
       GOOGLE_SCRIPT_URL: 'https://script.google.com/macros/stub/exec',
       GOOGLE_SCRIPT_SECRET: 'test-script-secret',
@@ -1044,7 +1159,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     const headers = new Headers(init.headers || {});
     if (!headers.has('Origin')) headers.set('Origin', 'https://naadferry.online');
     if (!headers.has('x-forwarded-for')) headers.set('x-forwarded-for', '203.0.113.10');
-    return app.fetch(new Request(`https://api.naadferry.online${path}`, { ...init, headers }), customEnv);
+    return app.fetch(new Request(`https://api.rudraatmaa.online${path}`, { ...init, headers }), customEnv);
   }
 
   async function registerAndVerifyArtist(email = 'artist1@example.com', password = 'Password123') {
@@ -1072,6 +1187,49 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     const body = (await ver.json()) as any;
     expect(body.token).toBeTruthy();
     return { token: body.token as string, user: body.user };
+  }
+
+  async function ensureActiveAgreementTemplate(saToken: string, agreementType: 'artist' | 'label' = 'artist') {
+    const fd = new FormData();
+    fd.append('agreementType', agreementType);
+    fd.append('title', `Official ${agreementType === 'label' ? 'Label' : 'Artist'} Distribution Agreement`);
+    fd.append(
+      'file',
+      new File([new TextEncoder().encode('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n')], `${agreementType}-template.pdf`, {
+        type: 'application/pdf'
+      })
+    );
+    const res = await req(workerA, '/api/super-admin/agreements/templates', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}` },
+      body: fd
+    });
+    expect(res.status).toBe(201);
+  }
+
+  async function completeStage2Agreement(saToken: string, artistToken: string, accountType: 'artist' | 'label' = 'artist') {
+    await ensureActiveAgreementTemplate(saToken, accountType);
+    const fd = new FormData();
+    fd.append(
+      'file',
+      new File([new TextEncoder().encode('%PDF-1.7\n1 0 obj\n<< /Signed true >>\nendobj\n')], 'signed-agreement.pdf', {
+        type: 'application/pdf'
+      })
+    );
+    const upRes = await req(workerA, '/api/artist/agreement/upload', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}` },
+      body: fd
+    });
+    expect(upRes.status).toBe(201);
+    const upJson = (await upRes.json()) as any;
+    const revRes = await req(workerB, `/api/super-admin/agreements/signed/${upJson.signedAgreement.id}/review`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve', notes: 'Signed agreement verified' })
+    });
+    expect(revRes.status).toBe(200);
+    return (await revRes.json()) as any;
   }
 
   async function loginSuperAdmin(customEnv: WorkerEnv = env, password = customEnv.SUPER_ADMIN_PASSWORD || '') {
@@ -1535,6 +1693,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
       headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ decision: 'approve', notes: 'Approved for release flow test' })
     });
+    await completeStage2Agreement(saToken, token, 'artist');
 
     // Draft save succeeds after approval even before paid plan
     const draftRes = await req(workerA, '/api/dashboard/releases', {
@@ -1682,6 +1841,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
       headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ decision: 'approve', notes: 'Verified for media upload test' })
     });
+    await completeStage2Agreement(saToken, artist1.token, 'artist');
 
     const artForm = new FormData();
     artForm.append('artwork', new File([pngBytes], 'cover.png', { type: 'image/png' }));
@@ -1763,14 +1923,19 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     });
     expect(profileRes.status).toBe(200);
 
-    // Super Admin approves profile -> automatically claims First-10 promo slot #1
+    // Super Admin approves Stage 1 profile -> moves to PROFILE_APPROVED (Agreement Pending), no promo slot claimed yet
     const approveProf = await req(workerB, `/api/super-admin/artist-profiles/${artist.user.id}/review`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ decision: 'approve', notes: 'Verified indie catalog' })
     });
     expect(approveProf.status).toBe(200);
-    const approveJson = (await approveProf.json()) as any;
+    const approveStage1Json = (await approveProf.json()) as any;
+    expect(approveStage1Json.status).toBe('PROFILE_APPROVED');
+    expect(approveStage1Json.promoAllocation).toBeNull();
+
+    // Completing Stage 2 signed agreement approval claims First-10 promo slot #1
+    const approveJson = await completeStage2Agreement(saToken, artist.token, 'artist');
     expect(approveJson.promoAllocation.slotNumber).toBe(1);
 
     // Public status reflects 1 slot claimed / 9 remaining
@@ -2878,17 +3043,21 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     const saQueue = (await saQueueRes.json()) as any;
     const queueEntry = saQueue.items.find((x: any) => x.userId === artist.user.id);
     expect(queueEntry).toBeTruthy();
-    expect(queueEntry.displayStatus).toBe('Submitted');
+    expect(queueEntry.displayStatus).toBe('Profile Under Review');
     expect(queueEntry.isResubmission).toBe(true);
     expect(queueEntry.resubmissionCount).toBe(1);
 
-    // 5. Super Admin approves -> APPROVED state, reviewedAt set, unlocks dashboard/payments/releases
+    // 5. Super Admin approves Stage 1 -> PROFILE_APPROVED (AGREEMENT_PENDING); restricted routes STAY locked!
     const approveRes = await req(workerB, `/api/super-admin/artist-profiles/${artist.user.id}/review`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ decision: 'approve', notes: 'Portrait verified' })
     });
     expect(approveRes.status).toBe(200);
+    expect(((await approveRes.json()) as any).status).toBe('PROFILE_APPROVED');
+
+    // Stage 2 agreement upload & approval unlocks full dashboard/payments/releases
+    await completeStage2Agreement(saToken, artist.token, 'artist');
 
     // 8. Existing / newly approved artist keeps full access
     const sessApproved = await req(workerA, '/api/auth/session', {
@@ -2974,6 +3143,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
         body: JSON.stringify({ decision: 'approve', notes: 'Verified' })
       }, ppEnv);
       expect(rev.status).toBe(200);
+      await completeStage2Agreement(saToken, token, 'artist');
     };
 
     // Scenario 1–6: Exact Indian INR and International USD pricing + approval gates
@@ -3044,7 +3214,7 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
       body: JSON.stringify({ planId: 'intl-one-time' })
     }, ppEnv)).status).toBe(403);
 
-    // Approve both (Scenarios 3 & 6)
+    // Approve both (Scenarios 3 & 6) — Stage 1 then Stage 2 signed agreement
     await req(workerB, `/api/super-admin/artist-profiles/${inArtist.user.id}/review`, {
       method: 'POST',
       headers: saHeaders,
@@ -3055,6 +3225,8 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
       headers: saHeaders,
       body: JSON.stringify({ decision: 'approve', notes: 'OK US' })
     }, ppEnv);
+    await completeStage2Agreement(saToken, inArtist.token, 'artist');
+    await completeStage2Agreement(saToken, usArtist.token, 'artist');
 
     // Verify authoritative pricing context per artist
     const inCtx = (await (await req(workerA, '/api/payments/context', { headers: { Authorization: `Bearer ${inArtist.token}` } }, ppEnv)).json()) as any;

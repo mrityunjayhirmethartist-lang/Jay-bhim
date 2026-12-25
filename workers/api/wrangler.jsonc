@@ -10,7 +10,7 @@
     "NODE_ENV": "production",
     "APP_URL": "https://naadferry.online",
     "FRONTEND_URL": "https://naadferry.online",
-    "API_BASE_URL": "https://api.naadferry.online",
-    "BACKEND_URL": "https://api.naadferry.online"
+    "API_BASE_URL": "https://api.rudraatmaa.online",
+    "BACKEND_URL": "https://api.rudraatmaa.online"
   }
 }

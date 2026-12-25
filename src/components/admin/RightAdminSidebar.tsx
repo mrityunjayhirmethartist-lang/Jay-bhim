@@ -20,7 +20,9 @@ import {
   PanelRightOpen,
   X,
   UserCheck,
-  Bot
+  Bot,
+  FileText,
+  FileSignature
 } from 'lucide-react';
 import { ADMIN_NAV_CATEGORIES, type AdminTab, type ExecutiveSessionInfo } from './adminTypes';
 
@@ -47,6 +49,8 @@ const ICONS: Record<AdminTab, React.ReactNode> = {
   'ai-center': <Sparkles className="w-4 h-4 shrink-0" />,
   'ai-automation': <Bot className="w-4 h-4 shrink-0" />,
   distribution: <Globe className="w-4 h-4 shrink-0" />,
+  documents: <FileText className="w-4 h-4 shrink-0" />,
+  agreements: <FileSignature className="w-4 h-4 shrink-0" />,
   support: <MessageSquare className="w-4 h-4 shrink-0" />,
   website: <LayoutTemplate className="w-4 h-4 shrink-0" />,
   security: <ShieldCheck className="w-4 h-4 shrink-0" />,

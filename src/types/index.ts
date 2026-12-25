@@ -1,8 +1,16 @@
+export type AgreementAccountType = 'artist' | 'label';
+
 export type ArtistProfileStatus =
   | 'Incomplete'
   | 'Submitted'
   | 'Under Review'
+  | 'Profile Under Review'
+  | 'Profile Approved – Agreement Pending'
+  | 'Agreement Under Review'
+  | 'Agreement Rejected'
+  | 'Fully Approved'
   | 'Approved'
+  | 'Profile Rejected'
   | 'Rejected'
   | 'Changes Requested';
 
@@ -60,10 +68,20 @@ export interface UploadEligibilityReport {
 }
 
 export interface ArtistAccessSummaryClient {
-  state: 'PROFILE_INCOMPLETE' | 'PENDING_APPROVAL' | 'REJECTED' | 'APPROVED';
+  state:
+    | 'PROFILE_INCOMPLETE'
+    | 'PENDING_APPROVAL'
+    | 'AGREEMENT_PENDING'
+    | 'AGREEMENT_UNDER_REVIEW'
+    | 'AGREEMENT_REJECTED'
+    | 'REJECTED'
+    | 'APPROVED';
   rawStatus: string;
   displayStatus: ArtistProfileStatus;
   isApproved: boolean;
+  isProfileStageApproved?: boolean;
+  canUploadAgreement?: boolean;
+  accountType?: AgreementAccountType;
   isProfileComplete: boolean;
   canEditProfile: boolean;
   canSubmitProfile: boolean;
@@ -73,6 +91,7 @@ export interface ArtistAccessSummaryClient {
   completionPercent: number;
   missingFields: string[];
   rejectionReason?: string;
+  agreementRejectionReason?: string;
   reviewNotes?: string;
   submittedAt?: string;
   reviewedAt?: string;

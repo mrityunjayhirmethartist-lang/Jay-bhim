@@ -47,6 +47,7 @@ import {
   dbListLoginAttempts,
   dbListOrders,
   dbListPromotions,
+  dbListSignedAgreements,
   dbListUsers,
   dbRevokePromoSlot,
   dbSaveApprovalRequest,
@@ -77,6 +78,7 @@ import {
   createEmptyDashboard,
   formatMoney,
   isIndiaCountry,
+  resolveAgreementAccountType,
   resolvePaymentGateway,
   resolvePricingRegion,
   sanitizeUserForClient
@@ -164,13 +166,27 @@ const ALLOWED_APPROVAL_ACTIONS = new Set([
   'PAYOUT_REJECT'
 ]);
 
-function normalizeProfileStatus(status?: string): 'DRAFT' | 'PENDING_REVIEW' | 'UNDER_REVIEW' | 'APPROVED' | 'CHANGES_REQUIRED' | 'REJECTED' {
-  const s = String(status || '').trim().toUpperCase().replace(/\s+/g, '_');
-  if (s === 'APPROVED') return 'APPROVED';
-  if (s === 'SUBMITTED' || s === 'PENDING_REVIEW') return 'PENDING_REVIEW';
+function normalizeProfileStatus(
+  status?: string
+):
+  | 'DRAFT'
+  | 'PENDING_REVIEW'
+  | 'UNDER_REVIEW'
+  | 'PROFILE_APPROVED'
+  | 'AGREEMENT_UNDER_REVIEW'
+  | 'AGREEMENT_REJECTED'
+  | 'APPROVED'
+  | 'CHANGES_REQUIRED'
+  | 'REJECTED' {
+  const s = String(status || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (s === 'APPROVED' || s === 'FULLY_APPROVED') return 'APPROVED';
+  if (s === 'AGREEMENT_UNDER_REVIEW') return 'AGREEMENT_UNDER_REVIEW';
+  if (s === 'AGREEMENT_REJECTED') return 'AGREEMENT_REJECTED';
+  if (s === 'PROFILE_APPROVED' || s === 'AGREEMENT_PENDING') return 'PROFILE_APPROVED';
+  if (s === 'SUBMITTED' || s === 'PENDING_REVIEW' || s === 'PROFILE_UNDER_REVIEW') return 'PENDING_REVIEW';
   if (s === 'UNDER_REVIEW') return 'UNDER_REVIEW';
   if (s === 'CHANGES_REQUESTED' || s === 'CHANGES_REQUIRED') return 'CHANGES_REQUIRED';
-  if (s === 'REJECTED') return 'REJECTED';
+  if (s === 'REJECTED' || s === 'PROFILE_REJECTED') return 'REJECTED';
   return 'DRAFT';
 }
 
@@ -2844,7 +2860,7 @@ async function executeArtistProfileDecision(params: {
   const completion = computeArtistProfileCompletion(profileData);
   const nowIso = new Date().toISOString();
 
-  let newStatus: 'APPROVED' | 'REJECTED' | 'CHANGES_REQUIRED' | 'UNDER_REVIEW' = 'UNDER_REVIEW';
+  let newStatus: 'PROFILE_APPROVED' | 'REJECTED' | 'CHANGES_REQUIRED' | 'UNDER_REVIEW' = 'UNDER_REVIEW';
   if (decision === 'approve') {
     if (!completion.isComplete || completion.percent < 100) {
       return {
@@ -2853,7 +2869,9 @@ async function executeArtistProfileDecision(params: {
         error: `Cannot approve an incomplete Artist Profile (${completion.percent}% complete). Missing: ${completion.missingFields.join(', ')}.`
       };
     }
-    newStatus = 'APPROVED';
+    // Stage 1 approval moves the account to PROFILE_APPROVED (Agreement Pending).
+    // Final account activation (APPROVED) and First-10 promo allocation happen ONLY after signed agreement approval.
+    newStatus = 'PROFILE_APPROVED';
   } else if (decision === 'reject') {
     if (!reason?.trim()) return { ok: false, status: 400, error: 'A rejection reason is required.' };
     newStatus = 'REJECTED';
@@ -2864,7 +2882,7 @@ async function executeArtistProfileDecision(params: {
 
   user.artistProfile = profileData as any;
   user.artistProfileStatus = newStatus as any;
-  if (newStatus === 'APPROVED' && typeof (profileData as any)?.country === 'string' && (profileData as any).country.trim()) {
+  if (newStatus === 'PROFILE_APPROVED' && typeof (profileData as any)?.country === 'string' && (profileData as any).country.trim()) {
     user.country = (profileData as any).country.trim();
   }
   await dbUpsertUser(sql, user);
@@ -2883,64 +2901,20 @@ async function executeArtistProfileDecision(params: {
     reviewedAt: nowIso
   });
 
-  let promoClaimed: any = null;
-  if (newStatus === 'APPROVED') {
-    const settings = await dbGetPlatformSettings(sql);
-    if (settings.first10PromoEnabled !== false) {
-      const claimRes = await dbClaimFirst10PromoSlot(
-        sql,
-        {
-          userId: user.id,
-          userEmail: user.email,
-          artistName: (profileData as any).stageName || user.fullName,
-          approvedBy: actorEmail,
-          durationDays: settings.first10PromoDurationDays || 30,
-          maxSlots: settings.first10PromoLimit || 10,
-          notes: notes?.trim()
-        }
-      );
-      if (claimRes.claimed && claimRes.allocation) {
-        promoClaimed = claimRes.allocation;
-        const dash = await dbGetDashboard(sql, user);
-        const days = settings.first10PromoDurationDays || 30;
-        dash.planId = 'promo-first-10-monthly';
-        user.selectedPlanId = 'promo-first-10-monthly';
-        dash.subscription = {
-          status: 'active',
-          planId: 'promo-first-10-monthly',
-          planName: 'First 10 Artists Complimentary Plan',
-          billingFrequency: 'monthly',
-          startedAt: claimRes.allocation.grantedAt,
-          expiresAt: claimRes.allocation.expiresAt,
-          renewsAt: String(claimRes.allocation.expiresAt).split('T')[0],
-          orderId: `PROMO-${claimRes.allocation.slotNumber}-${Date.now().toString().slice(-5)}`,
-          amount: 0,
-          autoRenew: false,
-          paymentStatus: 'Promotional Slot Activated',
-          daysRemaining: days,
-          isPromotional: true,
-          promoSlotNumber: claimRes.allocation.slotNumber
-        };
-        await dbUpsertUser(sql, user);
-        await dbSaveDashboard(sql, user.id, dash);
-      }
-    }
-
+  const promoClaimed: any = null;
+  if (newStatus === 'PROFILE_APPROVED') {
     await dbSaveNotification(sql, {
       id: `prof_ok_${Date.now()}_${randomHex(3)}`,
       recipient_user_id: user.id,
       release_id: 'artist_profile',
       notification_type: 'approved',
-      title: promoClaimed
-        ? `Profile Approved & First-10 Free Slot #${promoClaimed.slotNumber} Activated!`
-        : 'Artist Profile Approved!',
-      message: promoClaimed
-        ? `Your artist profile has been approved and complimentary 1-month distribution (up to 5 releases) is now active.`
-        : 'Your artist profile has been verified and approved by Naadferry Music Distribution.',
-      release_title: 'Artist Profile Verification',
-      artist_name: (profileData as any).stageName || user.fullName,
+      title: 'Your Profile Has Been Approved!',
+      message:
+        'Before activating your Naadferry account, you must download, read, sign and upload your official Distribution Agreement.',
+      release_title: 'Stage 1 Profile Approval — Agreement Required',
+      artist_name: (profileData as any).displayName || (profileData as any).stageName || user.fullName,
       created_at: nowIso,
-      expires_at: Date.now() + 7 * 86_400_000
+      expires_at: Date.now() + 14 * 86_400_000
     });
 
     await sendArtistNotificationEmail(
@@ -2948,14 +2922,10 @@ async function executeArtistProfileDecision(params: {
       sql,
       {
         email: user.email,
-        subject: promoClaimed
-          ? 'Naadferry Music Distribution: Artist Profile Approved + 1-Month Free Distribution Activated'
-          : 'Naadferry Music Distribution: Artist Profile Approved',
-        title: promoClaimed ? `Welcome to First-10 Free Plan (Slot #${promoClaimed.slotNumber})` : 'Artist Profile Verified',
-        body: promoClaimed
-          ? `Congratulations ${user.fullName}! Your artist profile was approved and Slot #${promoClaimed.slotNumber} (1 month free, up to 5 releases) is now active.`
-          : `Hello ${user.fullName}, your artist profile has been verified and approved.`,
-        purpose: promoClaimed ? 'promo_activated' : 'profile_approved'
+        subject: 'Naadferry Music Distribution: Your Profile Has Been Approved — Agreement Required',
+        title: 'Your Profile Has Been Approved!',
+        body: `Congratulations ${user.fullName}! Your Naadferry profile passed Stage 1 review. Before activating your Naadferry account, please sign in, download your official Distribution Agreement, read and sign it, and upload the signed PDF for final approval.`,
+        purpose: 'profile_stage1_approved'
       },
       fetcher
     );
@@ -3667,7 +3637,7 @@ superAdminRoutes.get('/api/super-admin/reports', requireSuperAdmin, async (c) =>
       status: 200,
       headers: {
         'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="rudraatma-${type}-report.csv"`
+        'Content-Disposition': `attachment; filename="naadferry-${type}-report.csv"`
       }
     });
   }
@@ -3933,14 +3903,34 @@ superAdminRoutes.get('/api/super-admin/artist-profiles', requireSuperAdmin, asyn
   const q = String(c.req.query('q') || '').trim().toLowerCase();
   const sql = c.get('sql');
 
-  const [users, submissions, promotions] = await Promise.all([
+  const [users, submissions, promotions, signedAgreements] = await Promise.all([
     dbListUsers(sql),
     dbListArtistProfileSubmissions(sql),
-    dbListPromotions(sql)
+    dbListPromotions(sql),
+    dbListSignedAgreements(sql).catch(() => [])
   ]);
 
   const subMap = new Map(submissions.map((s) => [s.userId, s]));
   const promoMap = new Map(promotions.map((p) => [p.userId, p]));
+  const latestAgreementMap = new Map<string, any>();
+  for (const sa of signedAgreements) {
+    if (!latestAgreementMap.has(sa.userId)) {
+      latestAgreementMap.set(sa.userId, {
+        id: sa.id,
+        accountType: sa.accountType,
+        templateVersion: sa.templateVersion,
+        templateTitle: sa.templateTitle,
+        originalName: sa.originalName,
+        sizeBytes: sa.sizeBytes,
+        status: sa.status,
+        rejectionReason: sa.rejectionReason || null,
+        reviewNotes: sa.reviewNotes || null,
+        reviewedBy: sa.reviewedBy || null,
+        submittedAt: sa.submittedAt,
+        reviewedAt: sa.reviewedAt || null
+      });
+    }
+  }
   const sevenDaysAgo = Date.now() - 7 * 86_400_000;
 
   const enriched = users
@@ -3951,25 +3941,34 @@ superAdminRoutes.get('/api/super-admin/artist-profiles', requireSuperAdmin, asyn
       const profileData: any = sub?.profileData || u.artistProfile || {};
       const completion = computeArtistProfileCompletion(profileData);
       const normStatus = normalizeProfileStatus(sub?.status || u.artistProfileStatus);
+      const accountType = resolveAgreementAccountType(u, profileData);
       const displayStatus =
         normStatus === 'APPROVED'
-          ? 'Approved'
-          : normStatus === 'REJECTED'
-            ? 'Rejected'
-            : normStatus === 'CHANGES_REQUIRED'
-              ? 'Changes Requested'
-              : normStatus === 'UNDER_REVIEW'
-                ? 'Under Review'
-                : normStatus === 'PENDING_REVIEW'
-                  ? 'Submitted'
-                  : 'Incomplete';
+          ? 'Fully Approved'
+          : normStatus === 'PROFILE_APPROVED'
+            ? 'Profile Approved – Agreement Pending'
+            : normStatus === 'AGREEMENT_UNDER_REVIEW'
+              ? 'Agreement Under Review'
+              : normStatus === 'AGREEMENT_REJECTED'
+                ? 'Agreement Rejected'
+                : normStatus === 'REJECTED'
+                  ? 'Profile Rejected'
+                  : normStatus === 'CHANGES_REQUIRED'
+                    ? 'Changes Requested'
+                    : normStatus === 'PENDING_REVIEW' || normStatus === 'UNDER_REVIEW'
+                      ? 'Profile Under Review'
+                      : 'Incomplete';
       const isResubmission = Boolean(profileData.isResubmission || Number(profileData.resubmissionCount || 0) > 0);
       const resubmissionCount = Number(profileData.resubmissionCount || 0);
       const profileCountry = String(profileData.country || u.country || '').trim();
+      const latestAgreement = latestAgreementMap.get(u.id) || null;
       return {
         userId: u.id,
         fullName: u.fullName,
         email: u.email,
+        role: u.role,
+        accountType,
+        artistTypeLabel: accountType === 'label' ? 'Label' : 'Artist',
         country: profileCountry || u.country,
         region: resolvePricingRegion(profileCountry || u.country),
         paymentGateway: resolvePaymentGateway(profileCountry || u.country),
@@ -3991,7 +3990,8 @@ superAdminRoutes.get('/api/super-admin/artist-profiles', requireSuperAdmin, asyn
         reviewedAt: sub?.reviewedAt,
         reviewedBy: sub?.reviewedBy,
         reviewNotes: sub?.reviewNotes,
-        rejectionReason: sub?.rejectionReason || profileData.lastRejectionReason,
+        rejectionReason: sub?.rejectionReason || profileData.lastAgreementRejectionReason || profileData.lastRejectionReason,
+        latestAgreement,
         isResubmission,
         resubmissionCount,
         resubmittedAt: profileData.resubmittedAt,
@@ -4004,6 +4004,9 @@ superAdminRoutes.get('/api/super-admin/artist-profiles', requireSuperAdmin, asyn
     newRegistrations: enriched.filter((x) => new Date(x.createdAt).getTime() >= sevenDaysAgo).length,
     incomplete: enriched.filter((x) => x.profileStatus === 'DRAFT').length,
     pendingReview: enriched.filter((x) => x.profileStatus === 'PENDING_REVIEW' || x.profileStatus === 'UNDER_REVIEW').length,
+    agreementPending: enriched.filter((x) => x.profileStatus === 'PROFILE_APPROVED').length,
+    agreementUnderReview: enriched.filter((x) => x.profileStatus === 'AGREEMENT_UNDER_REVIEW').length,
+    agreementRejected: enriched.filter((x) => x.profileStatus === 'AGREEMENT_REJECTED').length,
     approved: enriched.filter((x) => x.profileStatus === 'APPROVED').length,
     rejectedOrChanges: enriched.filter((x) => x.profileStatus === 'REJECTED' || x.profileStatus === 'CHANGES_REQUIRED').length
   };
@@ -4011,10 +4014,32 @@ superAdminRoutes.get('/api/super-admin/artist-profiles', requireSuperAdmin, asyn
   const items = enriched.filter((x) => {
     if (statusFilter === 'new' && new Date(x.createdAt).getTime() < sevenDaysAgo) return false;
     if (statusFilter === 'incomplete' && x.profileStatus !== 'DRAFT') return false;
-    if (statusFilter === 'pending' && x.profileStatus !== 'PENDING_REVIEW' && x.profileStatus !== 'UNDER_REVIEW') return false;
-    if (statusFilter === 'approved' && x.profileStatus !== 'APPROVED') return false;
-    if (statusFilter === 'rejected' && x.profileStatus !== 'REJECTED' && x.profileStatus !== 'CHANGES_REQUIRED') return false;
-    if (q && !x.displayName.toLowerCase().includes(q) && !x.legalName.toLowerCase().includes(q) && !x.email.toLowerCase().includes(q)) {
+    if (
+      (statusFilter === 'pending' || statusFilter === 'profile_under_review') &&
+      x.profileStatus !== 'PENDING_REVIEW' &&
+      x.profileStatus !== 'UNDER_REVIEW'
+    )
+      return false;
+    if (
+      (statusFilter === 'agreement_pending' || statusFilter === 'profile_approved') &&
+      x.profileStatus !== 'PROFILE_APPROVED'
+    )
+      return false;
+    if (statusFilter === 'agreement_under_review' && x.profileStatus !== 'AGREEMENT_UNDER_REVIEW') return false;
+    if (statusFilter === 'agreement_rejected' && x.profileStatus !== 'AGREEMENT_REJECTED') return false;
+    if ((statusFilter === 'approved' || statusFilter === 'fully_approved') && x.profileStatus !== 'APPROVED') return false;
+    if (
+      (statusFilter === 'rejected' || statusFilter === 'profile_rejected') &&
+      x.profileStatus !== 'REJECTED' &&
+      x.profileStatus !== 'CHANGES_REQUIRED'
+    )
+      return false;
+    if (
+      q &&
+      !x.displayName.toLowerCase().includes(q) &&
+      !x.legalName.toLowerCase().includes(q) &&
+      !x.email.toLowerCase().includes(q)
+    ) {
       return false;
     }
     return true;

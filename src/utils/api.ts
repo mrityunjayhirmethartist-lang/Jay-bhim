@@ -1,10 +1,10 @@
 // Centralized API Base URL helper for separated Cloudflare Workers architecture:
 // - Frontend Worker (rudraatma-music): https://naadferry.online
-// - Backend API Worker (rudraatma-api-v2): https://api.naadferry.online
+// - Backend API Worker (rudraatma-api-v2): https://api.rudraatmaa.online
 // Production builds use PRODUCTION_API_URL directly without relying on Cloudflare environment variables.
 // Local dev and AI Studio preview keep relative /api/* paths.
 
-export const PRODUCTION_API_URL = 'https://api.naadferry.online';
+export const PRODUCTION_API_URL = 'https://api.rudraatmaa.online';
 
 function resolveApiBaseUrl(): string {
   if (import.meta.env.PROD) {

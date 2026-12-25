@@ -13,8 +13,15 @@ export const ArtistNotificationPopup: React.FC = () => {
   const isChanges = activePopup.notification_type === 'changes_requested';
   const isRejected = activePopup.notification_type === 'rejected';
 
+  const isOnboardingNotif =
+    activePopup.release_id === 'artist_profile' || activePopup.release_id === 'artist_agreement';
+
   const handleViewRelease = async () => {
     await dismissPopup(activePopup.id);
+    if (isOnboardingNotif) {
+      navigate(activePopup.release_id === 'artist_profile' ? '/dashboard/approval-pending' : '/dashboard');
+      return;
+    }
     navigate(`/dashboard/releases/${activePopup.release_id}`);
   };
 

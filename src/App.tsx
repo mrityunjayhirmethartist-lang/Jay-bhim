@@ -34,9 +34,7 @@ import {
 } from './pages/dashboard/DashboardModules';
 import { YouTubePage } from './pages/dashboard/YouTubePage';
 import { SmartLandingPage } from './pages/SmartLandingPage';
-import { GoogleDrivePage } from './pages/dashboard/GoogleDrivePage';
-import { GoogleSheetsPage } from './pages/dashboard/GoogleSheetsPage';
-import { GmailPage } from './pages/dashboard/GmailPage';
+import { DocumentsPage } from './pages/dashboard/DocumentsPage';
 import { SuperAdminLoginPage } from './pages/SuperAdminLoginPage';
 import { SuperAdminDashboardPage } from './pages/SuperAdminDashboardPage';
 import { SeoHead } from './components/common/SeoHead';
@@ -46,6 +44,7 @@ import { ApprovalPendingPage } from './pages/dashboard/ApprovalPendingPage';
 import {
   deriveArtistAccessState,
   getPostLoginRedirectPath,
+  isApprovalPendingRouteState,
   isArtistApproved,
   isPrivilegedUser
 } from './utils/artistAccess';
@@ -95,11 +94,11 @@ const RouteRenderer: React.FC = () => {
     }
     if (path === '/dashboard/support') return <SupportPage />;
 
-    // Block ALL other dashboard routes until BOTH profile completion AND Super Admin approval
+    // Block ALL other dashboard routes until BOTH Stage 1 profile AND Stage 2 signed agreement approval
     if (!approved && !isPrivilegedUser(user)) {
       return (
         <Redirect
-          to={accessState === 'PENDING_APPROVAL' ? '/dashboard/approval-pending' : '/dashboard/profile'}
+          to={isApprovalPendingRouteState(accessState) ? '/dashboard/approval-pending' : '/dashboard/profile'}
         />
       );
     }
@@ -115,9 +114,7 @@ const RouteRenderer: React.FC = () => {
     if (path === '/dashboard/youtube') return <YouTubePage />;
     if (path === '/dashboard/artists') return <ManageArtistsPage />;
     if (path === '/dashboard/smart-links') return <SmartLinksPage />;
-    if (path === '/dashboard/drive') return <GoogleDrivePage />;
-    if (path === '/dashboard/sheets') return <GoogleSheetsPage />;
-    if (path === '/dashboard/gmail') return <GmailPage />;
+    if (path === '/dashboard/documents') return <DocumentsPage />;
     if (path === '/dashboard/other-requests') return <OtherRequestsPage />;
     return <DashboardOverviewPage />;
   }
@@ -176,7 +173,7 @@ const RouteRenderer: React.FC = () => {
       const accessState = deriveArtistAccessState(user);
       return (
         <Redirect
-          to={accessState === 'PENDING_APPROVAL' ? '/dashboard/approval-pending' : '/dashboard/profile'}
+          to={isApprovalPendingRouteState(accessState) ? '/dashboard/approval-pending' : '/dashboard/profile'}
         />
       );
     }

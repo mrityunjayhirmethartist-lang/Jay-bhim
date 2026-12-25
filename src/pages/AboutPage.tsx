@@ -83,14 +83,26 @@ export const AboutPage: React.FC = () => {
                   <p>
                     For release questions, independent label onboarding, copyright concerns, or business inquiries, reach Naadferry Music Distribution directly:
                   </p>
-                  <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#090e1a] border border-slate-800 text-sm">
-                    <Mail className="w-4 h-4 text-blue-400 shrink-0" />
-                    <span className="text-slate-400">Email:</span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#090e1a] border border-slate-800 text-sm">
+                      <Mail className="w-4 h-4 text-blue-400 shrink-0" />
+                      <span className="text-slate-400">General Enquiries:</span>
+                      <a
+                        href="mailto:contact@naadferry.online"
+                        className="text-white font-mono text-xs sm:text-sm font-medium hover:text-blue-400 transition-colors"
+                      >
+                        contact@naadferry.online
+                      </a>
+                    </div>
                     <a
-                      href="mailto:rudraatmaa@gmail.com"
-                      className="text-white font-medium hover:text-blue-400 transition-colors"
+                      href="/contact#email-directory"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigate('/contact');
+                      }}
+                      className="text-xs font-medium text-blue-400 hover:text-blue-300 transition-colors"
                     >
-                      rudraatmaa@gmail.com
+                      View Department Directory →
                     </a>
                   </div>
                   <p className="pt-2 text-xs text-slate-400">

@@ -233,9 +233,14 @@ export const PublicHeader: React.FC = () => {
 
             {/* Drawer Bottom Details */}
             <div className="pt-6 border-t border-slate-800 text-xs text-slate-400">
-              <div className="flex items-center justify-between mb-2">
-                <span>Verified Support</span>
-                <span className="text-slate-300 font-mono">rudraatmaa@gmail.com</span>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span>Artist Support</span>
+                <a
+                  href="mailto:support@naadferry.online"
+                  className="text-slate-300 hover:text-white font-mono truncate"
+                >
+                  support@naadferry.online
+                </a>
               </div>
               <div className="text-[11px] text-slate-400">
                 © 2026 Naadferry Music Distribution. All Rights Reserved.

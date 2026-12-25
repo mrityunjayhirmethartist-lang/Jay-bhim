@@ -268,13 +268,25 @@ dashboardRoutes.get('/api/media/:fileId', async (c) => {
   if (!fileId || !/^[a-zA-Z0-9._-]+$/.test(fileId)) {
     return c.json({ error: 'Invalid media identifier.' }, 400);
   }
-  if (fileId.startsWith('kyc-') || fileId.startsWith('evidence-')) {
+  if (
+    fileId.startsWith('kyc-') ||
+    fileId.startsWith('evidence-') ||
+    fileId.startsWith('document-') ||
+    fileId.startsWith('agreement-template-') ||
+    fileId.startsWith('signed-agreement-')
+  ) {
     return c.json({ error: 'Direct public access to private documents is forbidden.' }, 403);
   }
 
   const stored = await getStoredMedia(c.env, c.get('sql'), fileId, c.get('fetcher'));
   if (!stored) return c.json({ error: 'Media file not found.' }, 404);
-  if (stored.category === 'kyc' || stored.category === 'evidence') {
+  if (
+    stored.category === 'kyc' ||
+    stored.category === 'evidence' ||
+    stored.category === 'document' ||
+    stored.category === 'agreement-template' ||
+    stored.category === 'signed-agreement'
+  ) {
     return c.json({ error: 'Direct public access to private documents is forbidden.' }, 403);
   }
 
@@ -1030,13 +1042,33 @@ async function handleArtistProfileDraft(c: any) {
   const existing = await dbGetArtistProfileSubmission(sql, user.id);
   const existingStatus = normalizeArtistProfileStatus(existing?.status || user.artistProfileStatus);
 
-  // Prevent editing while profile is locked for review
-  if (existingStatus === 'PENDING_REVIEW' || existingStatus === 'UNDER_REVIEW') {
+  // Prevent editing while profile is locked for review or agreement execution
+  if (
+    existingStatus === 'PENDING_REVIEW' ||
+    existingStatus === 'UNDER_REVIEW' ||
+    existingStatus === 'PROFILE_APPROVED' ||
+    existingStatus === 'AGREEMENT_UNDER_REVIEW' ||
+    existingStatus === 'AGREEMENT_REJECTED'
+  ) {
+    const isAgreementStage =
+      existingStatus === 'PROFILE_APPROVED' ||
+      existingStatus === 'AGREEMENT_UNDER_REVIEW' ||
+      existingStatus === 'AGREEMENT_REJECTED';
+    const accessState =
+      existingStatus === 'PROFILE_APPROVED'
+        ? 'AGREEMENT_PENDING'
+        : existingStatus === 'AGREEMENT_UNDER_REVIEW'
+          ? 'AGREEMENT_UNDER_REVIEW'
+          : existingStatus === 'AGREEMENT_REJECTED'
+            ? 'AGREEMENT_REJECTED'
+            : 'PENDING_APPROVAL';
     return c.json(
       {
-        error: 'Your Artist Profile is currently awaiting Super Admin approval and cannot be modified until review is complete.',
-        code: 'PENDING_APPROVAL',
-        accessState: 'PENDING_APPROVAL'
+        error: isAgreementStage
+          ? 'Your profile has already passed Stage 1 review and is locked during the Distribution Agreement stage.'
+          : 'Your Artist Profile is currently awaiting Super Admin approval and cannot be modified until review is complete.',
+        code: accessState,
+        accessState
       },
       409
     );
@@ -1139,12 +1171,32 @@ dashboardRoutes.post('/api/artist-profile/submit', async (c) => {
   const existing = await dbGetArtistProfileSubmission(sql, user.id);
   const existingStatus = normalizeArtistProfileStatus(existing?.status || user.artistProfileStatus);
 
-  if (existingStatus === 'PENDING_REVIEW' || existingStatus === 'UNDER_REVIEW') {
+  if (
+    existingStatus === 'PENDING_REVIEW' ||
+    existingStatus === 'UNDER_REVIEW' ||
+    existingStatus === 'PROFILE_APPROVED' ||
+    existingStatus === 'AGREEMENT_UNDER_REVIEW' ||
+    existingStatus === 'AGREEMENT_REJECTED'
+  ) {
+    const isAgreementStage =
+      existingStatus === 'PROFILE_APPROVED' ||
+      existingStatus === 'AGREEMENT_UNDER_REVIEW' ||
+      existingStatus === 'AGREEMENT_REJECTED';
+    const accessState =
+      existingStatus === 'PROFILE_APPROVED'
+        ? 'AGREEMENT_PENDING'
+        : existingStatus === 'AGREEMENT_UNDER_REVIEW'
+          ? 'AGREEMENT_UNDER_REVIEW'
+          : existingStatus === 'AGREEMENT_REJECTED'
+            ? 'AGREEMENT_REJECTED'
+            : 'PENDING_APPROVAL';
     return c.json(
       {
-        error: 'Your Artist Profile is already submitted and awaiting Super Admin approval.',
-        code: 'PENDING_APPROVAL',
-        accessState: 'PENDING_APPROVAL'
+        error: isAgreementStage
+          ? 'Your profile is already approved for Stage 1. Please complete your official Distribution Agreement upload instead.'
+          : 'Your Artist Profile is already submitted and awaiting Super Admin approval.',
+        code: accessState,
+        accessState
       },
       409
     );

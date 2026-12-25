@@ -65,6 +65,9 @@ import {
 import { OtpEmailPreviewModal } from '../components/admin/OtpEmailPreviewModal';
 import { AiAutomationDashboard } from '../components/admin/AiAutomationDashboard';
 import { SuperAdminSettingsHub } from '../components/admin/SuperAdminSettingsHub';
+import { SuperAdminDocumentsManager } from '../components/admin/SuperAdminDocumentsManager';
+import { SuperAdminAgreementsManager } from '../components/admin/SuperAdminAgreementsManager';
+import { CompanyContactsDirectory } from '../components/common/CompanyContactsDirectory';
 
 const PAGE_SIZE = 15;
 
@@ -671,6 +674,9 @@ export const SuperAdminDashboardPage: React.FC = () => {
     'artist-onboarding',
     'incomplete-profiles',
     'pending-profile-reviews',
+    'agreement-pending',
+    'agreement-under-review',
+    'agreement-rejected',
     'approved-artists',
     'rejected-profiles'
   ].includes(activeSubmenu);
@@ -2286,8 +2292,30 @@ export const SuperAdminDashboardPage: React.FC = () => {
             />
           )}
 
+          {/* ==================== 7B. DOCUMENTS & FILES ==================== */}
+          {activeTab === 'documents' && (
+            <SuperAdminDocumentsManager
+              token={token}
+              activeSubmenu={activeSubmenu}
+              showToast={showToast}
+            />
+          )}
+
+          {/* ==================== 7C. DISTRIBUTION AGREEMENTS ==================== */}
+          {activeTab === 'agreements' && (
+            <SuperAdminAgreementsManager
+              token={token}
+              activeSubmenu={activeSubmenu}
+              showToast={showToast}
+            />
+          )}
+
           {/* ==================== 8. SUPPORT & COMPLAINTS ==================== */}
-          {activeTab === 'support' && (
+          {activeTab === 'support' && activeSubmenu === 'company-contacts' && (
+            <CompanyContactsDirectory variant="admin" id="admin-company-contacts" />
+          )}
+
+          {activeTab === 'support' && activeSubmenu !== 'company-contacts' && (
             <div className="space-y-6">
               {[
                 { title: 'Artist Support Tickets', items: supportData.tickets, sourceType: 'ticket' as const },

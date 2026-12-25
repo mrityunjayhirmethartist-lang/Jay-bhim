@@ -1,4 +1,5 @@
 import {
+  AgreementAccountType,
   AiServiceSettings,
   ArtistAccessSummary,
   ArtistPricingContext,
@@ -27,9 +28,7 @@ export const DEFAULT_PLATFORM_SETTINGS: PlatformSettings = {
     distribution: true,
     youtubeContentId: true,
     smartLinks: true,
-    googleDrive: true,
-    googleSheets: true,
-    gmail: true
+    documents: true
   },
   paymentSettings: {
     currency: 'INR',
@@ -541,23 +540,53 @@ export function createEmptyDashboard(user: StoredUser): UserDashboardData {
   };
 }
 
+export function resolveAgreementAccountType(
+  user: Pick<StoredUser, 'role' | 'artistProfile'>,
+  profile?: Partial<ArtistProfilePayload> | null
+): AgreementAccountType {
+  const artistType = String(profile?.artistType || user.artistProfile?.artistType || '').trim().toLowerCase();
+  const role = String(user.role || '').trim().toLowerCase();
+  if (artistType === 'label' || role === 'label_manager' || role === 'label') {
+    return 'label';
+  }
+  return 'artist';
+}
+
 export function normalizeArtistProfileStatus(status?: unknown): ArtistProfileStatus {
   const s = String(status || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
-  if (s === 'APPROVED') return 'APPROVED';
-  if (s === 'REJECTED') return 'REJECTED';
+  if (s === 'APPROVED' || s === 'FULLY_APPROVED') return 'APPROVED';
+  if (s === 'AGREEMENT_UNDER_REVIEW') return 'AGREEMENT_UNDER_REVIEW';
+  if (s === 'AGREEMENT_REJECTED') return 'AGREEMENT_REJECTED';
+  if (s === 'PROFILE_APPROVED' || s === 'AGREEMENT_PENDING') return 'PROFILE_APPROVED';
+  if (s === 'REJECTED' || s === 'PROFILE_REJECTED') return 'REJECTED';
   if (s === 'CHANGES_REQUIRED' || s === 'CHANGES_REQUESTED') return 'CHANGES_REQUIRED';
   if (s === 'UNDER_REVIEW') return 'UNDER_REVIEW';
-  if (s === 'PENDING_REVIEW' || s === 'SUBMITTED' || s === 'PENDING_APPROVAL') return 'PENDING_REVIEW';
+  if (s === 'PENDING_REVIEW' || s === 'SUBMITTED' || s === 'PENDING_APPROVAL' || s === 'PROFILE_UNDER_REVIEW') return 'PENDING_REVIEW';
   return 'DRAFT';
 }
 
 export function toFrontendProfileStatus(
   status?: unknown
-): 'Incomplete' | 'Submitted' | 'Under Review' | 'Approved' | 'Changes Requested' | 'Rejected' {
+):
+  | 'Incomplete'
+  | 'Submitted'
+  | 'Under Review'
+  | 'Profile Approved – Agreement Pending'
+  | 'Agreement Under Review'
+  | 'Agreement Rejected'
+  | 'Approved'
+  | 'Changes Requested'
+  | 'Rejected' {
   const norm = normalizeArtistProfileStatus(status);
   switch (norm) {
     case 'APPROVED':
       return 'Approved';
+    case 'PROFILE_APPROVED':
+      return 'Profile Approved – Agreement Pending';
+    case 'AGREEMENT_UNDER_REVIEW':
+      return 'Agreement Under Review';
+    case 'AGREEMENT_REJECTED':
+      return 'Agreement Rejected';
     case 'REJECTED':
       return 'Rejected';
     case 'CHANGES_REQUIRED':
@@ -670,12 +699,21 @@ export function evaluateArtistAccessState(
     (rawStatus === 'REJECTED' || rawStatus === 'CHANGES_REQUIRED' ? submission?.reviewNotes : undefined);
   const reviewNotes = submission?.reviewNotes || (profileData as any)?.reviewNotes;
 
+  const accountType = resolveAgreementAccountType(user, profileData);
+  const agreementRejectionReason =
+    rawStatus === 'AGREEMENT_REJECTED'
+      ? submission?.rejectionReason || (profileData as any)?.lastAgreementRejectionReason || submission?.reviewNotes
+      : undefined;
+
   if (isPrivileged) {
     return {
       state: 'APPROVED',
       rawStatus: 'APPROVED',
       displayStatus: 'Approved',
       isApproved: true,
+      isProfileStageApproved: true,
+      canUploadAgreement: false,
+      accountType,
       isProfileComplete: true,
       canEditProfile: true,
       canSubmitProfile: false,
@@ -694,8 +732,11 @@ export function evaluateArtistAccessState(
     return {
       state: 'APPROVED',
       rawStatus,
-      displayStatus: 'Approved',
+      displayStatus: 'Fully Approved',
       isApproved: true,
+      isProfileStageApproved: true,
+      canUploadAgreement: false,
+      accountType,
       isProfileComplete: completion.isComplete,
       canEditProfile: true,
       canSubmitProfile: false,
@@ -714,12 +755,100 @@ export function evaluateArtistAccessState(
     };
   }
 
+  if (rawStatus === 'PROFILE_APPROVED') {
+    return {
+      state: 'AGREEMENT_PENDING',
+      rawStatus,
+      displayStatus: 'Profile Approved – Agreement Pending',
+      isApproved: false,
+      isProfileStageApproved: true,
+      canUploadAgreement: true,
+      accountType,
+      isProfileComplete: completion.isComplete,
+      canEditProfile: false,
+      canSubmitProfile: false,
+      canUploadMusic: false,
+      canPurchasePlan: false,
+      canAccessDashboard: false,
+      completionPercent: completion.percent,
+      missingFields: completion.missingFields,
+      reviewNotes,
+      submittedAt: submission?.submittedAt,
+      reviewedAt: submission?.reviewedAt,
+      isResubmission,
+      resubmissionCount,
+      resubmittedAt,
+      redirectTo: '/dashboard/approval-pending'
+    };
+  }
+
+  if (rawStatus === 'AGREEMENT_UNDER_REVIEW') {
+    return {
+      state: 'AGREEMENT_UNDER_REVIEW',
+      rawStatus,
+      displayStatus: 'Agreement Under Review',
+      isApproved: false,
+      isProfileStageApproved: true,
+      canUploadAgreement: false,
+      accountType,
+      isProfileComplete: completion.isComplete,
+      canEditProfile: false,
+      canSubmitProfile: false,
+      canUploadMusic: false,
+      canPurchasePlan: false,
+      canAccessDashboard: false,
+      completionPercent: completion.percent,
+      missingFields: completion.missingFields,
+      reviewNotes,
+      submittedAt: submission?.submittedAt,
+      reviewedAt: submission?.reviewedAt,
+      isResubmission,
+      resubmissionCount,
+      resubmittedAt,
+      redirectTo: '/dashboard/approval-pending'
+    };
+  }
+
+  if (rawStatus === 'AGREEMENT_REJECTED') {
+    return {
+      state: 'AGREEMENT_REJECTED',
+      rawStatus,
+      displayStatus: 'Agreement Rejected',
+      isApproved: false,
+      isProfileStageApproved: true,
+      canUploadAgreement: true,
+      accountType,
+      isProfileComplete: completion.isComplete,
+      canEditProfile: false,
+      canSubmitProfile: false,
+      canUploadMusic: false,
+      canPurchasePlan: false,
+      canAccessDashboard: false,
+      completionPercent: completion.percent,
+      missingFields: completion.missingFields,
+      rejectionReason:
+        agreementRejectionReason || 'Your signed Distribution Agreement requires updates. Please re-download, re-sign, and re-upload.',
+      agreementRejectionReason:
+        agreementRejectionReason || 'Your signed Distribution Agreement requires updates. Please re-download, re-sign, and re-upload.',
+      reviewNotes,
+      submittedAt: submission?.submittedAt,
+      reviewedAt: submission?.reviewedAt,
+      isResubmission,
+      resubmissionCount,
+      resubmittedAt,
+      redirectTo: '/dashboard/approval-pending'
+    };
+  }
+
   if (rawStatus === 'PENDING_REVIEW' || rawStatus === 'UNDER_REVIEW') {
     return {
       state: 'PENDING_APPROVAL',
       rawStatus,
-      displayStatus: rawStatus === 'UNDER_REVIEW' ? 'Under Review' : 'Submitted',
+      displayStatus: 'Profile Under Review',
       isApproved: false,
+      isProfileStageApproved: false,
+      canUploadAgreement: false,
+      accountType,
       isProfileComplete: completion.isComplete,
       canEditProfile: false,
       canSubmitProfile: false,
@@ -742,8 +871,11 @@ export function evaluateArtistAccessState(
     return {
       state: 'REJECTED',
       rawStatus,
-      displayStatus: rawStatus === 'CHANGES_REQUIRED' ? 'Changes Requested' : 'Rejected',
+      displayStatus: rawStatus === 'CHANGES_REQUIRED' ? 'Changes Requested' : 'Profile Rejected',
       isApproved: false,
+      isProfileStageApproved: false,
+      canUploadAgreement: false,
+      accountType,
       isProfileComplete: completion.isComplete,
       canEditProfile: true,
       canSubmitProfile: true,
@@ -768,6 +900,9 @@ export function evaluateArtistAccessState(
     rawStatus: 'DRAFT',
     displayStatus: 'Incomplete',
     isApproved: false,
+    isProfileStageApproved: false,
+    canUploadAgreement: false,
+    accountType,
     isProfileComplete: completion.isComplete,
     canEditProfile: true,
     canSubmitProfile: true,
@@ -870,11 +1005,17 @@ export function evaluateReleaseUploadEligibility(
   const access = evaluateArtistAccessState(user, submission);
   if (!access.isApproved) {
     const reason =
-      access.state === 'PENDING_APPROVAL'
-        ? 'Your Artist Profile is currently awaiting Super Admin approval. Uploads and release submissions remain locked until approved.'
-        : access.state === 'REJECTED'
-          ? `Your Artist Profile requires updates before you can upload releases. Reason: ${access.rejectionReason || 'Updates required.'}`
-          : 'Please complete and submit your Artist Profile for Super Admin approval before uploading releases.';
+      access.state === 'AGREEMENT_PENDING'
+        ? 'Your profile has been approved! Please download, sign, and upload your official Distribution Agreement to unlock uploads and account activation.'
+        : access.state === 'AGREEMENT_UNDER_REVIEW'
+          ? 'Your signed Distribution Agreement is under Super Admin review. Uploads and release submissions remain locked until final approval.'
+          : access.state === 'AGREEMENT_REJECTED'
+            ? `Your signed Distribution Agreement was rejected (${access.agreementRejectionReason || access.rejectionReason || 'Updates required'}). Please re-download, re-sign, and re-upload your agreement.`
+            : access.state === 'PENDING_APPROVAL'
+              ? 'Your Artist Profile is currently awaiting Super Admin approval. Uploads and release submissions remain locked until approved.'
+              : access.state === 'REJECTED'
+                ? `Your Artist Profile requires updates before you can upload releases. Reason: ${access.rejectionReason || 'Updates required.'}`
+                : 'Please complete and submit your Artist Profile for Super Admin approval before uploading releases.';
     return {
       eligible: false,
       code: access.state,

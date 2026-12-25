@@ -1,7 +1,8 @@
 import React from 'react';
 import { useRouter } from '../../context/RouterContext';
-import { Mail, ShieldCheck, Clock, MapPin } from 'lucide-react';
+import { Mail, ShieldCheck, Clock } from 'lucide-react';
 import { BrandLogo } from '../common/BrandLogo';
+import { FOOTER_CONTACT_LINKS } from '../../data/emailDirectory';
 
 export const PublicFooter: React.FC = () => {
   const { navigate } = useRouter();
@@ -19,19 +20,40 @@ export const PublicFooter: React.FC = () => {
               Naadferry Music Distribution is an independent digital music distribution and music label platform delivering global catalog administration and verified royalty tracking.
             </p>
             <div className="pt-2 space-y-2 text-xs text-slate-400">
-              <div className="flex items-center gap-2">
-                <Mail className="w-4 h-4 text-blue-400 shrink-0" />
-                <a href="mailto:rudraatmaa@gmail.com" className="text-slate-300 hover:text-white transition-colors">
-                  rudraatmaa@gmail.com
+              {FOOTER_CONTACT_LINKS.map((item) => (
+                <div key={item.email} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <Mail className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  <span className="text-slate-400">{item.label}:</span>
+                  <a
+                    href={`mailto:${item.email}`}
+                    className="text-slate-300 font-mono hover:text-white transition-colors break-all"
+                  >
+                    {item.email}
+                  </a>
+                </div>
+              ))}
+              <div className="pt-0.5">
+                <a
+                  href="/contact#email-directory"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate('/contact');
+                    window.setTimeout(() => {
+                      document.getElementById('email-directory')?.scrollIntoView({ behavior: 'smooth' });
+                    }, 80);
+                  }}
+                  className="text-blue-400 hover:text-blue-300 font-medium transition-colors"
+                >
+                  View Complete Contact Directory →
                 </a>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 pt-1">
                 <Clock className="w-4 h-4 text-blue-400 shrink-0" />
                 <span>Desk Hours: Mon–Fri, 10:00 AM – 6:00 PM IST (Response: 24–48h)</span>
               </div>
               <div className="flex items-center gap-2">
                 <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>Direct Artist Payouts via Verified IMPS & UPI</span>
+                <span>Direct Artist Payouts via Verified IMPS &amp; UPI</span>
               </div>
             </div>
           </div>

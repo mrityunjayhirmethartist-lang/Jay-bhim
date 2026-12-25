@@ -3,6 +3,7 @@ import { useRouter } from '../../context/RouterContext';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ArtistNotificationPopup } from './ArtistNotificationPopup';
+import { AgreementApprovalPopup } from './AgreementApprovalPopup';
 import { BrandLogo } from '../common/BrandLogo';
 import {
   LayoutDashboard,
@@ -31,14 +32,17 @@ import {
   Home,
   Sun,
   Moon,
-  HardDrive,
-  FileSpreadsheet,
-  Mail,
+  FileText,
   Lock,
   Clock,
   AlertTriangle
 } from 'lucide-react';
-import { deriveArtistAccessState, isArtistApproved, isPrivilegedUser } from '../../utils/artistAccess';
+import {
+  deriveArtistAccessState,
+  isApprovalPendingRouteState,
+  isArtistApproved,
+  isPrivilegedUser
+} from '../../utils/artistAccess';
 
 interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -95,9 +99,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, titl
     { label: 'YouTube', href: '/dashboard/youtube', icon: Youtube },
     { label: 'Manage Artists', href: '/dashboard/artists', icon: Mic2 },
     { label: 'Smart Links', href: '/dashboard/smart-links', icon: Share2 },
-    { label: 'Google Drive', href: '/dashboard/drive', icon: HardDrive },
-    { label: 'Google Sheets', href: '/dashboard/sheets', icon: FileSpreadsheet },
-    { label: 'Gmail', href: '/dashboard/gmail', icon: Mail },
+    { label: 'Documents & Resources', href: '/dashboard/documents', icon: FileText },
     { label: 'Other Requests', href: '/dashboard/other-requests', icon: FileEdit }
   ];
 
@@ -107,7 +109,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, titl
 
   const handleNav = (href: string) => {
     if (!approved && !unlockedPaths.has(href)) {
-      navigate(accessState === 'PENDING_APPROVAL' ? '/dashboard/approval-pending' : '/dashboard/profile');
+      navigate(isApprovalPendingRouteState(accessState) ? '/dashboard/approval-pending' : '/dashboard/profile');
       setMobileDrawerOpen(false);
       return;
     }
@@ -126,6 +128,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, titl
     <div className="min-h-screen bg-[#070b14] text-slate-100 flex flex-col font-sans dashboard-root transition-colors duration-200">
       {/* 48-Hour Active Decision Popup */}
       <ArtistNotificationPopup />
+      {/* Mandatory Two-Step Agreement Upload Popup */}
+      <AgreementApprovalPopup />
 
       {/* Top Header */}
       <header className="sticky top-0 z-30 h-16 bg-[#090e1a]/95 backdrop-blur-md border-b border-slate-800/90 flex items-center justify-between px-4 sm:px-6">
@@ -497,28 +501,44 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, titl
             {!approved && (
               <div
                 className={`mb-5 p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-3 ${
-                  accessState === 'PENDING_APPROVAL'
-                    ? 'bg-blue-950/35 border-blue-500/40 text-blue-200'
-                    : accessState === 'REJECTED'
-                      ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
-                      : 'bg-amber-950/35 border-amber-500/40 text-amber-200'
+                  accessState === 'AGREEMENT_PENDING'
+                    ? 'bg-emerald-950/35 border-emerald-500/40 text-emerald-200'
+                    : accessState === 'AGREEMENT_UNDER_REVIEW' || accessState === 'PENDING_APPROVAL'
+                      ? 'bg-blue-950/35 border-blue-500/40 text-blue-200'
+                      : accessState === 'REJECTED' || accessState === 'AGREEMENT_REJECTED'
+                        ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                        : 'bg-amber-950/35 border-amber-500/40 text-amber-200'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
-                  {accessState === 'PENDING_APPROVAL' ? (
+                  {accessState === 'PENDING_APPROVAL' || accessState === 'AGREEMENT_UNDER_REVIEW' ? (
                     <Clock className="w-4 h-4 shrink-0 text-blue-400" />
                   ) : (
-                    <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+                    <AlertTriangle
+                      className={`w-4 h-4 shrink-0 ${
+                        accessState === 'AGREEMENT_PENDING'
+                          ? 'text-emerald-400'
+                          : accessState === 'REJECTED' || accessState === 'AGREEMENT_REJECTED'
+                            ? 'text-rose-400'
+                            : 'text-amber-400'
+                      }`}
+                    />
                   )}
                   <span>
-                    {accessState === 'PENDING_APPROVAL'
-                      ? 'Dashboard features, uploads, plans, and payments are locked while your Artist Profile is awaiting Super Admin approval.'
-                      : accessState === 'REJECTED'
-                        ? 'Your Artist Profile requires updates. Correct and resubmit your profile to unlock dashboard access and payments.'
-                        : 'Complete and submit all mandatory Artist Profile details to unlock dashboard access, uploads, plans, and payments.'}
+                    {accessState === 'AGREEMENT_PENDING'
+                      ? 'Profile approved! Download, sign, and upload your official Distribution Agreement to activate your account.'
+                      : accessState === 'AGREEMENT_UNDER_REVIEW'
+                        ? 'Your signed Distribution Agreement is under Super Admin review. Uploads, releases, and payments unlock after final approval.'
+                        : accessState === 'AGREEMENT_REJECTED'
+                          ? 'Your signed Distribution Agreement was rejected. Please review the reason, re-download, re-sign, and upload again.'
+                          : accessState === 'PENDING_APPROVAL'
+                            ? 'Dashboard features, uploads, plans, and payments are locked while your Artist Profile is awaiting Super Admin approval.'
+                            : accessState === 'REJECTED'
+                              ? 'Your Artist Profile requires updates. Correct and resubmit your profile to unlock dashboard access and payments.'
+                              : 'Complete and submit all mandatory Artist Profile details to unlock dashboard access, uploads, plans, and payments.'}
                   </span>
                 </div>
-                {accessState === 'PENDING_APPROVAL' && path !== '/dashboard/approval-pending' && (
+                {isApprovalPendingRouteState(accessState) && path !== '/dashboard/approval-pending' && (
                   <button
                     type="button"
                     onClick={() => navigate('/dashboard/approval-pending')}

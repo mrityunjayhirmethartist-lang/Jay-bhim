@@ -194,11 +194,17 @@ export async function buildApprovalBlockedResponse(
   actionLabel = 'this action'
 ) {
   const message =
-    access.state === 'PENDING_APPROVAL'
-      ? `Access locked: Your Artist Profile is awaiting Super Admin approval. You cannot perform ${actionLabel} until approved.`
-      : access.state === 'REJECTED'
-        ? `Access locked: Your Artist Profile was rejected (${access.rejectionReason || 'Updates required'}). Please correct and resubmit your profile to unlock ${actionLabel}.`
-        : `Access locked: Please complete and submit your Artist Profile for Super Admin approval before you can perform ${actionLabel}.`;
+    access.state === 'AGREEMENT_PENDING'
+      ? `Access locked: Your profile is approved, but you must download, sign, and upload your official Distribution Agreement before you can perform ${actionLabel}.`
+      : access.state === 'AGREEMENT_UNDER_REVIEW'
+        ? `Access locked: Your signed Distribution Agreement is under Super Admin review. You cannot perform ${actionLabel} until final approval is granted.`
+        : access.state === 'AGREEMENT_REJECTED'
+          ? `Access locked: Your signed Distribution Agreement was rejected (${access.agreementRejectionReason || access.rejectionReason || 'Updates required'}). Please re-upload your signed agreement to unlock ${actionLabel}.`
+          : access.state === 'PENDING_APPROVAL'
+            ? `Access locked: Your Artist Profile is awaiting Super Admin approval. You cannot perform ${actionLabel} until approved.`
+            : access.state === 'REJECTED'
+              ? `Access locked: Your Artist Profile was rejected (${access.rejectionReason || 'Updates required'}). Please correct and resubmit your profile to unlock ${actionLabel}.`
+              : `Access locked: Please complete and submit your Artist Profile for Super Admin approval before you can perform ${actionLabel}.`;
 
   return c.json(
     {

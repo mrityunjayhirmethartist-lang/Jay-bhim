@@ -467,7 +467,7 @@ export const ExecutiveReportsPanel: React.FC<{
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `rudraatma-${selectedType}-report.${format}`;
+      a.download = `naadferry-${selectedType}-report.${format}`;
       a.click();
       URL.revokeObjectURL(url);
     } catch (err: any) {

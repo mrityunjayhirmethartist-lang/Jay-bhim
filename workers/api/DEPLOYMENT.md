@@ -1,6 +1,6 @@
 # Naadferry Music Distribution API (`rudraatma-api-v2`) — Deployment & Auth Architecture
 
-This Worker serves the production backend at `https://api.naadferry.online`.
+This Worker serves the production backend at `https://api.rudraatmaa.online`.
 
 ## 1. Required Cloudflare Secrets
 
@@ -42,8 +42,8 @@ npx wrangler deploy
 
 After deploying, verify:
 
-- `GET https://api.naadferry.online/health` → HTTP 200 `{ "status": "ok", "service": "rudraatma-api-v2", "database": "connected" }`
-- `GET https://api.naadferry.online/ready` → HTTP 200 `{ "status": "ready", ... }`
+- `GET https://api.rudraatmaa.online/health` → HTTP 200 `{ "status": "ok", "service": "rudraatma-api-v2", "database": "connected" }`
+- `GET https://api.rudraatmaa.online/ready` → HTTP 200 `{ "status": "ready", ... }`
 
 ## 4. Separated Authentication Architecture (Unified Backend + Mandatory Email OTP)
 

@@ -97,9 +97,7 @@ export const corsAndSecurityHeaders: MiddlewareHandler<AppHonoEnv> = async (c, n
     path.startsWith('/api/super-admin') ||
     path.startsWith('/api/notifications') ||
     path.startsWith('/api/youtube') ||
-    path.startsWith('/api/drive') ||
-    path.startsWith('/api/sheets') ||
-    path.startsWith('/api/gmail')
+    path.startsWith('/api/documents')
   ) {
     c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     c.header('Pragma', 'no-cache');

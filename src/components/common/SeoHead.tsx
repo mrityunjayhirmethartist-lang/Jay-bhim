@@ -351,7 +351,7 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
     }
     case '/contact': {
       const title = 'Contact Us | Naadferry Music Distribution';
-      const description = 'Contact Naadferry Music Distribution at rudraatmaa@gmail.com for release support, label onboarding, royalty questions, and copyright inquiries.';
+      const description = 'Contact Naadferry Music Distribution at support@naadferry.online or browse our departmental email directory for release support, label onboarding, royalty questions, and copyright inquiries.';
       return {
         title,
         description,

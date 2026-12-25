@@ -1,5 +1,7 @@
 import { neon, Pool } from '@neondatabase/serverless';
 import {
+  AgreementAccountType,
+  AgreementTemplateRecord,
   AiReviewJob,
   AiReviewResult,
   AiServiceSettings,
@@ -7,16 +9,17 @@ import {
   OAuthStateRecord,
   OtpPurpose,
   OtpRecord,
+  PlatformDocumentRecord,
   PlatformSettings,
   PricingAuditLogEntry,
   RazorpayOrderRecord,
   Session,
+  SignedAgreementRecord,
+  SignedAgreementStatus,
   SqlDriver,
   StoredNotification,
   StoredUser,
   UserDashboardData,
-  UserDriveConnection,
-  UserGmailConnection,
   WorkerEnv,
   YoutubeConnectionRecord
 } from '../types';
@@ -908,84 +911,148 @@ export async function dbGetUploadedFile(sql: SqlDriver, fileId: string) {
   };
 }
 
-// ==================== DRIVE / GMAIL / YOUTUBE / OAUTH STATES ====================
-
-export async function dbSaveDriveConnection(sql: SqlDriver, conn: UserDriveConnection): Promise<void> {
-  await sql.query(
-    `INSERT INTO drive_connections (user_id, access_token, email, display_name, photo_url, connected_at)
-     VALUES ($1,$2,$3,$4,$5,$6)
-     ON CONFLICT (user_id) DO UPDATE SET
-       access_token = EXCLUDED.access_token,
-       email = EXCLUDED.email,
-       display_name = EXCLUDED.display_name,
-       photo_url = EXCLUDED.photo_url,
-       connected_at = EXCLUDED.connected_at`,
-    [conn.userId, conn.accessToken, conn.email || null, conn.displayName || null, conn.photoUrl || null, conn.connectedAt]
-  );
+export async function dbDeleteUploadedFile(sql: SqlDriver, fileId: string): Promise<void> {
+  await sql.query(`DELETE FROM uploaded_files WHERE id = $1`, [fileId]);
 }
 
-export async function dbGetDriveConnection(sql: SqlDriver, userId: string): Promise<UserDriveConnection | null> {
-  const res = await sql.query(`SELECT * FROM drive_connections WHERE user_id = $1 LIMIT 1`, [userId]);
-  const r = res.rows[0];
-  if (!r) return null;
+// ==================== PLATFORM DOCUMENTS (DIRECT UPLOAD & MANAGEMENT) ====================
+
+function mapPlatformDocumentRow(r: any): PlatformDocumentRecord {
+  const vis = String(r.visibility || 'draft');
+  const visibility = (vis === 'published' || vis === 'private' ? vis : 'draft') as PlatformDocumentRecord['visibility'];
   return {
-    userId: r.user_id,
-    accessToken: r.access_token,
-    email: r.email || undefined,
-    displayName: r.display_name || undefined,
-    photoUrl: r.photo_url || undefined,
-    connectedAt: Number(r.connected_at)
+    id: String(r.id),
+    title: String(r.title || ''),
+    description: String(r.description || ''),
+    category: String(r.category || 'General'),
+    fileId: String(r.file_id),
+    originalName: String(r.original_name),
+    extension: String(r.extension).toLowerCase(),
+    mimeType: String(r.mime_type || 'application/octet-stream'),
+    sizeBytes: Number(r.size_bytes || 0),
+    storageProvider: String(r.storage_provider || 'postgres'),
+    visibility,
+    isPublished: Boolean(r.is_published) && visibility === 'published',
+    version: Number(r.version || 1),
+    downloadCount: Number(r.download_count || 0),
+    uploadedById: String(r.uploaded_by_id || ''),
+    uploadedByEmail: String(r.uploaded_by_email || ''),
+    publishedAt: r.published_at ? new Date(r.published_at).toISOString() : null,
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+    updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : new Date().toISOString()
   };
 }
 
-export async function dbDeleteDriveConnection(sql: SqlDriver, userId: string): Promise<void> {
-  await sql.query(`DELETE FROM drive_connections WHERE user_id = $1`, [userId]);
-}
-
-export async function dbSaveGmailConnection(sql: SqlDriver, conn: UserGmailConnection): Promise<void> {
+export async function dbInsertPlatformDocument(sql: SqlDriver, doc: PlatformDocumentRecord): Promise<void> {
   await sql.query(
-    `INSERT INTO gmail_connections (user_id, access_token, refresh_token, expiry_date, email, display_name, photo_url, connected_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-     ON CONFLICT (user_id) DO UPDATE SET
-       access_token = EXCLUDED.access_token,
-       refresh_token = COALESCE(EXCLUDED.refresh_token, gmail_connections.refresh_token),
-       expiry_date = EXCLUDED.expiry_date,
-       email = EXCLUDED.email,
-       display_name = EXCLUDED.display_name,
-       photo_url = EXCLUDED.photo_url,
-       connected_at = EXCLUDED.connected_at`,
+    `INSERT INTO platform_documents (
+       id, title, description, category, file_id, original_name, extension, mime_type,
+       size_bytes, storage_provider, visibility, is_published, version, download_count,
+       uploaded_by_id, uploaded_by_email, published_at, created_at, updated_at
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
     [
-      conn.userId,
-      conn.accessToken,
-      conn.refreshToken || null,
-      conn.expiryDate ?? null,
-      conn.email || null,
-      conn.displayName || null,
-      conn.photoUrl || null,
-      conn.connectedAt
+      doc.id,
+      doc.title,
+      doc.description,
+      doc.category,
+      doc.fileId,
+      doc.originalName,
+      doc.extension,
+      doc.mimeType,
+      doc.sizeBytes,
+      doc.storageProvider,
+      doc.visibility,
+      doc.isPublished,
+      doc.version,
+      doc.downloadCount,
+      doc.uploadedById,
+      doc.uploadedByEmail,
+      doc.publishedAt || null,
+      doc.createdAt,
+      doc.updatedAt
     ]
   );
 }
 
-export async function dbGetGmailConnection(sql: SqlDriver, userId: string): Promise<UserGmailConnection | null> {
-  const res = await sql.query(`SELECT * FROM gmail_connections WHERE user_id = $1 LIMIT 1`, [userId]);
-  const r = res.rows[0];
-  if (!r) return null;
-  return {
-    userId: r.user_id,
-    accessToken: r.access_token,
-    refreshToken: r.refresh_token || undefined,
-    expiryDate: r.expiry_date !== null && r.expiry_date !== undefined ? Number(r.expiry_date) : undefined,
-    email: r.email || undefined,
-    displayName: r.display_name || undefined,
-    photoUrl: r.photo_url || undefined,
-    connectedAt: Number(r.connected_at)
-  };
+export async function dbListPlatformDocuments(
+  sql: SqlDriver,
+  opts?: { publishedOnly?: boolean }
+): Promise<PlatformDocumentRecord[]> {
+  const res = opts?.publishedOnly
+    ? await sql.query(
+        `SELECT * FROM platform_documents
+         WHERE visibility = 'published' AND is_published = true
+         ORDER BY COALESCE(published_at, updated_at, created_at) DESC`
+      )
+    : await sql.query(`SELECT * FROM platform_documents ORDER BY updated_at DESC, created_at DESC`);
+  return res.rows.map(mapPlatformDocumentRow);
 }
 
-export async function dbDeleteGmailConnection(sql: SqlDriver, userId: string): Promise<void> {
-  await sql.query(`DELETE FROM gmail_connections WHERE user_id = $1`, [userId]);
+export async function dbGetPlatformDocumentById(
+  sql: SqlDriver,
+  id: string
+): Promise<PlatformDocumentRecord | null> {
+  const res = await sql.query(
+    `SELECT * FROM platform_documents WHERE id = $1 OR file_id = $1 LIMIT 1`,
+    [id]
+  );
+  return res.rows[0] ? mapPlatformDocumentRow(res.rows[0]) : null;
 }
+
+export async function dbUpdatePlatformDocument(sql: SqlDriver, doc: PlatformDocumentRecord): Promise<void> {
+  await sql.query(
+    `UPDATE platform_documents
+     SET title = $2,
+         description = $3,
+         category = $4,
+         file_id = $5,
+         original_name = $6,
+         extension = $7,
+         mime_type = $8,
+         size_bytes = $9,
+         storage_provider = $10,
+         visibility = $11,
+         is_published = $12,
+         version = $13,
+         published_at = $14,
+         updated_at = $15
+     WHERE id = $1`,
+    [
+      doc.id,
+      doc.title,
+      doc.description,
+      doc.category,
+      doc.fileId,
+      doc.originalName,
+      doc.extension,
+      doc.mimeType,
+      doc.sizeBytes,
+      doc.storageProvider,
+      doc.visibility,
+      doc.isPublished,
+      doc.version,
+      doc.publishedAt || null,
+      doc.updatedAt
+    ]
+  );
+}
+
+export async function dbIncrementDocumentDownloadCount(sql: SqlDriver, id: string): Promise<number> {
+  const res = await sql.query(
+    `UPDATE platform_documents
+     SET download_count = COALESCE(download_count, 0) + 1
+     WHERE id = $1
+     RETURNING download_count`,
+    [id]
+  );
+  return Number(res.rows[0]?.download_count || 0);
+}
+
+export async function dbDeletePlatformDocument(sql: SqlDriver, id: string): Promise<void> {
+  await sql.query(`DELETE FROM platform_documents WHERE id = $1`, [id]);
+}
+
+// ==================== YOUTUBE / OAUTH STATES ====================
 
 export async function dbSaveOAuthState(sql: SqlDriver, record: OAuthStateRecord): Promise<void> {
   const now = Date.now();
@@ -2197,3 +2264,287 @@ export async function dbListAcoustIdMatches(sql: SqlDriver, releaseId: string) {
     createdAt: new Date(r.created_at).toISOString()
   }));
 }
+
+// ==================== TWO-STEP APPROVAL: AGREEMENT TEMPLATES & SIGNED AGREEMENTS ====================
+
+function mapAgreementTemplateRow(r: any): AgreementTemplateRecord {
+  const agreementType = (String(r.agreement_type || 'artist').toLowerCase() === 'label' ? 'label' : 'artist') as AgreementAccountType;
+  return {
+    id: String(r.id),
+    agreementType,
+    title: String(r.title || ''),
+    description: String(r.description || ''),
+    version: Number(r.version || 1),
+    fileId: String(r.file_id),
+    originalName: String(r.original_name || 'agreement.pdf'),
+    mimeType: String(r.mime_type || 'application/pdf'),
+    sizeBytes: Number(r.size_bytes || 0),
+    storageProvider: String(r.storage_provider || 'postgres'),
+    isActive: Boolean(r.is_active),
+    uploadedById: String(r.uploaded_by_id || ''),
+    uploadedByEmail: String(r.uploaded_by_email || ''),
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+    updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : new Date().toISOString()
+  };
+}
+
+function mapSignedAgreementRow(r: any): SignedAgreementRecord {
+  const accountType = (String(r.account_type || 'artist').toLowerCase() === 'label' ? 'label' : 'artist') as AgreementAccountType;
+  const rawStatus = String(r.status || 'UNDER_REVIEW').toUpperCase();
+  const status = (rawStatus === 'APPROVED' || rawStatus === 'REJECTED' ? rawStatus : 'UNDER_REVIEW') as SignedAgreementStatus;
+  return {
+    id: String(r.id),
+    userId: String(r.user_id),
+    userEmail: String(r.user_email || ''),
+    artistName: String(r.artist_name || ''),
+    accountType,
+    templateId: r.template_id ? String(r.template_id) : null,
+    templateVersion: Number(r.template_version || 1),
+    templateTitle: String(r.template_title || ''),
+    fileId: String(r.file_id),
+    originalName: String(r.original_name || 'signed-agreement.pdf'),
+    mimeType: String(r.mime_type || 'application/pdf'),
+    sizeBytes: Number(r.size_bytes || 0),
+    storageProvider: String(r.storage_provider || 'postgres'),
+    status,
+    rejectionReason: r.rejection_reason ? String(r.rejection_reason) : null,
+    reviewNotes: r.review_notes ? String(r.review_notes) : null,
+    reviewedBy: r.reviewed_by ? String(r.reviewed_by) : null,
+    submittedAt: r.submitted_at ? new Date(r.submitted_at).toISOString() : new Date().toISOString(),
+    reviewedAt: r.reviewed_at ? new Date(r.reviewed_at).toISOString() : null,
+    updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : new Date().toISOString()
+  };
+}
+
+export async function dbGetNextAgreementTemplateVersion(
+  sql: SqlDriver,
+  agreementType: AgreementAccountType
+): Promise<number> {
+  const res = await sql.query(
+    `SELECT COALESCE(MAX(version), 0)::int AS max_ver FROM agreement_templates WHERE agreement_type = $1`,
+    [agreementType]
+  );
+  return Number(res.rows[0]?.max_ver || 0) + 1;
+}
+
+export async function dbInsertAgreementTemplate(
+  sql: SqlDriver,
+  tpl: AgreementTemplateRecord
+): Promise<void> {
+  await sql.query(
+    `INSERT INTO agreement_templates (
+       id, agreement_type, title, description, version, file_id, original_name,
+       mime_type, size_bytes, storage_provider, is_active, uploaded_by_id,
+       uploaded_by_email, created_at, updated_at
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+    [
+      tpl.id,
+      tpl.agreementType,
+      tpl.title,
+      tpl.description,
+      tpl.version,
+      tpl.fileId,
+      tpl.originalName,
+      tpl.mimeType,
+      tpl.sizeBytes,
+      tpl.storageProvider,
+      tpl.isActive,
+      tpl.uploadedById,
+      tpl.uploadedByEmail,
+      tpl.createdAt,
+      tpl.updatedAt
+    ]
+  );
+}
+
+export async function dbListAgreementTemplates(
+  sql: SqlDriver,
+  agreementType?: AgreementAccountType
+): Promise<AgreementTemplateRecord[]> {
+  const res = agreementType
+    ? await sql.query(
+        `SELECT * FROM agreement_templates WHERE agreement_type = $1 ORDER BY version DESC, created_at DESC`,
+        [agreementType]
+      )
+    : await sql.query(`SELECT * FROM agreement_templates ORDER BY agreement_type ASC, version DESC, created_at DESC`);
+  return res.rows.map(mapAgreementTemplateRow);
+}
+
+export async function dbGetActiveAgreementTemplate(
+  sql: SqlDriver,
+  agreementType: AgreementAccountType
+): Promise<AgreementTemplateRecord | null> {
+  const res = await sql.query(
+    `SELECT * FROM agreement_templates
+     WHERE agreement_type = $1 AND is_active = true
+     ORDER BY version DESC, updated_at DESC
+     LIMIT 1`,
+    [agreementType]
+  );
+  return res.rows[0] ? mapAgreementTemplateRow(res.rows[0]) : null;
+}
+
+export async function dbGetAgreementTemplateById(
+  sql: SqlDriver,
+  id: string
+): Promise<AgreementTemplateRecord | null> {
+  const res = await sql.query(
+    `SELECT * FROM agreement_templates WHERE id = $1 OR file_id = $1 LIMIT 1`,
+    [id]
+  );
+  return res.rows[0] ? mapAgreementTemplateRow(res.rows[0]) : null;
+}
+
+export async function dbDeactivateAgreementTemplatesByType(
+  sql: SqlDriver,
+  agreementType: AgreementAccountType,
+  excludeId?: string
+): Promise<void> {
+  if (excludeId) {
+    await sql.query(
+      `UPDATE agreement_templates SET is_active = false, updated_at = NOW() WHERE agreement_type = $1 AND id <> $2 AND is_active = true`,
+      [agreementType, excludeId]
+    );
+  } else {
+    await sql.query(
+      `UPDATE agreement_templates SET is_active = false, updated_at = NOW() WHERE agreement_type = $1 AND is_active = true`,
+      [agreementType]
+    );
+  }
+}
+
+export async function dbUpdateAgreementTemplate(
+  sql: SqlDriver,
+  tpl: AgreementTemplateRecord
+): Promise<void> {
+  await sql.query(
+    `UPDATE agreement_templates
+     SET title = $2,
+         description = $3,
+         is_active = $4,
+         updated_at = $5
+     WHERE id = $1`,
+    [tpl.id, tpl.title, tpl.description, tpl.isActive, tpl.updatedAt]
+  );
+}
+
+export async function dbDeleteAgreementTemplate(sql: SqlDriver, id: string): Promise<void> {
+  await sql.query(`DELETE FROM agreement_templates WHERE id = $1`, [id]);
+}
+
+export async function dbInsertSignedAgreement(
+  sql: SqlDriver,
+  record: SignedAgreementRecord
+): Promise<void> {
+  await sql.query(
+    `INSERT INTO signed_agreements (
+       id, user_id, user_email, artist_name, account_type, template_id, template_version,
+       template_title, file_id, original_name, mime_type, size_bytes, storage_provider,
+       status, rejection_reason, review_notes, reviewed_by, submitted_at, reviewed_at, updated_at
+     ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+    [
+      record.id,
+      record.userId,
+      record.userEmail,
+      record.artistName,
+      record.accountType,
+      record.templateId || null,
+      record.templateVersion,
+      record.templateTitle,
+      record.fileId,
+      record.originalName,
+      record.mimeType,
+      record.sizeBytes,
+      record.storageProvider,
+      record.status,
+      record.rejectionReason || null,
+      record.reviewNotes || null,
+      record.reviewedBy || null,
+      record.submittedAt,
+      record.reviewedAt || null,
+      record.updatedAt
+    ]
+  );
+}
+
+export async function dbListSignedAgreements(
+  sql: SqlDriver,
+  filters?: { status?: string; accountType?: string }
+): Promise<SignedAgreementRecord[]> {
+  const res = await sql.query(`SELECT * FROM signed_agreements ORDER BY submitted_at DESC LIMIT 1000`);
+  let items = res.rows.map(mapSignedAgreementRow);
+  if (filters?.status && filters.status.toUpperCase() !== 'ALL') {
+    const s = filters.status.toUpperCase();
+    items = items.filter((i) => i.status === s);
+  }
+  if (filters?.accountType && filters.accountType.toLowerCase() !== 'all') {
+    const t = filters.accountType.toLowerCase();
+    items = items.filter((i) => i.accountType === t);
+  }
+  return items;
+}
+
+export async function dbListSignedAgreementsByUser(
+  sql: SqlDriver,
+  userId: string
+): Promise<SignedAgreementRecord[]> {
+  const res = await sql.query(
+    `SELECT * FROM signed_agreements WHERE user_id = $1 ORDER BY submitted_at DESC LIMIT 50`,
+    [userId]
+  );
+  return res.rows.map(mapSignedAgreementRow);
+}
+
+export async function dbGetLatestSignedAgreementByUser(
+  sql: SqlDriver,
+  userId: string
+): Promise<SignedAgreementRecord | null> {
+  const res = await sql.query(
+    `SELECT * FROM signed_agreements WHERE user_id = $1 ORDER BY submitted_at DESC LIMIT 1`,
+    [userId]
+  );
+  return res.rows[0] ? mapSignedAgreementRow(res.rows[0]) : null;
+}
+
+export async function dbGetSignedAgreementById(
+  sql: SqlDriver,
+  id: string
+): Promise<SignedAgreementRecord | null> {
+  const res = await sql.query(
+    `SELECT * FROM signed_agreements WHERE id = $1 OR file_id = $1 LIMIT 1`,
+    [id]
+  );
+  return res.rows[0] ? mapSignedAgreementRow(res.rows[0]) : null;
+}
+
+export async function dbUpdateSignedAgreementReview(
+  sql: SqlDriver,
+  params: {
+    id: string;
+    status: SignedAgreementStatus;
+    rejectionReason?: string | null;
+    reviewNotes?: string | null;
+    reviewedBy: string;
+    reviewedAt: string;
+  }
+): Promise<void> {
+  await sql.query(
+    `UPDATE signed_agreements
+     SET status = $2,
+         rejection_reason = $3,
+         review_notes = $4,
+         reviewed_by = $5,
+         reviewed_at = $6,
+         updated_at = $6
+     WHERE id = $1`,
+    [
+      params.id,
+      params.status,
+      params.rejectionReason || null,
+      params.reviewNotes || null,
+      params.reviewedBy,
+      params.reviewedAt
+    ]
+  );
+}
+

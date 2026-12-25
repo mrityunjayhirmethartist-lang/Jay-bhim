@@ -2,6 +2,7 @@ import React from 'react';
 import { useRouter } from '../context/RouterContext';
 import { PublicHeader } from '../components/layout/PublicHeader';
 import { PublicFooter } from '../components/layout/PublicFooter';
+import { LEGAL_CONTACTS } from '../data/emailDirectory';
 
 interface PolicySection {
   heading: string;
@@ -99,7 +100,7 @@ export const LegalPage: React.FC = () => {
               heading: '10. Contact Us',
               paragraphs: [
                 'For privacy-related questions or requests, contact:',
-                'Email: rudraatmaa@gmail.com',
+                'Email: privacy@naadferry.online',
                 'Website: Naadferry Music Distribution'
               ]
             }
@@ -230,7 +231,7 @@ export const LegalPage: React.FC = () => {
               heading: '10. Contact',
               paragraphs: [
                 'For questions about these Terms and Conditions, contact:',
-                'rudraatmaa@gmail.com'
+                'legal@naadferry.online'
               ]
             }
           ]
@@ -307,22 +308,22 @@ export const LegalPage: React.FC = () => {
                   {sec.text && <p>{sec.text}</p>}
                   {sec.paragraphs?.map((pText, pIdx) => (
                     <p key={pIdx}>
-                      {pText === 'Email: rudraatmaa@gmail.com' ? (
+                      {pText === 'Email: privacy@naadferry.online' ? (
                         <>
                           Email:{' '}
                           <a
-                            href="mailto:rudraatmaa@gmail.com"
-                            className="text-blue-400 hover:underline font-medium"
+                            href="mailto:privacy@naadferry.online"
+                            className="text-blue-400 hover:underline font-mono font-medium"
                           >
-                            rudraatmaa@gmail.com
+                            privacy@naadferry.online
                           </a>
                         </>
-                      ) : pText === 'rudraatmaa@gmail.com' ? (
+                      ) : pText === 'legal@naadferry.online' ? (
                         <a
-                          href="mailto:rudraatmaa@gmail.com"
-                          className="text-blue-400 hover:underline font-medium"
+                          href="mailto:legal@naadferry.online"
+                          className="text-blue-400 hover:underline font-mono font-medium"
                         >
-                          rudraatmaa@gmail.com
+                          legal@naadferry.online
                         </a>
                       ) : (
                         pText
@@ -340,13 +341,39 @@ export const LegalPage: React.FC = () => {
               ))}
             </div>
 
-            <div className="pt-6 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
-              <span>Questions or legal inquiries?</span>
+            {/* Official Legal & Copyright Email Contacts */}
+            <div className="pt-6 border-t border-slate-800 space-y-3">
+              <h2 className="text-sm font-bold text-white font-display">
+                Legal, Copyright, DMCA &amp; Privacy Contacts
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                {LEGAL_CONTACTS.map((item) => (
+                  <div
+                    key={item.email}
+                    className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800/90 space-y-1"
+                  >
+                    <div className="font-semibold text-white">{item.label}</div>
+                    <a
+                      href={`mailto:${item.email}`}
+                      className="text-blue-400 hover:text-blue-300 hover:underline font-mono break-all block"
+                    >
+                      {item.email}
+                    </a>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      {item.description}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="pt-5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+              <span>Questions or legal enquiries?</span>
               <button
                 onClick={() => navigate('/contact')}
                 className="text-blue-400 hover:underline"
               >
-                Contact Us
+                View Complete Contact Directory
               </button>
             </div>
           </div>

@@ -12,7 +12,12 @@ import {
 } from '../data/pricingData';
 import { PricingPlan } from '../types';
 import { apiUrl } from '../utils/api';
-import { deriveArtistAccessState, isArtistApproved, isPrivilegedUser } from '../utils/artistAccess';
+import {
+  deriveArtistAccessState,
+  isApprovalPendingRouteState,
+  isArtistApproved,
+  isPrivilegedUser
+} from '../utils/artistAccess';
 import {
   CheckCircle2,
   ShieldCheck,
@@ -115,7 +120,9 @@ export const CheckoutPage: React.FC = () => {
     }
     if (!isArtistApproved(user) && !isPrivilegedUser(user)) {
       const state = deriveArtistAccessState(user);
-      navigate(state === 'PENDING_APPROVAL' ? '/dashboard/approval-pending' : '/dashboard/profile', { replace: true });
+      navigate(isApprovalPendingRouteState(state) ? '/dashboard/approval-pending' : '/dashboard/profile', {
+        replace: true
+      });
     }
   }, [user, planIdFromQuery]);
 

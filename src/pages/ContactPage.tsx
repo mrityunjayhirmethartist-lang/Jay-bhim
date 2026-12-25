@@ -3,6 +3,7 @@ import { PublicHeader } from '../components/layout/PublicHeader';
 import { PublicFooter } from '../components/layout/PublicFooter';
 import { Mail, Clock, ShieldCheck, Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { apiUrl } from '../utils/api';
+import { CompanyContactsDirectory } from '../components/common/CompanyContactsDirectory';
 
 export const ContactPage: React.FC = () => {
   const [name, setName] = useState('');
@@ -59,17 +60,27 @@ export const ContactPage: React.FC = () => {
               Thank you for visiting Naadferry Music Distribution.
             </p>
             <p className="text-sm text-slate-300 leading-relaxed">
-              We value your feedback, questions, and suggestions. If you would like to contact us regarding our website, music-related content, distribution inquiries, copyright concerns, or business opportunities, please reach out using the email below.
+              We value your feedback, questions, and suggestions. If you would like to contact us regarding our website, music-related content, distribution enquiries, copyright concerns, or business opportunities, please use the form below or browse our departmental email directory.
             </p>
-            <div className="pt-1">
+            <div className="pt-1 flex flex-wrap items-center gap-3">
               <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#090e1a] border border-slate-800 text-sm">
                 <Mail className="w-4 h-4 text-blue-400 shrink-0" />
-                <span className="text-slate-400">Email:</span>
+                <span className="text-slate-400">General:</span>
                 <a
-                  href="mailto:rudraatmaa@gmail.com"
-                  className="text-white font-medium hover:text-blue-400 transition-colors"
+                  href="mailto:contact@naadferry.online"
+                  className="text-white font-mono text-xs sm:text-sm font-medium hover:text-blue-400 transition-colors"
                 >
-                  rudraatmaa@gmail.com
+                  contact@naadferry.online
+                </a>
+              </div>
+              <div className="inline-flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#090e1a] border border-slate-800 text-sm">
+                <Mail className="w-4 h-4 text-blue-400 shrink-0" />
+                <span className="text-slate-400">Support:</span>
+                <a
+                  href="mailto:support@naadferry.online"
+                  className="text-white font-mono text-xs sm:text-sm font-medium hover:text-blue-400 transition-colors"
+                >
+                  support@naadferry.online
                 </a>
               </div>
             </div>
@@ -220,10 +231,17 @@ export const ContactPage: React.FC = () => {
                 <div className="space-y-3.5 text-xs text-slate-300">
                   <div className="flex items-start gap-3">
                     <Mail className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
-                    <div>
-                      <div className="text-slate-400">Email:</div>
-                      <a href="mailto:rudraatmaa@gmail.com" className="text-white font-medium hover:text-blue-400">
-                        rudraatmaa@gmail.com
+                    <div className="space-y-1">
+                      <div className="text-slate-400">General Enquiries:</div>
+                      <a href="mailto:contact@naadferry.online" className="text-white font-mono font-medium hover:text-blue-400 block">
+                        contact@naadferry.online
+                      </a>
+                      <div className="text-slate-400 pt-1">Artist Support:</div>
+                      <a href="mailto:support@naadferry.online" className="text-white font-mono font-medium hover:text-blue-400 block">
+                        support@naadferry.online
+                      </a>
+                      <a href="#email-directory" className="inline-block text-blue-400 hover:text-blue-300 font-medium pt-1">
+                        View All 21 Departments →
                       </a>
                     </div>
                   </div>
@@ -250,6 +268,9 @@ export const ContactPage: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Complete 21-Address Official Department Email Directory */}
+          <CompanyContactsDirectory variant="public" id="email-directory" />
         </div>
       </main>
 

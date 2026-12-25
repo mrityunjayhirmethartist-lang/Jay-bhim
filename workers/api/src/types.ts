@@ -51,6 +51,7 @@ export interface WorkerR2Bucket {
     value: Uint8Array | ArrayBuffer | string,
     options?: { httpMetadata?: { contentType?: string } }
   ): Promise<unknown>;
+  delete?(key: string): Promise<void>;
 }
 
 export type OtpPurpose = 'signup' | 'login' | 'reset';
@@ -104,6 +105,9 @@ export type ArtistProfileStatus =
   | 'DRAFT'
   | 'PENDING_REVIEW'
   | 'UNDER_REVIEW'
+  | 'PROFILE_APPROVED'
+  | 'AGREEMENT_UNDER_REVIEW'
+  | 'AGREEMENT_REJECTED'
   | 'APPROVED'
   | 'CHANGES_REQUIRED'
   | 'REJECTED';
@@ -112,22 +116,87 @@ export type ArtistAccessState =
   | 'PROFILE_INCOMPLETE'
   | 'PENDING_APPROVAL'
   | 'REJECTED'
+  | 'AGREEMENT_PENDING'
+  | 'AGREEMENT_UNDER_REVIEW'
+  | 'AGREEMENT_REJECTED'
   | 'APPROVED';
+
+export type AgreementAccountType = 'artist' | 'label';
+
+export interface AgreementTemplateRecord {
+  id: string;
+  agreementType: AgreementAccountType;
+  title: string;
+  description: string;
+  version: number;
+  fileId: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  storageProvider: string;
+  isActive: boolean;
+  uploadedById: string;
+  uploadedByEmail: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SignedAgreementStatus = 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED';
+
+export interface SignedAgreementRecord {
+  id: string;
+  userId: string;
+  userEmail: string;
+  artistName: string;
+  accountType: AgreementAccountType;
+  templateId?: string | null;
+  templateVersion?: number | null;
+  templateTitle: string;
+  fileId: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  storageProvider: string;
+  status: SignedAgreementStatus;
+  submissionNumber?: number;
+  rejectionReason?: string | null;
+  reviewNotes?: string | null;
+  reviewedBy?: string | null;
+  submittedAt: string;
+  reviewedAt?: string | null;
+  updatedAt: string;
+}
 
 export interface ArtistAccessSummary {
   state: ArtistAccessState;
   rawStatus: ArtistProfileStatus;
-  displayStatus: 'Incomplete' | 'Submitted' | 'Under Review' | 'Approved' | 'Changes Requested' | 'Rejected';
+  displayStatus:
+    | 'Incomplete'
+    | 'Submitted'
+    | 'Under Review'
+    | 'Profile Under Review'
+    | 'Profile Approved – Agreement Pending'
+    | 'Agreement Under Review'
+    | 'Agreement Rejected'
+    | 'Fully Approved'
+    | 'Approved'
+    | 'Changes Requested'
+    | 'Profile Rejected'
+    | 'Rejected';
   isApproved: boolean;
+  isProfileStageApproved: boolean;
   isProfileComplete: boolean;
   canEditProfile: boolean;
   canSubmitProfile: boolean;
+  canUploadAgreement: boolean;
   canUploadMusic: boolean;
   canPurchasePlan: boolean;
   canAccessDashboard: boolean;
+  accountType: AgreementAccountType;
   completionPercent: number;
   missingFields: string[];
   rejectionReason?: string;
+  agreementRejectionReason?: string;
   reviewNotes?: string;
   submittedAt?: string;
   reviewedAt?: string;
@@ -530,9 +599,7 @@ export interface PlatformSettings {
     distribution: boolean;
     youtubeContentId: boolean;
     smartLinks: boolean;
-    googleDrive: boolean;
-    googleSheets: boolean;
-    gmail: boolean;
+    documents: boolean;
   };
   paymentSettings: {
     currency: string;
@@ -558,26 +625,6 @@ export interface PlatformSettings {
   first10PromoDurationDays?: number;
   first10PromoMonthlyReleaseLimit?: number;
   promoBannerText?: string;
-}
-
-export interface UserDriveConnection {
-  userId: string;
-  accessToken: string;
-  email?: string;
-  displayName?: string;
-  photoUrl?: string;
-  connectedAt: number;
-}
-
-export interface UserGmailConnection {
-  userId: string;
-  accessToken: string;
-  refreshToken?: string;
-  expiryDate?: number;
-  email?: string;
-  displayName?: string;
-  photoUrl?: string;
-  connectedAt: number;
 }
 
 export interface YoutubeConnectionRecord {
@@ -686,3 +733,28 @@ export type AppHonoEnv = {
   Bindings: WorkerEnv;
   Variables: AppContextVariables;
 };
+
+export type DocumentVisibility = 'published' | 'draft' | 'private';
+
+export interface PlatformDocumentRecord {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  fileId: string;
+  originalName: string;
+  extension: string;
+  mimeType: string;
+  sizeBytes: number;
+  storageProvider: string;
+  visibility: DocumentVisibility;
+  isPublished: boolean;
+  version: number;
+  downloadCount: number;
+  uploadedById: string;
+  uploadedByEmail: string;
+  publishedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+

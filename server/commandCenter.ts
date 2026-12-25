@@ -1968,7 +1968,7 @@ Message: ${String(body || '').slice(0, 1000)}`
     const report = await buildExecutiveReport(type, snapshot, aiLogs);
     if (format === 'csv' && report.ok && 'csv' in report) {
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', `attachment; filename="rudraatma-${type}-report.csv"`);
+      res.setHeader('Content-Disposition', `attachment; filename="naadferry-${type}-report.csv"`);
       return res.send(report.csv);
     }
 

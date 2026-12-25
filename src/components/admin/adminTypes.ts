@@ -7,6 +7,8 @@ export type AdminTab =
   | 'ai-center'
   | 'ai-automation'
   | 'distribution'
+  | 'documents'
+  | 'agreements'
   | 'support'
   | 'website'
   | 'security'
@@ -46,9 +48,12 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
       { id: 'all-users', label: 'All Registered Users' },
       { id: 'artist-onboarding', label: 'Artist Onboarding Queue' },
       { id: 'incomplete-profiles', label: 'Incomplete Profiles' },
-      { id: 'pending-profile-reviews', label: 'Pending Profile Reviews' },
-      { id: 'approved-artists', label: 'Approved Artists' },
-      { id: 'rejected-profiles', label: 'Rejected / Changes' },
+      { id: 'pending-profile-reviews', label: 'Profile Under Review' },
+      { id: 'agreement-pending', label: 'Agreement Pending' },
+      { id: 'agreement-under-review', label: 'Agreement Under Review' },
+      { id: 'agreement-rejected', label: 'Agreement Rejected' },
+      { id: 'approved-artists', label: 'Fully Approved' },
+      { id: 'rejected-profiles', label: 'Profile Rejected' },
       { id: 'kyc-pending', label: 'KYC Pending Review' },
       { id: 'kyc-approved', label: 'KYC Approved' },
       { id: 'kyc-rejected', label: 'KYC Rejected / Re-upload' },
@@ -135,6 +140,27 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
     ]
   },
   {
+    id: 'documents',
+    label: 'Documents & Files',
+    shortLabel: 'Documents',
+    submenus: [
+      { id: 'all-documents', label: 'All Documents' },
+      { id: 'upload-document', label: 'Upload Document' },
+      { id: 'spreadsheets', label: 'Spreadsheets & CSV' },
+      { id: 'published-documents', label: 'Published to Artists' },
+      { id: 'draft-documents', label: 'Draft / Private' }
+    ]
+  },
+  {
+    id: 'agreements',
+    label: 'Distribution Agreements',
+    shortLabel: 'Agreements',
+    submenus: [
+      { id: 'signed-agreements', label: 'Signed Agreements Queue' },
+      { id: 'agreement-templates', label: 'Artist & Label Templates' }
+    ]
+  },
+  {
     id: 'support',
     label: 'Support & Complaints',
     shortLabel: 'Support',
@@ -142,7 +168,8 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
       { id: 'open-tickets', label: 'All Support Tickets' },
       { id: 'user-complaints', label: 'Complaints & Contact' },
       { id: 'platform-reviews', label: 'User Reviews' },
-      { id: 'resolved-tickets', label: 'Resolved History' }
+      { id: 'resolved-tickets', label: 'Resolved History' },
+      { id: 'company-contacts', label: 'Company Contacts' }
     ]
   },
   {

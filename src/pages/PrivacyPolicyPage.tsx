@@ -1,5 +1,6 @@
 import React from 'react';
 import privacyPolicyData from '../data/privacyPolicyData.json';
+import { LEGAL_CONTACTS } from '../data/emailDirectory';
 
 type TextRun = {
   text: string;
@@ -240,6 +241,39 @@ export const PrivacyPolicyPage: React.FC = () => {
           </div>
 
           {policy.blocksAfterTable.map((block, idx) => renderBlock(block, idx))}
+
+          <section
+            aria-label="Privacy and Legal Contacts"
+            className="mt-10 pt-6 border-t-2 border-slate-900 font-sans space-y-4"
+          >
+            <div>
+              <h2 className="text-lg font-bold text-slate-950">
+                Official Privacy &amp; Legal Contacts
+              </h2>
+              <p className="text-sm text-slate-700 mt-1">
+                Please direct privacy requests, legal enquiries, copyright matters, and DMCA notices to the appropriate departmental email address below:
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              {LEGAL_CONTACTS.map((item) => (
+                <div
+                  key={item.email}
+                  className="p-3.5 rounded border border-slate-300 bg-slate-50 space-y-1"
+                >
+                  <div className="font-bold text-slate-950">{item.label}</div>
+                  <a
+                    href={`mailto:${item.email}`}
+                    className="font-mono text-xs sm:text-sm text-blue-700 hover:underline break-all block"
+                  >
+                    {item.email}
+                  </a>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {item.description}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </section>
         </article>
       </main>
     </div>

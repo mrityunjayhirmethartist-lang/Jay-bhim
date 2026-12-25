@@ -1,8 +1,8 @@
 import { SqlDriver, WorkerEnv } from '../types';
 import { hmacSha256Raw, randomHex, sha256Hex, toHex } from './crypto';
-import { dbGetUploadedFile, dbInsertUploadedFile } from '../db/neon';
+import { dbDeleteUploadedFile, dbGetUploadedFile, dbInsertUploadedFile } from '../db/neon';
 
-export type MediaCategory = 'audio' | 'artwork' | 'kyc' | 'lyrics' | 'evidence';
+export type MediaCategory = 'audio' | 'artwork' | 'kyc' | 'lyrics' | 'evidence' | 'document' | 'agreement-template' | 'signed-agreement';
 
 export interface StoredMediaResult {
   id: string;
@@ -25,7 +25,13 @@ function getFileExtension(name: string, category: MediaCategory): string {
     const ext = name.slice(idx).toLowerCase();
     if (/^\.[a-z0-9]{1,8}$/.test(ext)) return ext;
   }
-  return category === 'audio' ? '.wav' : category === 'lyrics' ? '.txt' : '.jpg';
+  return category === 'audio'
+    ? '.wav'
+    : category === 'lyrics'
+      ? '.txt'
+      : category === 'agreement-template' || category === 'signed-agreement'
+        ? '.pdf'
+        : '.jpg';
 }
 
 /**
@@ -59,7 +65,7 @@ export function validateImageMagicBytes(bytes: Uint8Array, ext: string): boolean
  * (zero @aws-sdk/client-s3 bundle overhead).
  */
 async function signAwsS3Request(params: {
-  method: 'PUT' | 'GET';
+  method: 'PUT' | 'GET' | 'DELETE';
   endpointUrl: string;
   region: string;
   accessKeyId: string;
@@ -151,6 +157,9 @@ export async function saveUploadedMedia(
   const buildPublicOrProtectedUrl = (provider: 'r2' | 's3' | 'postgres') => {
     if (category === 'kyc') return `/api/super-admin/kyc/document/${fileId}`;
     if (category === 'evidence') return `/api/ai/evidence/${fileId}`;
+    if (category === 'document') return `/api/super-admin/documents/${fileId}/download`;
+    if (category === 'agreement-template') return `/api/super-admin/agreements/templates/${fileId}/download`;
+    if (category === 'signed-agreement') return `/api/super-admin/agreements/signed/${fileId}/file`;
     if (provider === 's3' && env.S3_PUBLIC_URL?.trim()) {
       return `${env.S3_PUBLIC_URL.trim().replace(/\/+$/, '')}/${storageKey}`;
     }
@@ -227,7 +236,7 @@ export async function saveUploadedMedia(
   // 3. Neon PostgreSQL Persistent BYTEA fallback (capped safely for Workers memory/HTTP payload limits)
   if (bytes.byteLength > 25 * 1024 * 1024) {
     throw new Error(
-      'File exceeds 25MB PostgreSQL inline blob threshold. Please configure R2 (MEDIA_BUCKET), external S3, or upload via Google Drive.'
+      'File exceeds 25MB PostgreSQL inline storage threshold. Please configure R2 (MEDIA_BUCKET) or external S3 storage.'
     );
   }
 
@@ -305,3 +314,38 @@ export async function getStoredMedia(
 
   return null;
 }
+
+export async function deleteStoredMedia(
+  env: WorkerEnv,
+  sql: SqlDriver,
+  fileId: string,
+  fetcher: typeof fetch = fetch
+): Promise<void> {
+  const row = await dbGetUploadedFile(sql, fileId);
+  if (!row) return;
+
+  try {
+    if (row.storageProvider === 'r2' && env.MEDIA_BUCKET && typeof env.MEDIA_BUCKET.delete === 'function') {
+      await env.MEDIA_BUCKET.delete(row.storageKey);
+    } else if (
+      row.storageProvider === 's3' &&
+      env.S3_BUCKET?.trim() &&
+      env.S3_ACCESS_KEY_ID?.trim() &&
+      env.S3_SECRET_ACCESS_KEY?.trim()
+    ) {
+      const signed = await signAwsS3Request({
+        method: 'DELETE',
+        endpointUrl: buildS3ObjectUrl(env, row.storageKey),
+        region: (env.S3_REGION || 'auto').trim(),
+        accessKeyId: env.S3_ACCESS_KEY_ID.trim(),
+        secretAccessKey: env.S3_SECRET_ACCESS_KEY.trim()
+      });
+      await fetcher(signed.url, { method: 'DELETE', headers: signed.headers }).catch(() => null);
+    }
+  } catch {
+    // Best-effort remote blob cleanup; DB row deletion proceeds safely
+  }
+
+  await dbDeleteUploadedFile(sql, fileId);
+}
+

@@ -9,8 +9,8 @@ ADMIN_LOGIN_URL=https://admin.naadferry.online
 # Optional comma-separated list of additional HTTPS origins (e.g. Cloudflare Pages external Admin Login site):
 ALLOWED_ORIGINS=
 # Public URL of this API Worker (used to build default OAuth callbacks if provider redirect URI is omitted):
-API_BASE_URL=https://api.naadferry.online
-BACKEND_URL=https://api.naadferry.online
+API_BASE_URL=https://api.rudraatmaa.online
+BACKEND_URL=https://api.rudraatmaa.online
 
 # --- Neon PostgreSQL Database (Required in Production) ---
 DATABASE_URL=
@@ -33,6 +33,12 @@ RAZORPAY_KEY_ID=
 RAZORPAY_KEY_SECRET=
 RAZORPAY_WEBHOOK_SECRET=
 
+# --- PayPal International Checkout Gateway (Outside India / USD) ---
+PAYPAL_ENV=sandbox
+PAYPAL_CLIENT_ID=
+PAYPAL_CLIENT_SECRET=
+PAYPAL_WEBHOOK_ID=
+
 # --- YouTube OAuth 2.0 & YouTube Data API v3 ---
 YOUTUBE_CLIENT_ID=
 YOUTUBE_CLIENT_SECRET=
@@ -40,10 +46,9 @@ YOUTUBE_REDIRECT_URI=
 # Optional YouTube Data API key:
 YOUTUBE_API_KEY=
 
-# --- Google Workspace OAuth (Optional server-side client config / redirect URI) ---
+# --- Google Workspace OAuth (Legacy Drive/Sheets/Gmail removed; keep YouTube OAuth above if enabled) ---
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
-GMAIL_REDIRECT_URI=
 
 # --- AI & Audio Compliance APIs (Gemini + AcoustID) ---
 GEMINI_API_KEY=

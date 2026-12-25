@@ -8,7 +8,10 @@ import {
   Search,
   Eye,
   Plus,
-  ExternalLink
+  ExternalLink,
+  CheckCircle2,
+  XCircle,
+  FileText
 } from 'lucide-react';
 import { apiUrl } from '../../utils/api';
 import type { OwnerApprovalProposalInput } from './adminTypes';
@@ -21,18 +24,46 @@ interface PanelCommonProps {
 }
 
 // ==================== 1. ARTIST ONBOARDING & PROFILE REVIEW PANEL ====================
-function normalizePanelStatus(item: any): 'Incomplete' | 'Submitted' | 'Under Review' | 'Approved' | 'Changes Requested' | 'Rejected' {
-  const raw = String(item?.displayStatus || item?.profileStatus || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
-  if (raw === 'APPROVED') return 'Approved';
-  if (raw === 'REJECTED') return 'Rejected';
+function normalizePanelStatus(
+  item: any
+):
+  | 'Incomplete'
+  | 'Profile Under Review'
+  | 'Profile Approved – Agreement Pending'
+  | 'Agreement Under Review'
+  | 'Agreement Rejected'
+  | 'Fully Approved'
+  | 'Profile Rejected'
+  | 'Changes Requested' {
+  const raw = String(item?.profileStatus || item?.displayStatus || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s–-]+/g, '_');
+  if (raw === 'APPROVED' || raw === 'FULLY_APPROVED') return 'Fully Approved';
+  if (raw === 'AGREEMENT_UNDER_REVIEW') return 'Agreement Under Review';
+  if (raw === 'AGREEMENT_REJECTED') return 'Agreement Rejected';
+  if (raw === 'PROFILE_APPROVED' || raw === 'AGREEMENT_PENDING' || raw === 'PROFILE_APPROVED_AGREEMENT_PENDING')
+    return 'Profile Approved – Agreement Pending';
+  if (raw === 'REJECTED' || raw === 'PROFILE_REJECTED') return 'Profile Rejected';
   if (raw === 'CHANGES_REQUIRED' || raw === 'CHANGES_REQUESTED') return 'Changes Requested';
-  if (raw === 'UNDER_REVIEW') return 'Under Review';
-  if (raw === 'PENDING_REVIEW' || raw === 'SUBMITTED') return 'Submitted';
+  if (raw === 'UNDER_REVIEW' || raw === 'PENDING_REVIEW' || raw === 'SUBMITTED' || raw === 'PROFILE_UNDER_REVIEW')
+    return 'Profile Under Review';
   return 'Incomplete';
 }
 
 function getPanelProfile(item: any): Record<string, any> {
   return item?.artistProfile || item?.profileData || {};
+}
+
+function resolveFilterFromSubmenu(submenu: string): string {
+  if (submenu === 'incomplete-profiles') return 'incomplete';
+  if (submenu === 'pending-profile-reviews') return 'profile_under_review';
+  if (submenu === 'agreement-pending') return 'agreement_pending';
+  if (submenu === 'agreement-under-review') return 'agreement_under_review';
+  if (submenu === 'agreement-rejected') return 'agreement_rejected';
+  if (submenu === 'approved-artists') return 'fully_approved';
+  if (submenu === 'rejected-profiles') return 'profile_rejected';
+  return 'all';
 }
 
 export const ArtistOnboardingPanel: React.FC<
@@ -41,23 +72,16 @@ export const ArtistOnboardingPanel: React.FC<
   const [items, setItems] = useState<any[]>([]);
   const [counts, setCounts] = useState<any>(null);
   const [loading, setLoading] = useState(false);
-  const [statusFilter, setStatusFilter] = useState<string>(() => {
-    if (activeSubmenu === 'incomplete-profiles') return 'incomplete';
-    if (activeSubmenu === 'pending-profile-reviews') return 'pending';
-    if (activeSubmenu === 'approved-artists') return 'approved';
-    if (activeSubmenu === 'rejected-profiles') return 'rejected';
-    return 'all';
-  });
+  const [statusFilter, setStatusFilter] = useState<string>(() => resolveFilterFromSubmenu(activeSubmenu));
   const [search, setSearch] = useState('');
   const [inspectedProfile, setInspectedProfile] = useState<any | null>(null);
   const [dataUnavailable, setDataUnavailable] = useState(false);
+  const [agreementRejectReason, setAgreementRejectReason] = useState('');
+  const [showAgreementRejectBox, setShowAgreementRejectBox] = useState(false);
+  const [agreementReviewBusy, setAgreementReviewBusy] = useState(false);
 
   useEffect(() => {
-    if (activeSubmenu === 'incomplete-profiles') setStatusFilter('incomplete');
-    else if (activeSubmenu === 'pending-profile-reviews') setStatusFilter('pending');
-    else if (activeSubmenu === 'approved-artists') setStatusFilter('approved');
-    else if (activeSubmenu === 'rejected-profiles') setStatusFilter('rejected');
-    else setStatusFilter('all');
+    setStatusFilter(resolveFilterFromSubmenu(activeSubmenu));
   }, [activeSubmenu]);
 
   const loadProfiles = useCallback(async () => {
@@ -108,20 +132,80 @@ export const ArtistOnboardingPanel: React.FC<
     }
   };
 
+  const handleDownloadSignedAgreement = async (agreementId: string, originalName?: string) => {
+    if (!token) return;
+    try {
+      const res = await fetch(apiUrl(`/api/super-admin/agreements/signed/${agreementId}/file?disposition=attachment`), {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => null);
+        throw new Error(d?.error || 'Failed to download signed agreement.');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = originalName || 'signed-agreement.pdf';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      showToast('err', err.message || 'Download failed.');
+    }
+  };
+
+  const handleAgreementDecision = async (
+    agreementId: string,
+    decision: 'approve' | 'reject',
+    reason?: string
+  ) => {
+    if (!token) return;
+    if (decision === 'reject' && !String(reason || '').trim()) {
+      showToast('err', 'Rejection reason is required.');
+      return;
+    }
+    setAgreementReviewBusy(true);
+    try {
+      const res = await fetch(apiUrl(`/api/super-admin/agreements/signed/${agreementId}/review`), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ decision, reason: reason?.trim() })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error || 'Failed to review agreement.');
+      showToast(
+        'ok',
+        decision === 'approve'
+          ? 'Signed agreement approved! Account is now Fully Approved.'
+          : 'Signed agreement rejected. Artist notified to re-upload.'
+      );
+      setInspectedProfile(null);
+      setShowAgreementRejectBox(false);
+      setAgreementRejectReason('');
+      loadProfiles();
+    } catch (err: any) {
+      showToast('err', err.message || 'Agreement review failed.');
+    } finally {
+      setAgreementReviewBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
-      {/* Onboarding Counters */}
+      {/* Two-Step Onboarding Counters */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         {[
-          { label: 'Total Artists', val: counts?.totalArtists },
-          { label: 'New (7d)', val: counts?.newRegistrations },
-          { label: 'Incomplete', val: counts?.incomplete },
-          { label: 'Pending Review', val: counts?.pendingReview, gold: true },
-          { label: 'Approved', val: counts?.approved },
-          { label: 'Rejected / Changes', val: counts?.rejectedOrChanges }
+          { label: 'Profile Under Review', val: counts?.pendingReview, gold: true },
+          { label: 'Agreement Pending', val: counts?.agreementPending },
+          { label: 'Agreement Under Review', val: counts?.agreementUnderReview, gold: true },
+          { label: 'Agreement Rejected', val: counts?.agreementRejected },
+          { label: 'Fully Approved', val: counts?.approved },
+          { label: 'Profile Rejected', val: counts?.rejectedOrChanges }
         ].map(c => (
           <div key={c.label} className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
-            <p className="text-xs text-slate-400">{c.label}</p>
+            <p className="text-[11px] text-slate-400">{c.label}</p>
             <p className={`text-xl font-bold tabular-nums mt-1.5 ${c.gold ? 'text-[#f0cf65]' : 'text-white'}`}>
               {dataUnavailable ? '—' : Number(c.val ?? 0)}
             </p>
@@ -133,12 +217,13 @@ export const ArtistOnboardingPanel: React.FC<
       <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           {[
-            { id: 'all', label: 'All Artists' },
-            { id: 'new', label: 'New' },
-            { id: 'incomplete', label: 'Incomplete' },
-            { id: 'pending', label: 'Pending Review' },
-            { id: 'approved', label: 'Approved' },
-            { id: 'rejected', label: 'Rejected / Changes' }
+            { id: 'all', label: 'All' },
+            { id: 'profile_under_review', label: 'Profile Under Review' },
+            { id: 'agreement_pending', label: 'Profile Approved – Agreement Pending' },
+            { id: 'agreement_under_review', label: 'Agreement Under Review' },
+            { id: 'agreement_rejected', label: 'Agreement Rejected' },
+            { id: 'fully_approved', label: 'Fully Approved' },
+            { id: 'profile_rejected', label: 'Profile Rejected' }
           ].map(tab => (
             <button
               key={tab.id}
@@ -206,13 +291,19 @@ export const ArtistOnboardingPanel: React.FC<
                     </span>
                   )}
                   <span>Email: {verified ? 'Verified' : 'Unverified'}</span>
-                  {item.reviewedAt && st === 'Approved' && (
+                  {item.reviewedAt && st === 'Fully Approved' && (
                     <span className="text-emerald-300">Approved: {String(item.reviewedAt).slice(0, 10)}</span>
                   )}
                 </div>
-                {item.rejectionReason && (st === 'Rejected' || st === 'Changes Requested') && (
-                  <p className="text-[11px] text-rose-300 line-clamp-2">Reason: {item.rejectionReason}</p>
+                {item.latestAgreement && (
+                  <p className="text-[11px] text-blue-300 truncate">
+                    Agreement: {item.latestAgreement.originalName} ({item.latestAgreement.status})
+                  </p>
                 )}
+                {item.rejectionReason &&
+                  (st === 'Profile Rejected' || st === 'Agreement Rejected' || st === 'Changes Requested') && (
+                    <p className="text-[11px] text-rose-300 line-clamp-2">Reason: {item.rejectionReason}</p>
+                  )}
                 <button
                   type="button"
                   onClick={() => setInspectedProfile(item)}
@@ -255,7 +346,7 @@ export const ArtistOnboardingPanel: React.FC<
                       {p.displayName || p.stageName || item.fullName}
                     </div>
                     <div className="text-xs text-slate-400">
-                      {item.email} · {p.artistType || 'Individual Artist'}
+                      {item.email} · {item.artistTypeLabel || p.artistType || 'Artist'}
                     </div>
                   </td>
                   <td className="py-3.5 px-4 font-medium tabular-nums text-[#f0cf65]">
@@ -264,13 +355,15 @@ export const ArtistOnboardingPanel: React.FC<
                   <td className="py-3.5 px-4">
                     <span
                       className={`font-medium ${
-                        st === 'Approved'
+                        st === 'Fully Approved'
                           ? 'text-emerald-300'
-                          : st === 'Rejected' || st === 'Changes Requested'
-                            ? 'text-rose-300'
-                            : st === 'Submitted' || st === 'Under Review'
-                              ? 'text-amber-300'
-                              : 'text-slate-400'
+                          : st === 'Profile Approved – Agreement Pending'
+                            ? 'text-cyan-300'
+                            : st === 'Profile Rejected' || st === 'Agreement Rejected' || st === 'Changes Requested'
+                              ? 'text-rose-300'
+                              : st === 'Profile Under Review' || st === 'Agreement Under Review'
+                                ? 'text-amber-300'
+                                : 'text-slate-400'
                       }`}
                     >
                       {st}
@@ -289,21 +382,39 @@ export const ArtistOnboardingPanel: React.FC<
                     )}
                   </td>
                   <td className="py-3.5 px-4 text-slate-300">
-                    {item.reviewedAt && st === 'Approved'
-                      ? `Approved ${String(item.reviewedAt).slice(0, 10)}`
-                      : item.rejectionReason && (st === 'Rejected' || st === 'Changes Requested')
-                        ? `Rejected: ${String(item.rejectionReason).slice(0, 38)}`
-                        : item.submittedAt
-                          ? `Submitted ${String(item.submittedAt).slice(0, 10)}`
-                          : '—'}
+                    {item.latestAgreement ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDownloadSignedAgreement(item.latestAgreement.id, item.latestAgreement.originalName)
+                        }
+                        className="inline-flex items-center gap-1 text-blue-300 hover:underline max-w-[190px] truncate"
+                      >
+                        <Download className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{item.latestAgreement.originalName}</span>
+                      </button>
+                    ) : item.reviewedAt && st === 'Fully Approved' ? (
+                      `Approved ${String(item.reviewedAt).slice(0, 10)}`
+                    ) : item.rejectionReason &&
+                      (st === 'Profile Rejected' || st === 'Agreement Rejected' || st === 'Changes Requested') ? (
+                      `Rejected: ${String(item.rejectionReason).slice(0, 34)}`
+                    ) : item.submittedAt ? (
+                      `Submitted ${String(item.submittedAt).slice(0, 10)}`
+                    ) : (
+                      '—'
+                    )}
                   </td>
                   <td className="py-3.5 px-4 text-right whitespace-nowrap">
                     <button
                       type="button"
-                      onClick={() => setInspectedProfile(item)}
+                      onClick={() => {
+                        setShowAgreementRejectBox(false);
+                        setAgreementRejectReason('');
+                        setInspectedProfile(item);
+                      }}
                       className="h-8 px-3 rounded-lg bg-[#d4af37]/15 border border-[#d4af37]/40 text-[#f0cf65] hover:bg-[#d4af37]/25 font-medium inline-flex items-center gap-1.5 transition-colors"
                     >
-                      <Eye className="w-3.5 h-3.5" /> Review Profile
+                      <Eye className="w-3.5 h-3.5" /> Review
                     </button>
                   </td>
                 </tr>
@@ -354,7 +465,7 @@ export const ArtistOnboardingPanel: React.FC<
                   <strong className="text-white">Last Reviewed:</strong> {String(inspectedProfile.reviewedAt).slice(0, 19).replace('T', ' ')}
                   {inspectedProfile.reviewedBy ? ` by ${inspectedProfile.reviewedBy}` : ''}
                 </span>
-                {mst === 'Approved' && <span className="font-semibold text-emerald-300">Approved</span>}
+                {mst === 'Fully Approved' && <span className="font-semibold text-emerald-300">Fully Approved</span>}
               </div>
             )}
 
@@ -442,8 +553,88 @@ export const ArtistOnboardingPanel: React.FC<
               </div>
             )}
 
+            {/* Stage 2 Signed Agreement Review Box */}
+            {inspectedProfile.latestAgreement && (
+              <div className="p-4 rounded-xl bg-[#090a0e] border border-blue-500/30 space-y-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileText className="w-4 h-4 text-blue-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-semibold text-white truncate">
+                        Signed {inspectedProfile.latestAgreement.accountType === 'label' ? 'Label' : 'Artist'} Agreement ·{' '}
+                        {inspectedProfile.latestAgreement.originalName}
+                      </div>
+                      <div className="text-[11px] text-slate-400 font-mono">
+                        Template v{inspectedProfile.latestAgreement.templateVersion} · Status: {inspectedProfile.latestAgreement.status}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleDownloadSignedAgreement(
+                        inspectedProfile.latestAgreement.id,
+                        inspectedProfile.latestAgreement.originalName
+                      )
+                    }
+                    className="h-8 px-3 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-slate-200 inline-flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Download PDF
+                  </button>
+                </div>
+
+                {inspectedProfile.latestAgreement.status !== 'APPROVED' && (
+                  <div className="space-y-2.5 pt-2 border-t border-white/[0.06]">
+                    {showAgreementRejectBox && (
+                      <textarea
+                        rows={2}
+                        value={agreementRejectReason}
+                        onChange={(e) => setAgreementRejectReason(e.target.value)}
+                        placeholder="Mandatory rejection reason visible to artist..."
+                        className="w-full rounded-xl bg-[#111319] border border-rose-500/40 p-2.5 text-xs text-white focus:outline-none"
+                      />
+                    )}
+                    <div className="flex flex-wrap justify-end gap-2">
+                      {!showAgreementRejectBox ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowAgreementRejectBox(true)}
+                          className="h-8 px-3 rounded-lg bg-rose-950/70 border border-rose-500/40 text-rose-300 font-semibold inline-flex items-center gap-1"
+                        >
+                          <XCircle className="w-3.5 h-3.5" /> Reject Agreement
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={agreementReviewBusy || !agreementRejectReason.trim()}
+                          onClick={() =>
+                            handleAgreementDecision(
+                              inspectedProfile.latestAgreement.id,
+                              'reject',
+                              agreementRejectReason
+                            )
+                          }
+                          className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-white font-semibold"
+                        >
+                          Confirm Agreement Rejection
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={agreementReviewBusy}
+                        onClick={() => handleAgreementDecision(inspectedProfile.latestAgreement.id, 'approve')}
+                        className="h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-semibold inline-flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Approve Agreement (Activate Account)
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-white/[0.08]">
-              {mst === 'Submitted' && (
+              {mst === 'Profile Under Review' && (
                 <button
                   type="button"
                   onClick={() => {
@@ -456,72 +647,76 @@ export const ArtistOnboardingPanel: React.FC<
                 </button>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  const target = inspectedProfile;
-                  setInspectedProfile(null);
-                  onProposeOwnerApproval({
-                    actionType: 'PROFILE_REQUEST_CHANGES',
-                    targetType: 'artist_profile',
-                    targetId: target.userId,
-                    title: `Request Profile Changes · ${target.email}`,
-                    explanation: `Requests profile corrections from ${target.email} and notifies them via email & alert.`,
-                    consequences: 'Release upload stays locked until artist edits and resubmits.',
-                    proposedChanges: { userId: target.userId, status: 'Changes Requested' },
-                    payload: {},
-                    requiresReason: true
-                  });
-                }}
-                className="h-9 px-3.5 rounded-xl bg-amber-950/70 border border-amber-500/40 text-amber-300 text-xs font-semibold whitespace-nowrap"
-              >
-                Request Changes
-              </button>
+              {(mst === 'Profile Under Review' || mst === 'Incomplete' || mst === 'Profile Rejected' || mst === 'Changes Requested') && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = inspectedProfile;
+                      setInspectedProfile(null);
+                      onProposeOwnerApproval({
+                        actionType: 'PROFILE_REQUEST_CHANGES',
+                        targetType: 'artist_profile',
+                        targetId: target.userId,
+                        title: `Request Profile Changes · ${target.email}`,
+                        explanation: `Requests profile corrections from ${target.email} and notifies them via email & alert.`,
+                        consequences: 'Dashboard and uploads stay locked until artist edits and resubmits.',
+                        proposedChanges: { userId: target.userId, status: 'Changes Requested' },
+                        payload: {},
+                        requiresReason: true
+                      });
+                    }}
+                    className="h-9 px-3.5 rounded-xl bg-amber-950/70 border border-amber-500/40 text-amber-300 text-xs font-semibold whitespace-nowrap"
+                  >
+                    Request Changes
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  const target = inspectedProfile;
-                  setInspectedProfile(null);
-                  onProposeOwnerApproval({
-                    actionType: 'PROFILE_REJECT',
-                    targetType: 'artist_profile',
-                    targetId: target.userId,
-                    title: `Reject Artist Profile · ${target.email}`,
-                    explanation: `Rejects Artist Profile for ${target.email} with a mandatory audit reason.`,
-                    consequences: 'Artist cannot claim a promo slot or upload releases until resubmitted & approved.',
-                    proposedChanges: { userId: target.userId, status: 'Rejected' },
-                    payload: {},
-                    requiresReason: true
-                  });
-                }}
-                className="h-9 px-3.5 rounded-xl bg-red-950/70 border border-red-500/40 text-red-300 text-xs font-semibold whitespace-nowrap"
-              >
-                Reject Profile
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = inspectedProfile;
+                      setInspectedProfile(null);
+                      onProposeOwnerApproval({
+                        actionType: 'PROFILE_REJECT',
+                        targetType: 'artist_profile',
+                        targetId: target.userId,
+                        title: `Reject Artist Profile · ${target.email}`,
+                        explanation: `Rejects Artist Profile for ${target.email} with a mandatory audit reason.`,
+                        consequences: 'Artist cannot proceed to the Distribution Agreement stage until resubmitted & approved.',
+                        proposedChanges: { userId: target.userId, status: 'Profile Rejected' },
+                        payload: {},
+                        requiresReason: true
+                      });
+                    }}
+                    className="h-9 px-3.5 rounded-xl bg-red-950/70 border border-red-500/40 text-red-300 text-xs font-semibold whitespace-nowrap"
+                  >
+                    Reject Profile
+                  </button>
 
-              <button
-                type="button"
-                disabled={inspectedProfile.completionPercent < 100}
-                onClick={() => {
-                  const target = inspectedProfile;
-                  setInspectedProfile(null);
-                  onProposeOwnerApproval({
-                    actionType: 'PROFILE_APPROVE',
-                    targetType: 'artist_profile',
-                    targetId: target.userId,
-                    title: `Approve Artist Profile · ${target.email}`,
-                    explanation: `Approves ${target.email} as a verified Naadferry Music Distribution artist and checks eligibility for First-10 Free Plan.`,
-                    consequences:
-                      'Unlocks Artist Profile approval; if slots remain (<10) and artist is verified & unpaid, grants 1 month free access.',
-                    proposedChanges: { userId: target.userId, status: 'Approved' },
-                    payload: {}
-                  });
-                }}
-                className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap"
-              >
-                Approve Artist Profile
-              </button>
+                  <button
+                    type="button"
+                    disabled={inspectedProfile.completionPercent < 100}
+                    onClick={() => {
+                      const target = inspectedProfile;
+                      setInspectedProfile(null);
+                      onProposeOwnerApproval({
+                        actionType: 'PROFILE_APPROVE',
+                        targetType: 'artist_profile',
+                        targetId: target.userId,
+                        title: `Stage 1 Approve Profile · ${target.email}`,
+                        explanation: `Approves Stage 1 profile for ${target.email} and prompts them to download, sign, and upload the official ${target.artistTypeLabel || 'Artist'} Distribution Agreement.`,
+                        consequences:
+                          'Moves account to "Profile Approved – Agreement Pending". Uploads, releases, payments, and promo slots remain locked until Stage 2 signed agreement is approved.',
+                        proposedChanges: { userId: target.userId, status: 'Profile Approved – Agreement Pending' },
+                        payload: {}
+                      });
+                    }}
+                    className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold whitespace-nowrap"
+                  >
+                    Approve Profile (Stage 1)
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -1035,7 +1230,7 @@ export const InfrastructurePanel: React.FC<{
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `rudraatmaa_backup_${new Date().toISOString().split('T')[0]}.json`;
+      a.download = `naadferry_backup_${new Date().toISOString().split('T')[0]}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();

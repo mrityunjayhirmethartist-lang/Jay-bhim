@@ -50,7 +50,7 @@ export function getStorageProviderName(): 's3' | 'postgres' | 'local' {
  */
 export async function saveUploadedMedia(params: {
   userId: string;
-  category: 'audio' | 'artwork' | 'kyc' | 'lyrics' | 'evidence';
+  category: 'audio' | 'artwork' | 'kyc' | 'lyrics' | 'evidence' | 'document';
   originalName: string;
   mimeType: string;
   buffer: Buffer;
