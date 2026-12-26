@@ -2388,6 +2388,8 @@ app.get('/api/paypal/config', (_req, res) => {
     recurringBillingSupported: false,
     renewalMode: 'manual_renewal',
     currency: 'USD',
+    brandName: 'Naadferry',
+    companyName: 'Naadferry Music Distribution',
     eligibilityNotice: isConfigured
       ? isLive
         ? 'PayPal live mode enabled.'

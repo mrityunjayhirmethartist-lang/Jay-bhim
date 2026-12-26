@@ -820,6 +820,7 @@ paymentRoutes.get('/api/paypal/config', (c) => {
   return c.json({
     ...diag,
     currency: 'USD',
+    brandName: 'Naadferry',
     companyName: 'Naadferry Music Distribution'
   });
 });
@@ -906,19 +907,25 @@ paymentRoutes.post('/api/paypal/create-order', requireApprovedArtist, async (c) 
           purchase_units: [
             {
               custom_id: `${user.id}|${plan.id}`,
-              description: `Naadferry Music Distribution - ${plan.name}`,
+              description: `Naadferry - ${plan.name}`.slice(0, 127),
+              soft_descriptor: 'NAADFERRY',
               amount: {
                 currency_code: 'USD',
                 value: amountUsd.toFixed(2)
               }
             }
           ],
-          application_context: {
-            brand_name: 'Naadferry Music Distribution',
-            landing_page: 'NO_PREFERENCE',
-            user_action: 'PAY_NOW',
-            return_url: `${origin}/checkout?planId=${encodeURIComponent(plan.id)}&paypal=return`,
-            cancel_url: `${origin}/checkout?planId=${encodeURIComponent(plan.id)}&paypal=cancel`
+          payment_source: {
+            paypal: {
+              experience_context: {
+                brand_name: 'Naadferry',
+                shipping_preference: 'NO_SHIPPING',
+                landing_page: 'NO_PREFERENCE',
+                user_action: 'PAY_NOW',
+                return_url: `${origin}/checkout?planId=${encodeURIComponent(plan.id)}&paypal=return`,
+                cancel_url: `${origin}/checkout?planId=${encodeURIComponent(plan.id)}&paypal=cancel`
+              }
+            }
           }
         })
       });
@@ -931,7 +938,7 @@ paymentRoutes.post('/api/paypal/create-order', requireApprovedArtist, async (c) 
       }
       gatewayOrderId = String(ppData.id);
       approveUrl = Array.isArray(ppData.links)
-        ? ppData.links.find((l: any) => l?.rel === 'approve')?.href
+        ? ppData.links.find((l: any) => l?.rel === 'payer-action' || l?.rel === 'approve')?.href
         : undefined;
       isTestMode = !diag.isLive;
     } catch (err: any) {

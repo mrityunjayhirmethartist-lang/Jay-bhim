@@ -1032,14 +1032,15 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
 
     if (url.endsWith('/v2/checkout/orders') && init?.method === 'POST') {
       const reqBody = init?.body ? JSON.parse(String(init.body)) : {};
+      (globalThis as any).__lastPayPalCreateOrderBody = reqBody;
       const pu = reqBody.purchase_units?.[0] || {};
       const orderId = 'PP_ORDER_' + Math.random().toString(36).slice(2, 10).toUpperCase();
       return new Response(
         JSON.stringify({
           id: orderId,
-          status: 'CREATED',
+          status: 'PAYER_ACTION_REQUIRED',
           purchase_units: [pu],
-          links: [{ rel: 'approve', href: `https://www.sandbox.paypal.com/checkoutnow?token=${orderId}` }]
+          links: [{ rel: 'payer-action', href: `https://www.sandbox.paypal.com/checkoutnow?token=${orderId}` }]
         }),
         { status: 201, headers: { 'Content-Type': 'application/json' } }
       );
@@ -3303,6 +3304,13 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     expect(ppCreateBody.amount).toBe(15.99);
     expect(ppCreateBody.currency).toBe('USD');
     expect(ppCreateBody.gateway).toBe('PAYPAL');
+    expect(ppCreateBody.approveUrl).toContain('https://www.sandbox.paypal.com/checkoutnow?token=');
+    const ppSentPayload = (globalThis as any).__lastPayPalCreateOrderBody;
+    expect(ppSentPayload?.payment_source?.paypal?.experience_context?.brand_name).toBe('Naadferry');
+    expect(ppSentPayload?.payment_source?.paypal?.experience_context?.shipping_preference).toBe('NO_SHIPPING');
+    expect(ppSentPayload?.purchase_units?.[0]?.soft_descriptor).toBe('NAADFERRY');
+    expect(ppSentPayload?.purchase_units?.[0]?.description).toContain('Naadferry - ');
+    expect(ppSentPayload?.application_context).toBeUndefined();
 
     // Capture succeeds & activates manual-renewal subscription
     const ppCapture = await req(workerB, '/api/paypal/capture-order', {
