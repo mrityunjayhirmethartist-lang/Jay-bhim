@@ -443,6 +443,7 @@ export interface RazorpayOrderRecord {
   isTestMode: boolean;
   refundedAt?: string;
   refundReason?: string;
+  refundedAmount?: number;
   gateway?: PaymentGateway;
   artistCountry?: string;
   expectedAmount?: number;

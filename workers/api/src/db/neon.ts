@@ -580,6 +580,7 @@ function mapOrderRow(r: Record<string, any>): RazorpayOrderRecord {
     isTestMode: Boolean(r.is_test_mode),
     refundedAt: r.refunded_at ? new Date(r.refunded_at).toISOString() : undefined,
     refundReason: r.refund_reason || undefined,
+    refundedAmount: r.refunded_amount !== undefined && r.refunded_amount !== null ? Number(r.refunded_amount) : 0,
     gateway: (r.gateway || (String(r.currency || 'INR').toUpperCase() === 'USD' ? 'PAYPAL' : 'RAZORPAY')) as 'RAZORPAY' | 'PAYPAL',
     artistCountry: r.artist_country || undefined,
     expectedAmount: r.expected_amount !== undefined && r.expected_amount !== null ? Number(r.expected_amount) : Number(r.amount),
@@ -602,9 +603,9 @@ export async function dbSaveOrder(sql: SqlDriver, order: RazorpayOrderRecord): P
        payment_id, signature, failure_reason, created_at, paid_at, is_test_mode,
        refunded_at, refund_reason, gateway, artist_country, expected_amount,
        verified_amount, verified_currency, verified_at, gateway_order_id,
-       dispute_status, dispute_reason, disputed_at
+       dispute_status, dispute_reason, disputed_at, refunded_amount
      )
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)
      ON CONFLICT (order_id) DO UPDATE SET
        status = EXCLUDED.status,
        auto_renew = EXCLUDED.auto_renew,
@@ -614,6 +615,7 @@ export async function dbSaveOrder(sql: SqlDriver, order: RazorpayOrderRecord): P
        paid_at = EXCLUDED.paid_at,
        refunded_at = EXCLUDED.refunded_at,
        refund_reason = EXCLUDED.refund_reason,
+       refunded_amount = EXCLUDED.refunded_amount,
        gateway = EXCLUDED.gateway,
        artist_country = COALESCE(EXCLUDED.artist_country, razorpay_orders.artist_country),
        expected_amount = COALESCE(EXCLUDED.expected_amount, razorpay_orders.expected_amount),
@@ -655,13 +657,31 @@ export async function dbSaveOrder(sql: SqlDriver, order: RazorpayOrderRecord): P
       order.gatewayOrderId || order.orderId,
       order.disputeStatus || null,
       order.disputeReason || null,
-      order.disputedAt || null
+      order.disputedAt || null,
+      order.refundedAmount ?? 0
     ]
   );
 }
 
 export async function dbGetOrderById(sql: SqlDriver, orderId: string): Promise<RazorpayOrderRecord | null> {
-  const res = await sql.query(`SELECT * FROM razorpay_orders WHERE order_id = $1 LIMIT 1`, [orderId]);
+  const res = await sql.query(
+    `SELECT * FROM razorpay_orders WHERE order_id = $1 OR gateway_order_id = $1 LIMIT 1`,
+    [orderId]
+  );
+  return res.rows[0] ? mapOrderRow(res.rows[0]) : null;
+}
+
+export async function dbGetOrderByPaymentId(
+  sql: SqlDriver,
+  paymentId: string,
+  gateway?: 'RAZORPAY' | 'PAYPAL'
+): Promise<RazorpayOrderRecord | null> {
+  const res = gateway
+    ? await sql.query(`SELECT * FROM razorpay_orders WHERE payment_id = $1 AND gateway = $2 LIMIT 1`, [
+        paymentId,
+        gateway
+      ])
+    : await sql.query(`SELECT * FROM razorpay_orders WHERE payment_id = $1 LIMIT 1`, [paymentId]);
   return res.rows[0] ? mapOrderRow(res.rows[0]) : null;
 }
 
@@ -686,6 +706,55 @@ export async function dbTryRecordWebhookEvent(
     [eventId, eventType, gateway]
   );
   return res.rows.length > 0;
+}
+
+export type WebhookClaimStatus = 'claimed' | 'already_completed' | 'in_progress';
+
+export async function dbClaimPayPalWebhookEvent(
+  sql: SqlDriver,
+  eventId: string,
+  eventType: string
+): Promise<WebhookClaimStatus> {
+  const claimRes = await sql.query(
+    `INSERT INTO razorpay_webhook_events (event_id, event_type, gateway, status, attempt_count, last_error, updated_at)
+     VALUES ($1, $2, 'PAYPAL', 'processing', 1, NULL, NOW())
+     ON CONFLICT (event_id) DO UPDATE SET
+       status = 'processing',
+       attempt_count = COALESCE(razorpay_webhook_events.attempt_count, 0) + 1,
+       last_error = NULL,
+       updated_at = NOW()
+     WHERE razorpay_webhook_events.status = 'failed'
+        OR (razorpay_webhook_events.status = 'processing' AND razorpay_webhook_events.updated_at < NOW() - INTERVAL '2 minutes')
+     RETURNING event_id`,
+    [eventId, eventType]
+  );
+  if (claimRes.rows.length > 0) {
+    return 'claimed';
+  }
+  const existing = await sql.query(
+    `SELECT status FROM razorpay_webhook_events WHERE event_id = $1 LIMIT 1`,
+    [eventId]
+  );
+  const currentStatus = String(existing.rows[0]?.status || 'completed').toLowerCase();
+  return currentStatus === 'processing' ? 'in_progress' : 'already_completed';
+}
+
+export async function dbCompletePayPalWebhookEvent(sql: SqlDriver, eventId: string): Promise<void> {
+  await sql.query(
+    `UPDATE razorpay_webhook_events
+     SET status = 'completed', last_error = NULL, completed_at = NOW(), updated_at = NOW()
+     WHERE event_id = $1`,
+    [eventId]
+  );
+}
+
+export async function dbFailPayPalWebhookEvent(sql: SqlDriver, eventId: string, errorMessage: string): Promise<void> {
+  await sql.query(
+    `UPDATE razorpay_webhook_events
+     SET status = 'failed', last_error = $2, updated_at = NOW()
+     WHERE event_id = $1`,
+    [eventId, String(errorMessage || 'Processing failed').slice(0, 500)]
+  );
 }
 
 export async function dbSavePricingAuditLog(sql: SqlDriver, entry: PricingAuditLogEntry): Promise<void> {

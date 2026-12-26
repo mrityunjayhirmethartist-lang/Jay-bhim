@@ -311,12 +311,26 @@ function createMockPgDriver(): SqlDriver {
           gateway_order_id: params[27] || params[0],
           dispute_status: params[28] || null,
           dispute_reason: params[29] || null,
-          disputed_at: params[30] || null
+          disputed_at: params[30] || null,
+          refunded_amount: params[31] !== undefined && params[31] !== null ? Number(params[31]) : 0
         });
         return ok([], 1);
       }
+      if (sqlLower.startsWith('select * from razorpay_orders where order_id = $1 or gateway_order_id = $1')) {
+        const key = String(params[0]);
+        const o = orders.get(key) || [...orders.values()].find((row) => row.gateway_order_id === key);
+        return ok(o ? [o as T] : []);
+      }
       if (sqlLower.startsWith('select * from razorpay_orders where order_id = $1')) {
         const o = orders.get(String(params[0]));
+        return ok(o ? [o as T] : []);
+      }
+      if (sqlLower.startsWith('select * from razorpay_orders where payment_id = $1 and gateway = $2')) {
+        const o = [...orders.values()].find((row) => row.payment_id === params[0] && row.gateway === params[1]);
+        return ok(o ? [o as T] : []);
+      }
+      if (sqlLower.startsWith('select * from razorpay_orders where payment_id = $1')) {
+        const o = [...orders.values()].find((row) => row.payment_id === params[0]);
         return ok(o ? [o as T] : []);
       }
       if (sqlLower.startsWith('select * from razorpay_orders where user_id = $1')) {
@@ -331,10 +345,61 @@ function createMockPgDriver(): SqlDriver {
         );
         return ok(rows as T[]);
       }
+      if (sqlLower.startsWith('insert into razorpay_webhook_events') && sqlLower.includes("'processing'")) {
+        const eventId = String(params[0]);
+        const existing = webhookEvents.get(eventId);
+        if (!existing) {
+          webhookEvents.set(eventId, {
+            event_id: eventId,
+            event_type: params[1],
+            gateway: 'PAYPAL',
+            status: 'processing',
+            attempt_count: 1,
+            last_error: null,
+            updated_at: new Date().toISOString()
+          });
+          return ok([{ event_id: eventId } as T], 1);
+        }
+        const stale =
+          existing.status === 'processing' &&
+          Date.now() - new Date(existing.updated_at || 0).getTime() > 2 * 60 * 1000;
+        if (existing.status === 'failed' || stale) {
+          existing.status = 'processing';
+          existing.attempt_count = Number(existing.attempt_count || 0) + 1;
+          existing.last_error = null;
+          existing.updated_at = new Date().toISOString();
+          webhookEvents.set(eventId, existing);
+          return ok([{ event_id: eventId } as T], 1);
+        }
+        return ok([], 0);
+      }
+      if (sqlLower.startsWith('select status from razorpay_webhook_events where event_id = $1')) {
+        const existing = webhookEvents.get(String(params[0]));
+        return ok(existing ? [{ status: existing.status || 'completed' } as T] : []);
+      }
+      if (sqlLower.startsWith("update razorpay_webhook_events") && sqlLower.includes("status = 'completed'")) {
+        const existing = webhookEvents.get(String(params[0]));
+        if (existing) {
+          existing.status = 'completed';
+          existing.last_error = null;
+          existing.completed_at = new Date().toISOString();
+          existing.updated_at = new Date().toISOString();
+        }
+        return ok([], existing ? 1 : 0);
+      }
+      if (sqlLower.startsWith("update razorpay_webhook_events") && sqlLower.includes("status = 'failed'")) {
+        const existing = webhookEvents.get(String(params[0]));
+        if (existing) {
+          existing.status = 'failed';
+          existing.last_error = String(params[1] || '');
+          existing.updated_at = new Date().toISOString();
+        }
+        return ok([], existing ? 1 : 0);
+      }
       if (sqlLower.startsWith('insert into razorpay_webhook_events')) {
         const eventId = String(params[0]);
         if (webhookEvents.has(eventId)) return ok([], 0);
-        webhookEvents.set(eventId, { event_id: eventId, event_type: params[1], gateway: params[2] || 'RAZORPAY' });
+        webhookEvents.set(eventId, { event_id: eventId, event_type: params[1], gateway: params[2] || 'RAZORPAY', status: 'completed' });
         return ok([{ event_id: eventId } as T], 1);
       }
       if (sqlLower.startsWith('insert into pricing_audit_logs')) {
@@ -3404,10 +3469,11 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     }, ppEnv);
     expect(badRzpWh.status).toBe(400);
 
-    // Super Admin payments ledger separates INR and USD revenues
+    // Super Admin payments ledger separates INR and USD revenues (disputed PayPal order excluded from settled USD revenue)
     const saPay = (await (await req(workerA, '/api/super-admin/payments?includeTest=true', { headers: saHeaders }, ppEnv)).json()) as any;
     expect(saPay.summary.totalRevenueINR).toBe(20);
-    expect(saPay.summary.totalRevenueUSD).toBe(15.99);
+    expect(saPay.summary.totalRevenueUSD).toBe(0);
+    expect(saPay.summary.disputedOrders).toBe(1);
 
     // Super Admin refund on paid order updates revenue and logs audit
     const refundRes = await req(workerA, `/api/super-admin/payments/${rzpOrder.orderId}/refund`, {
@@ -3985,6 +4051,274 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     expect(exportCsv).toContain('Month,Cycle Label,Record Type');
     expect(exportCsv).toContain('Forecast (ML Projections)');
     expect(exportCsv).toContain('"2026-01","Jan 2026","Historical Actuals"');
+  });
+
+  it('handles PayPal retry-safe webhooks, DB failure retries, capture race conditions, expectedAmount, partial/full refunds, reversals, and Capture ID disputes', async () => {
+    const ppEnv: WorkerEnv = {
+      ...env,
+      PAYPAL_CLIENT_ID: 'pp_test_client_id',
+      PAYPAL_CLIENT_SECRET: 'pp_test_client_secret',
+      PAYPAL_WEBHOOK_ID: 'WH_PAYPAL_TEST_RELIABLE',
+      PAYPAL_ENV: 'sandbox'
+    };
+
+    const saToken = await loginSuperAdmin(ppEnv);
+    const saHeaders = { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' };
+
+    // Register & approve an international artist (United States)
+    const reg = await req(workerA, '/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.91' },
+      body: JSON.stringify({ fullName: 'Maya Chen', email: 'maya-pp@example.com', country: 'United States', password: 'Password123' })
+    }, ppEnv);
+    expect(reg.status).toBe(200);
+    const otp = capturedEmails[capturedEmails.length - 1]?.otp;
+    const ver = await req(workerB, '/api/auth/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '203.0.113.92' },
+      body: JSON.stringify({ email: 'maya-pp@example.com', otp })
+    }, ppEnv);
+    expect(ver.status).toBe(200);
+    const { token: artistToken, user: artistUser } = (await ver.json()) as any;
+    const artistHeaders = { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' };
+
+    await req(workerA, '/api/artist-profile/submit', {
+      method: 'POST',
+      headers: artistHeaders,
+      body: JSON.stringify({
+        legalName: 'Maya Chen',
+        displayName: 'Maya Sound',
+        artistType: 'Individual Artist',
+        country: 'United States',
+        stateRegion: 'California',
+        city: 'Los Angeles',
+        contactEmail: 'maya-pp@example.com',
+        phoneNumber: '+1 310 555 0144',
+        musicGenre: 'Pop',
+        biography: 'Independent international artist.',
+        profileImageUrl: '/api/media/maya.png'
+      })
+    }, ppEnv);
+    await req(workerB, `/api/super-admin/artist-profiles/${artistUser.id}/review`, {
+      method: 'POST',
+      headers: saHeaders,
+      body: JSON.stringify({ decision: 'approve', notes: 'Approved' })
+    }, ppEnv);
+    await completeStage2Agreement(saToken, artistToken, 'artist');
+
+    const validWhHeaders = {
+      'Content-Type': 'application/json',
+      'paypal-transmission-id': 'tx-rel-1',
+      'paypal-transmission-time': new Date().toISOString(),
+      'paypal-cert-url': 'https://api.sandbox.paypal.com/cert',
+      'paypal-auth-algo': 'SHA256withRSA',
+      'paypal-transmission-sig': 'valid-paypal-sig'
+    };
+
+    // 1. Missing required signature header rejected before OAuth/verify call
+    const missingHdrRes = await req(workerA, '/api/paypal/webhook', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'paypal-transmission-id': 'tx-rel-miss',
+        'paypal-transmission-sig': 'valid-paypal-sig'
+      },
+      body: JSON.stringify({ id: 'EVT_MISSING_HDR', event_type: 'PAYMENT.CAPTURE.COMPLETED', resource: {} })
+    }, ppEnv);
+    expect(missingHdrRes.status).toBe(400);
+
+    // 2. Missing event.id rejected cleanly
+    const missingIdRes = await req(workerA, '/api/paypal/webhook', {
+      method: 'POST',
+      headers: validWhHeaders,
+      body: JSON.stringify({ event_type: 'PAYMENT.CAPTURE.COMPLETED', resource: {} })
+    }, ppEnv);
+    expect(missingIdRes.status).toBe(400);
+
+    // 3. Create PayPal order ($15.99 USD) and verify webhook retry after transient DB failure
+    const orderRes = await req(workerA, '/api/paypal/create-order', {
+      method: 'POST',
+      headers: artistHeaders,
+      body: JSON.stringify({ planId: 'intl-premium-yearly' })
+    }, ppEnv);
+    expect(orderRes.status).toBe(200);
+    const { orderId: retryOrderId } = (await orderRes.json()) as any;
+
+    let failOnce = true;
+    const flakyDriver: SqlDriver = {
+      async query(sqlText, params) {
+        if (failOnce && sqlText.toLowerCase().includes('insert into user_dashboards')) {
+          failOnce = false;
+          throw new Error('Simulated transient Neon DB outage');
+        }
+        return mockSql.query(sqlText, params);
+      }
+    };
+    const flakyWorker = createApp({ sqlDriverFactory: () => flakyDriver, fetchImpl: stubFetch });
+
+    const getOrderRow = async (id: string) =>
+      (await mockSql.query(`SELECT * FROM razorpay_orders WHERE order_id = $1 OR gateway_order_id = $1 LIMIT 1`, [id])).rows[0] as any;
+    const getWebhookStatusRow = async (id: string) =>
+      (await mockSql.query(`SELECT status FROM razorpay_webhook_events WHERE event_id = $1 LIMIT 1`, [id])).rows[0] as any;
+
+    const rawCompletedPayload = JSON.stringify({
+      id: 'EVT_PP_RETRY_1',
+      event_type: 'PAYMENT.CAPTURE.COMPLETED',
+      resource: {
+        id: 'CAP_PP_RETRY_1',
+        amount: { currency_code: 'USD', value: '15.99' },
+        supplementary_data: { related_ids: { order_id: retryOrderId } }
+      }
+    });
+
+    // First attempt fails with 500 and leaves event marked 'failed' (retryable!)
+    const firstAttempt = await req(flakyWorker, '/api/paypal/webhook', {
+      method: 'POST',
+      headers: validWhHeaders,
+      body: rawCompletedPayload
+    }, ppEnv);
+    expect(firstAttempt.status).toBe(500);
+    expect((await getWebhookStatusRow('EVT_PP_RETRY_1'))?.status).toBe('failed');
+    expect((await getOrderRow(retryOrderId))?.status).toBe('created');
+
+    // Second attempt (PayPal retry) reclaims event, succeeds, activates plan, marks 'completed'
+    const secondAttempt = await req(flakyWorker, '/api/paypal/webhook', {
+      method: 'POST',
+      headers: validWhHeaders,
+      body: rawCompletedPayload
+    }, ppEnv);
+    expect(secondAttempt.status).toBe(200);
+    expect((await getWebhookStatusRow('EVT_PP_RETRY_1'))?.status).toBe('completed');
+    expect((await getOrderRow(retryOrderId))?.status).toBe('paid');
+    expect((await getOrderRow(retryOrderId))?.payment_id).toBe('CAP_PP_RETRY_1');
+
+    // Third attempt (duplicate after completion) returns already_processed safely
+    const dupAttempt = await req(flakyWorker, '/api/paypal/webhook', {
+      method: 'POST',
+      headers: validWhHeaders,
+      body: rawCompletedPayload
+    }, ppEnv);
+    expect(dupAttempt.status).toBe(200);
+    expect(((await dupAttempt.json()) as any).status).toBe('already_processed');
+
+    // 4. Partial refund ($5.00 via links[rel="up"] capture ID lookup, no order_id!) keeps subscription active
+    const partialRefRes = await req(workerA, '/api/paypal/webhook', {
+      method: 'POST',
+      headers: validWhHeaders,
+      body: JSON.stringify({
+        id: 'EVT_PP_PARTIAL_REF_1',
+        event_type: 'PAYMENT.CAPTURE.REFUNDED',
+        resource: {
+          id: 'REF_PART_1',
+          amount: { currency_code: 'USD', value: '5.00' },
+          links: [{ rel: 'up', href: 'https://api.sandbox.paypal.com/v2/payments/captures/CAP_PP_RETRY_1' }]
+        }
+      })
+    }, ppEnv);
+    expect(partialRefRes.status).toBe(200);
+    expect((await getOrderRow(retryOrderId))?.status).toBe('paid');
+    expect((await getOrderRow(retryOrderId))?.refunded_amount).toBe(5);
+    const dashAfterPartial = (await (await req(workerA, '/api/dashboard/data', { headers: artistHeaders }, ppEnv)).json()) as any;
+    expect(dashAfterPartial.dashboard.subscription.status).toBe('active');
+    const storedPartialDash = (await mockSql.query(`SELECT data FROM user_dashboards WHERE user_id = $1`, [artistUser.id])).rows[0] as any;
+    expect((storedPartialDash?.data?.transactions || []).some((t: any) => t.reference === 'refund:REF_PART_1' && t.amount === 5)).toBe(true);
+
+    // 5. Customer dispute looked up via Capture ID (seller_transaction_id, NOT order_id!)
+    const disputeRes = await req(workerA, '/api/paypal/webhook', {
+      method: 'POST',
+      headers: validWhHeaders,
+      body: JSON.stringify({
+        id: 'EVT_PP_DISPUTE_CAP_1',
+        event_type: 'CUSTOMER.DISPUTE.CREATED',
+        resource: {
+          reason: 'MERCHANDISE_OR_SERVICE_NOT_RECEIVED',
+          disputed_transactions: [{ seller_transaction_id: 'CAP_PP_RETRY_1' }]
+        }
+      })
+    }, ppEnv);
+    expect(disputeRes.status).toBe(200);
+    expect((await getOrderRow(retryOrderId))?.status).toBe('disputed');
+    expect((await getOrderRow(retryOrderId))?.dispute_status).toBe('OPEN');
+
+    // 6. Remaining refund ($10.99) on a disputed order reaches full total -> marks 'refunded' & revokes subscription
+    const finalRefRes = await req(workerB, '/api/paypal/webhook', {
+      method: 'POST',
+      headers: validWhHeaders,
+      body: JSON.stringify({
+        id: 'EVT_PP_FINAL_REF_2',
+        event_type: 'PAYMENT.CAPTURE.REFUNDED',
+        resource: {
+          id: 'REF_PART_2',
+          amount: { currency_code: 'USD', value: '10.99' },
+          links: [{ rel: 'up', href: 'https://api.sandbox.paypal.com/v2/payments/captures/CAP_PP_RETRY_1' }]
+        }
+      })
+    }, ppEnv);
+    expect(finalRefRes.status).toBe(200);
+    expect((await getOrderRow(retryOrderId))?.status).toBe('refunded');
+    expect((await getOrderRow(retryOrderId))?.refunded_amount).toBe(15.99);
+    const dashAfterFull = (await (await req(workerA, '/api/dashboard/data', { headers: artistHeaders }, ppEnv)).json()) as any;
+    expect(dashAfterFull.dashboard.subscription.status).toBe('revoked');
+
+    // 7. Capture race condition (ORDER_ALREADY_CAPTURED) & expectedAmount check + PayPal-Request-Id header
+    await mockSql.query(`DELETE FROM auth_rate_limits WHERE key = $1`, [`pp_click:${artistUser.id}`]);
+    const raceOrderRes = await req(workerA, '/api/paypal/create-order', {
+      method: 'POST',
+      headers: artistHeaders,
+      body: JSON.stringify({ planId: 'intl-premium-yearly' })
+    }, ppEnv);
+    expect(raceOrderRes.status).toBe(200);
+    const { orderId: raceOrderId } = (await raceOrderRes.json()) as any;
+
+    let capturedRequestIdHeader = '';
+    const raceFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/v2/checkout/orders/') && url.endsWith('/capture')) {
+        const hdrs = new Headers(init?.headers);
+        capturedRequestIdHeader = hdrs.get('PayPal-Request-Id') || '';
+        return new Response(
+          JSON.stringify({
+            name: 'UNPROCESSABLE_ENTITY',
+            details: [{ issue: 'ORDER_ALREADY_CAPTURED', description: 'Order already captured.' }]
+          }),
+          { status: 422, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith(`/v2/checkout/orders/${raceOrderId}`) && (!init?.method || init.method === 'GET')) {
+        return new Response(
+          JSON.stringify({
+            id: raceOrderId,
+            status: 'COMPLETED',
+            purchase_units: [
+              {
+                payments: {
+                  captures: [
+                    {
+                      id: 'CAP_RACE_OK_1',
+                      status: 'COMPLETED',
+                      amount: { currency_code: 'USD', value: '15.99' }
+                    }
+                  ]
+                }
+              }
+            ]
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return stubFetch(input, init);
+    };
+
+    const raceWorker = createApp({ sqlDriverFactory: () => mockSql, fetchImpl: raceFetch });
+    const raceCapRes = await req(raceWorker, '/api/paypal/capture-order', {
+      method: 'POST',
+      headers: artistHeaders,
+      body: JSON.stringify({ orderId: raceOrderId, planId: 'intl-premium-yearly' })
+    }, ppEnv);
+    expect(raceCapRes.status).toBe(200);
+    expect(capturedRequestIdHeader).toBe(`pp_cap_${raceOrderId}`);
+    expect((await getOrderRow(raceOrderId))?.status).toBe('paid');
+    expect((await getOrderRow(raceOrderId))?.payment_id).toBe('CAP_RACE_OK_1');
   });
 });
 

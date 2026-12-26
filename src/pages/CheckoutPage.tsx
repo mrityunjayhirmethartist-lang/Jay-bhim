@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from '../context/RouterContext';
 import { useAuth } from '../context/AuthContext';
 import { PublicHeader } from '../components/layout/PublicHeader';
@@ -30,7 +30,8 @@ import {
   FileText,
   BadgeCheck,
   ArrowLeft,
-  Globe2
+  Globe2,
+  Clock
 } from 'lucide-react';
 
 interface PaymentSuccessData {
@@ -99,10 +100,12 @@ export const CheckoutPage: React.FC = () => {
   const [autoRenewConsent, setAutoRenewConsent] = useState<boolean>(true);
   const [processing, setProcessing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [pendingMessage, setPendingMessage] = useState<string | null>(null);
 
   const [successData, setSuccessData] = useState<PaymentSuccessData | null>(null);
   const [failureData, setFailureData] = useState<PaymentFailureData | null>(null);
   const [cancelledData, setCancelledData] = useState<{ orderId: string; planName: string } | null>(null);
+  const ppReturnHandledRef = useRef<string | null>(null);
 
   // Test simulation modal (for sandbox mode when credentials aren't configured)
   const [testModalOpen, setTestModalOpen] = useState<boolean>(false);
@@ -177,14 +180,34 @@ export const CheckoutPage: React.FC = () => {
     }
   }, [selectedPlan?.id]);
 
-  // Handle PayPal redirect return (?paypal=return&token=ORDER_ID)
+  // Handle PayPal redirect return (?paypal=return&token=ORDER_ID or ?paypal=cancel&token=ORDER_ID)
   useEffect(() => {
     const ppReturn = queryParam('paypal');
     const ppOrderToken = queryParam('token');
-    if (ppReturn === 'return' && ppOrderToken && token && activeGateway === 'PAYPAL' && !successData && !processing) {
+    if (!ppReturn || !ppOrderToken || !token || activeGateway !== 'PAYPAL') return;
+    const actionKey = `${ppReturn}:${ppOrderToken}`;
+    if (ppReturnHandledRef.current === actionKey) return;
+
+    if (ppReturn === 'return' && !successData && !processing) {
+      ppReturnHandledRef.current = actionKey;
       capturePayPalOrderOnServer(ppOrderToken, selectedPlan.id);
-    } else if (ppReturn === 'cancel' && ppOrderToken) {
+    } else if (ppReturn === 'cancel') {
+      ppReturnHandledRef.current = actionKey;
+      setPendingMessage(null);
+      setErrorMessage(null);
       setCancelledData({ orderId: ppOrderToken, planName: selectedPlan.name });
+      fetch(apiUrl('/api/paypal/record-cancellation'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ orderId: ppOrderToken })
+      }).catch(() => {});
+      if (typeof window !== 'undefined' && window.history?.replaceState) {
+        const cleanUrl = `/checkout?planId=${encodeURIComponent(selectedPlan.id)}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
     }
   }, [token, activeGateway]);
 
@@ -253,6 +276,8 @@ export const CheckoutPage: React.FC = () => {
 
   const capturePayPalOrderOnServer = async (orderId: string, planId: string) => {
     setProcessing(true);
+    setErrorMessage(null);
+    setPendingMessage(null);
     try {
       const res = await fetch(apiUrl('/api/paypal/capture-order'), {
         method: 'POST',
@@ -264,7 +289,15 @@ export const CheckoutPage: React.FC = () => {
       });
       const data = await res.json();
       if (res.status === 202 || data.status === 'PENDING') {
-        setErrorMessage(data.message || 'Payment is pending confirmation from PayPal.');
+        setPendingMessage(
+          data.message ||
+            'Your PayPal payment is pending confirmation. Your plan will activate automatically once PayPal completes verification.'
+        );
+        setFailureData(null);
+        setCancelledData(null);
+        if (typeof window !== 'undefined' && window.history?.replaceState) {
+          window.history.replaceState({}, '', `/checkout?planId=${encodeURIComponent(planId)}`);
+        }
         return;
       }
       if (res.ok && data.success) {
@@ -283,6 +316,10 @@ export const CheckoutPage: React.FC = () => {
         });
         setFailureData(null);
         setCancelledData(null);
+        setPendingMessage(null);
+        if (typeof window !== 'undefined' && window.history?.replaceState) {
+          window.history.replaceState({}, '', `/checkout?planId=${encodeURIComponent(planId)}`);
+        }
       } else {
         setFailureData({
           orderId,
@@ -312,6 +349,7 @@ export const CheckoutPage: React.FC = () => {
 
     setProcessing(true);
     setErrorMessage(null);
+    setPendingMessage(null);
     setFailureData(null);
     setCancelledData(null);
 
@@ -668,6 +706,24 @@ export const CheckoutPage: React.FC = () => {
                   </span>
                   <button onClick={() => setCancelledData(null)} className="underline text-slate-400 hover:text-white">
                     Dismiss
+                  </button>
+                </div>
+              )}
+
+              {pendingMessage && (
+                <div className="mb-6 p-4 rounded-xl bg-sky-950/35 border border-sky-500/50 text-xs text-sky-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Clock className="w-4 h-4 text-sky-400 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-semibold text-sky-300">Payment Pending Confirmation</div>
+                      <p className="text-sky-100/90 mt-0.5 leading-relaxed">{pendingMessage}</p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => navigate('/dashboard/subscription')}
+                    className="shrink-0 px-3 py-1.5 rounded-lg bg-sky-600/30 hover:bg-sky-600/50 border border-sky-400/40 text-sky-100 font-semibold transition-colors"
+                  >
+                    View Subscription
                   </button>
                 </div>
               )}

@@ -11,9 +11,13 @@ import {
 } from '../types';
 import {
   dbCheckIpRateLimit,
+  dbClaimPayPalWebhookEvent,
+  dbCompletePayPalWebhookEvent,
+  dbFailPayPalWebhookEvent,
   dbGetArtistProfileSubmission,
   dbGetDashboard,
   dbGetOrderById,
+  dbGetOrderByPaymentId,
   dbGetPlatformSetting,
   dbGetUserById,
   dbListOrders,
@@ -97,6 +101,48 @@ async function getPayPalAccessToken(
   } catch (err: any) {
     return { ok: false, error: err?.message || 'PayPal authentication network error' };
   }
+}
+
+function extractCaptureIdFromLinks(links: unknown): string | undefined {
+  if (!Array.isArray(links)) return undefined;
+  for (const link of links) {
+    const rel = String((link as any)?.rel || '').toLowerCase();
+    const href = String((link as any)?.href || '');
+    if (rel === 'up' && href) {
+      const match = href.match(/\/captures\/([^/?#]+)/i);
+      if (match?.[1]) return match[1];
+    }
+  }
+  return undefined;
+}
+
+async function findPayPalOrderByRefs(
+  sql: SqlDriver,
+  refs: { orderIds?: Array<string | undefined | null>; captureIds?: Array<string | undefined | null> }
+): Promise<RazorpayOrderRecord | null> {
+  const seenOrders = new Set<string>();
+  for (const rawId of refs.orderIds || []) {
+    const id = String(rawId || '').trim();
+    if (!id || seenOrders.has(id)) continue;
+    seenOrders.add(id);
+    const found = await dbGetOrderById(sql, id);
+    if (found && (found.gateway === 'PAYPAL' || found.currency === 'USD')) {
+      return found;
+    }
+  }
+  const seenCaptures = new Set<string>();
+  for (const rawCap of refs.captureIds || []) {
+    const capId = String(rawCap || '').trim();
+    if (!capId || seenCaptures.has(capId)) continue;
+    seenCaptures.add(capId);
+    const byPayment = await dbGetOrderByPaymentId(sql, capId, 'PAYPAL');
+    if (byPayment) return byPayment;
+    const byOrderFallback = await dbGetOrderById(sql, capId);
+    if (byOrderFallback && (byOrderFallback.gateway === 'PAYPAL' || byOrderFallback.currency === 'USD')) {
+      return byOrderFallback;
+    }
+  }
+  return null;
 }
 
 async function createRazorpayOrderOnGateway(
@@ -185,7 +231,10 @@ async function activatePlanForOrder(
 
   const gateway: PaymentGateway = options?.gateway || order.gateway || (plan.region === 'INTERNATIONAL' ? 'PAYPAL' : 'RAZORPAY');
   const currency: PaymentCurrency = gateway === 'PAYPAL' ? 'USD' : 'INR';
-  const expectedAmount = gateway === 'PAYPAL' ? Number(plan.priceUSD ?? order.amount) : Number(plan.priceINR ?? order.amount);
+  const expectedAmount =
+    gateway === 'PAYPAL'
+      ? Number(order.expectedAmount ?? plan.priceUSD ?? order.amount)
+      : Number(plan.priceINR ?? order.amount);
   const nowIso = new Date().toISOString();
 
   order.status = 'paid';
@@ -248,9 +297,10 @@ async function activatePlanForOrder(
     });
   }
 
-  await dbSaveOrder(sql, order);
+  // Persist user & dashboard before marking order paid so a transient DB failure never blocks retry activation
   await dbUpsertUser(sql, user);
   await dbSaveDashboard(sql, user.id, dashboard);
+  await dbSaveOrder(sql, order);
 
   // Send transactional payment & subscription emails safely without blocking activation
   const formattedAmt = formatMoney(expectedAmount, currency);
@@ -1035,17 +1085,20 @@ paymentRoutes.post('/api/paypal/capture-order', requireApprovedArtist, async (c)
   }
 
   if (order.status === 'paid') {
+    const dash = await dbGetDashboard(sql, user);
     return c.json({
       success: true,
       alreadyProcessed: true,
       message: 'PayPal payment already verified and plan activated.',
       order,
-      plan
+      plan,
+      subscription: dash.subscription
     });
   }
 
   const diag = getPayPalSafeDiagnostics(c.env);
   const isProd = c.env.NODE_ENV === 'production';
+  const expectedUsd = Number(order.expectedAmount ?? order.amount);
 
   if (diag.isConfigured && !orderId.startsWith('PAYPAL_SB_')) {
     const auth = await getPayPalAccessToken(c.env, c.get('fetcher'));
@@ -1059,17 +1112,59 @@ paymentRoutes.post('/api/paypal/capture-order', requireApprovedArtist, async (c)
         method: 'POST',
         headers: {
           Authorization: `Bearer ${auth.token}`,
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          'PayPal-Request-Id': `pp_cap_${order.orderId}`
         }
       });
       capData = await capRes.json().catch(() => ({}));
       if (!capRes.ok) {
-        const failReason = capData?.message || capData?.details?.[0]?.description || `PayPal capture HTTP ${capRes.status}`;
-        order.status = 'failed';
-        order.failureReason = failReason;
-        await dbSaveOrder(sql, order);
-        await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), order, failReason);
-        return c.json({ error: failReason, status: 'FAILED' }, 400);
+        // Re-check DB in case the webhook already activated this order concurrently
+        const freshOrder = await dbGetOrderById(sql, orderId);
+        if (freshOrder && freshOrder.status === 'paid') {
+          const freshDash = await dbGetDashboard(sql, user);
+          return c.json({
+            success: true,
+            alreadyProcessed: true,
+            message: 'PayPal payment already verified and plan activated.',
+            order: freshOrder,
+            plan,
+            subscription: freshDash.subscription
+          });
+        }
+        const alreadyCaptured = Array.isArray(capData?.details)
+          ? capData.details.some((d: any) => String(d?.issue || '').toUpperCase() === 'ORDER_ALREADY_CAPTURED')
+          : false;
+        if (alreadyCaptured) {
+          const lookupRes = await c.get('fetcher')(`${getPayPalApiBase(c.env)}/v2/checkout/orders/${encodeURIComponent(orderId)}`, {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${auth.token}` }
+          }).catch(() => null);
+          const lookupData = (await lookupRes?.json().catch(() => ({}))) as any;
+          if (lookupRes?.ok && lookupData) {
+            capData = lookupData;
+          } else {
+            return c.json(
+              {
+                success: false,
+                status: 'PENDING',
+                message: 'PayPal payment is already captured and awaiting confirmation. Your plan will activate automatically shortly.',
+                order: freshOrder || order
+              },
+              202
+            );
+          }
+        } else {
+          if (freshOrder && (freshOrder.status === 'refunded' || freshOrder.status === 'disputed')) {
+            return c.json({ error: `Order is already in ${freshOrder.status} state.`, status: freshOrder.status.toUpperCase() }, 409);
+          }
+          const failReason = capData?.message || capData?.details?.[0]?.description || `PayPal capture HTTP ${capRes.status}`;
+          const targetOrder = freshOrder || order;
+          targetOrder.status = 'failed';
+          targetOrder.failureReason = failReason;
+          await dbSaveOrder(sql, targetOrder);
+          await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), targetOrder, failReason);
+          return c.json({ error: failReason, status: 'FAILED' }, 400);
+        }
       }
     } catch (err: any) {
       return c.json({ error: err?.message || 'PayPal network error during capture.' }, 502);
@@ -1083,7 +1178,7 @@ paymentRoutes.post('/api/paypal/capture-order', requireApprovedArtist, async (c)
 
     if (captureStatus === 'PENDING') {
       order.status = 'pending';
-      order.paymentId = captureId || undefined;
+      order.paymentId = captureId || order.paymentId;
       await dbSaveOrder(sql, order);
       return c.json({
         success: false,
@@ -1094,6 +1189,18 @@ paymentRoutes.post('/api/paypal/capture-order', requireApprovedArtist, async (c)
     }
 
     if (captureStatus !== 'COMPLETED') {
+      const freshOrder = await dbGetOrderById(sql, orderId);
+      if (freshOrder && freshOrder.status === 'paid') {
+        const freshDash = await dbGetDashboard(sql, user);
+        return c.json({
+          success: true,
+          alreadyProcessed: true,
+          message: 'PayPal payment already verified and plan activated.',
+          order: freshOrder,
+          plan,
+          subscription: freshDash.subscription
+        });
+      }
       const failReason = `PayPal capture status was ${captureStatus || 'UNKNOWN'}.`;
       order.status = 'failed';
       order.failureReason = failReason;
@@ -1102,9 +1209,9 @@ paymentRoutes.post('/api/paypal/capture-order', requireApprovedArtist, async (c)
       return c.json({ error: failReason, status: 'FAILED' }, 400);
     }
 
-    if (captureCurrency !== 'USD' || Math.abs(captureValue - plan.priceUSD) > 0.009) {
+    if (!Number.isFinite(captureValue) || captureValue <= 0 || captureCurrency !== 'USD' || Math.abs(captureValue - expectedUsd) > 0.009) {
       order.status = 'failed';
-      order.failureReason = `Captured amount/currency mismatch (expected USD ${plan.priceUSD.toFixed(2)}, got ${captureCurrency} ${captureValue}).`;
+      order.failureReason = `Captured amount/currency mismatch (expected USD ${expectedUsd.toFixed(2)}, got ${captureCurrency} ${captureValue}).`;
       await dbSaveOrder(sql, order);
       await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), order, order.failureReason);
       return c.json({ error: 'PayPal captured amount or currency verification failed.' }, 400);
@@ -1213,24 +1320,43 @@ paymentRoutes.post('/api/paypal/webhook', async (c) => {
     return c.json({ error: 'Malformed PayPal webhook payload.' }, 400);
   }
 
+  const verifyHeaders = {
+    auth_algo: c.req.header('paypal-auth-algo') || '',
+    cert_url: c.req.header('paypal-cert-url') || '',
+    transmission_id: c.req.header('paypal-transmission-id') || '',
+    transmission_sig: c.req.header('paypal-transmission-sig') || '',
+    transmission_time: c.req.header('paypal-transmission-time') || ''
+  };
+
+  if (
+    !verifyHeaders.auth_algo ||
+    !verifyHeaders.cert_url ||
+    !verifyHeaders.transmission_id ||
+    !verifyHeaders.transmission_sig ||
+    !verifyHeaders.transmission_time
+  ) {
+    return c.json({ error: 'Missing PayPal webhook signature headers.' }, 400);
+  }
+
+  const eventId = String(event?.id || '').trim();
+  if (!eventId) {
+    return c.json({ error: 'Missing PayPal webhook event id.' }, 400);
+  }
+
   const auth = await getPayPalAccessToken(c.env, c.get('fetcher'));
   if (!auth.ok || !auth.token) {
     return c.json({ error: 'Failed to authenticate for PayPal webhook verification.' }, 502);
   }
 
-  const verifyPayload = {
-    auth_algo: c.req.header('paypal-auth-algo') || '',
-    cert_url: c.req.header('paypal-cert-url') || '',
-    transmission_id: c.req.header('paypal-transmission-id') || '',
-    transmission_sig: c.req.header('paypal-transmission-sig') || '',
-    transmission_time: c.req.header('paypal-transmission-time') || '',
-    webhook_id: webhookId,
-    webhook_event: event
-  };
-
-  if (!verifyPayload.transmission_id || !verifyPayload.transmission_sig) {
-    return c.json({ error: 'Missing PayPal webhook signature headers.' }, 400);
-  }
+  // Embed exact raw JSON text for webhook_event so PayPal verifies unmodified payload bytes
+  const verifyBodyStr =
+    `{"auth_algo":${JSON.stringify(verifyHeaders.auth_algo)}` +
+    `,"cert_url":${JSON.stringify(verifyHeaders.cert_url)}` +
+    `,"transmission_id":${JSON.stringify(verifyHeaders.transmission_id)}` +
+    `,"transmission_sig":${JSON.stringify(verifyHeaders.transmission_sig)}` +
+    `,"transmission_time":${JSON.stringify(verifyHeaders.transmission_time)}` +
+    `,"webhook_id":${JSON.stringify(webhookId)}` +
+    `,"webhook_event":${rawBody}}`;
 
   const verifyRes = await c.get('fetcher')(`${getPayPalApiBase(c.env)}/v1/notifications/verify-webhook-signature`, {
     method: 'POST',
@@ -1238,103 +1364,180 @@ paymentRoutes.post('/api/paypal/webhook', async (c) => {
       Authorization: `Bearer ${auth.token}`,
       'Content-Type': 'application/json'
     },
-    body: JSON.stringify(verifyPayload)
+    body: verifyBodyStr
   }).catch(() => null);
   const verifyData = (await verifyRes?.json().catch(() => ({}))) as any;
   if (!verifyRes?.ok || verifyData?.verification_status !== 'SUCCESS') {
     return c.json({ error: 'Invalid PayPal webhook signature.' }, 400);
   }
 
-  const eventId = String(event.id || `pp_evt_${Date.now()}_${randomHex(3)}`);
   const eventType = String(event.event_type || 'unknown').toUpperCase();
   const sql = c.get('sql');
-  const recorded = await dbTryRecordWebhookEvent(sql, eventId, eventType, 'PAYPAL');
-  if (!recorded) {
+  const claimStatus = await dbClaimPayPalWebhookEvent(sql, eventId, eventType);
+  if (claimStatus === 'already_completed') {
     return c.json({ status: 'already_processed' });
   }
+  if (claimStatus === 'in_progress') {
+    return c.json({ error: 'PayPal webhook event is currently being processed.' }, 503);
+  }
 
-  const resource = event.resource || {};
-  const orderId = resource?.supplementary_data?.related_ids?.order_id || resource?.order_id;
-  const captureId = resource?.id;
-  const value = Number(resource?.amount?.value || 0);
-  const currency = String(resource?.amount?.currency_code || '').toUpperCase();
+  try {
+    const resource = event.resource || {};
+    const orderId = resource?.supplementary_data?.related_ids?.order_id || resource?.order_id;
+    const captureIdFromLinks = extractCaptureIdFromLinks(resource?.links);
+    const relatedCaptureId = resource?.supplementary_data?.related_ids?.capture_id;
+    const rawResourceId = resource?.id ? String(resource.id) : undefined;
+    const value = Number(resource?.amount?.value || 0);
+    const currency = String(resource?.amount?.currency_code || '').toUpperCase();
 
-  if (eventType === 'PAYMENT.CAPTURE.COMPLETED' && orderId && captureId) {
-    const order = await dbGetOrderById(sql, orderId);
-    if (order && order.status !== 'paid') {
-      if (currency !== 'USD' || Math.abs(value - (order.expectedAmount ?? order.amount)) > 0.009) {
-        order.status = 'failed';
-        order.failureReason = `PayPal webhook amount/currency mismatch (got ${currency} ${value}).`;
-        await dbSaveOrder(sql, order);
-        return c.json({ error: 'PayPal webhook amount mismatch.' }, 400);
-      }
-      await activatePlanForOrder(sql, c.env, c.get('fetcher'), order, String(captureId), {
-        verifiedAmount: value,
-        verifiedCurrency: currency,
-        gateway: 'PAYPAL'
+    if (eventType === 'PAYMENT.CAPTURE.COMPLETED') {
+      const order = await findPayPalOrderByRefs(sql, {
+        orderIds: [orderId],
+        captureIds: [rawResourceId, relatedCaptureId]
       });
-    }
-  } else if (eventType === 'PAYMENT.CAPTURE.PENDING' && orderId) {
-    const order = await dbGetOrderById(sql, orderId);
-    if (order && order.status === 'created') {
-      order.status = 'pending';
-      order.paymentId = captureId || order.paymentId;
-      await dbSaveOrder(sql, order);
-    }
-  } else if ((eventType === 'PAYMENT.CAPTURE.DENIED' || eventType === 'PAYMENT.CAPTURE.FAILED') && orderId) {
-    const order = await dbGetOrderById(sql, orderId);
-    if (order && order.status !== 'paid') {
-      const failReason = `PayPal webhook: ${eventType}`;
-      order.status = 'failed';
-      order.failureReason = failReason;
-      await dbSaveOrder(sql, order);
-      await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), order, failReason);
-    }
-  } else if ((eventType === 'PAYMENT.CAPTURE.REFUNDED' || eventType === 'PAYMENT.CAPTURE.REVERSED') && orderId) {
-    const order = await dbGetOrderById(sql, orderId);
-    if (order && order.status === 'paid') {
-      order.status = 'refunded';
-      order.refundedAt = new Date().toISOString();
-      order.refundReason = `PayPal webhook: ${eventType}`;
-      await dbSaveOrder(sql, order);
-      const user = await dbGetUserById(sql, order.userId);
-      if (user) {
-        const dash = await dbGetDashboard(sql, user);
-        if (dash.subscription?.orderId === order.orderId) {
-          dash.subscription.status = 'revoked';
-          dash.subscription.autoRenew = false;
-          dash.subscription.revocationReason = order.refundReason;
-          await dbSaveDashboard(sql, user.id, dash);
+      if (order && order.status !== 'paid' && order.status !== 'refunded' && order.status !== 'disputed') {
+        const expectedUsd = Number(order.expectedAmount ?? order.amount);
+        if (!Number.isFinite(value) || value <= 0 || currency !== 'USD' || Math.abs(value - expectedUsd) > 0.009) {
+          order.status = 'failed';
+          order.failureReason = `PayPal webhook amount/currency mismatch (expected USD ${expectedUsd.toFixed(2)}, got ${currency} ${value}).`;
+          await dbSaveOrder(sql, order);
+          await dbFailPayPalWebhookEvent(sql, eventId, order.failureReason);
+          return c.json({ error: 'PayPal webhook amount mismatch.' }, 400);
         }
-        await sendArtistNotificationEmail(
-          c.env,
-          sql,
-          {
-            email: user.email,
-            subject: `Naadferry Refund Processed: ${order.planName}`,
-            title: 'PayPal Refund Processed',
-            body: `Your refund of $${Number(order.amount).toFixed(2)} USD for order ${order.orderId} has been processed.`,
-            purpose: 'refund_processed'
-          },
-          c.get('fetcher')
-        ).catch(() => {});
+        await activatePlanForOrder(sql, c.env, c.get('fetcher'), order, String(rawResourceId || order.paymentId || ''), {
+          verifiedAmount: value,
+          verifiedCurrency: currency,
+          gateway: 'PAYPAL'
+        });
       }
-    }
-  } else if (eventType === 'CUSTOMER.DISPUTE.CREATED') {
-    const disputedOrderId = resource?.disputed_transactions?.[0]?.seller_transaction_id || orderId;
-    if (disputedOrderId) {
-      const order = await dbGetOrderById(sql, disputedOrderId);
+    } else if (eventType === 'PAYMENT.CAPTURE.PENDING') {
+      const order = await findPayPalOrderByRefs(sql, {
+        orderIds: [orderId],
+        captureIds: [rawResourceId, relatedCaptureId]
+      });
+      if (order && order.status === 'created') {
+        order.status = 'pending';
+        order.paymentId = rawResourceId || order.paymentId;
+        await dbSaveOrder(sql, order);
+      }
+    } else if (eventType === 'PAYMENT.CAPTURE.DENIED' || eventType === 'PAYMENT.CAPTURE.FAILED') {
+      const order = await findPayPalOrderByRefs(sql, {
+        orderIds: [orderId],
+        captureIds: [rawResourceId, relatedCaptureId]
+      });
+      if (order && order.status !== 'paid' && order.status !== 'refunded' && order.status !== 'disputed') {
+        const failReason = `PayPal webhook: ${eventType}`;
+        order.status = 'failed';
+        order.failureReason = failReason;
+        await dbSaveOrder(sql, order);
+        await handleOrderFailureNotification(sql, c.env, c.get('fetcher'), order, failReason);
+      }
+    } else if (eventType === 'PAYMENT.CAPTURE.REFUNDED' || eventType === 'PAYMENT.CAPTURE.REVERSED') {
+      const order = await findPayPalOrderByRefs(sql, {
+        orderIds: [orderId],
+        captureIds: [
+          relatedCaptureId,
+          captureIdFromLinks,
+          eventType === 'PAYMENT.CAPTURE.REVERSED' ? rawResourceId : undefined,
+          rawResourceId
+        ]
+      });
+      if (order && (order.status === 'paid' || order.status === 'disputed' || order.status === 'refunded')) {
+        const paidTotal = Number(order.verifiedAmount ?? order.expectedAmount ?? order.amount);
+        const prevRefunded = Number(order.refundedAmount || 0);
+        const refundDelta =
+          Number.isFinite(value) && value > 0 && (!currency || currency === 'USD')
+            ? value
+            : eventType === 'PAYMENT.CAPTURE.REVERSED'
+              ? Math.max(0, paidTotal - prevRefunded)
+              : Math.max(0, paidTotal - prevRefunded);
+        const newRefundedTotal = Number(Math.min(paidTotal, prevRefunded + refundDelta).toFixed(2));
+        const isFullRefund = eventType === 'PAYMENT.CAPTURE.REVERSED' || newRefundedTotal >= paidTotal - 0.009;
+        const nowIso = new Date().toISOString();
+
+        order.refundedAmount = newRefundedTotal;
+        order.refundedAt = nowIso;
+
+        if (isFullRefund) {
+          order.status = 'refunded';
+          order.refundReason = `PayPal webhook: ${eventType} (Full refund $${newRefundedTotal.toFixed(2)} USD)`;
+        } else {
+          order.refundReason = `PayPal webhook: ${eventType} (Partial refund $${refundDelta.toFixed(2)} USD; total refunded $${newRefundedTotal.toFixed(2)} / $${paidTotal.toFixed(2)} USD)`;
+        }
+        await dbSaveOrder(sql, order);
+
+        const user = await dbGetUserById(sql, order.userId);
+        if (user) {
+          const dash = await dbGetDashboard(sql, user);
+          const refundRef = rawResourceId || eventId;
+          if (!dash.transactions.some((t) => t.reference === `refund:${refundRef}`)) {
+            dash.transactions.unshift({
+              id: `tx-pp-ref-${Date.now().toString().slice(-6)}`,
+              type: 'Credit',
+              amount: Number(refundDelta.toFixed(2)),
+              description: `${isFullRefund ? 'Full' : 'Partial'} PayPal ${eventType === 'PAYMENT.CAPTURE.REVERSED' ? 'Reversal' : 'Refund'} (USD): ${order.planName}`,
+              status: 'Completed',
+              reference: `refund:${refundRef}`,
+              date: nowIso.split('T')[0]
+            });
+          }
+          if (isFullRefund && dash.subscription?.orderId === order.orderId) {
+            dash.subscription.status = 'revoked';
+            dash.subscription.autoRenew = false;
+            dash.subscription.revocationReason = order.refundReason;
+          }
+          await dbSaveDashboard(sql, user.id, dash);
+
+          await sendArtistNotificationEmail(
+            c.env,
+            sql,
+            {
+              email: user.email,
+              subject: isFullRefund
+                ? `Naadferry Refund Processed: ${order.planName}`
+                : `Naadferry Partial Refund Processed: ${order.planName}`,
+              title: isFullRefund ? 'PayPal Refund Processed' : 'PayPal Partial Refund Processed',
+              body: isFullRefund
+                ? `Your full refund of $${newRefundedTotal.toFixed(2)} USD for order ${order.orderId} has been processed.`
+                : `A partial refund of $${refundDelta.toFixed(2)} USD (total refunded: $${newRefundedTotal.toFixed(2)} of $${paidTotal.toFixed(2)} USD) for order ${order.orderId} has been processed. Your active subscription remains unaffected.`,
+              purpose: 'refund_processed'
+            },
+            c.get('fetcher')
+          ).catch(() => {});
+        }
+      }
+    } else if (eventType === 'CUSTOMER.DISPUTE.CREATED') {
+      const disputedTx = Array.isArray(resource?.disputed_transactions) ? resource.disputed_transactions[0] : undefined;
+      const order = await findPayPalOrderByRefs(sql, {
+        orderIds: [orderId, disputedTx?.buyer_transaction_id],
+        captureIds: [disputedTx?.seller_transaction_id, relatedCaptureId, captureIdFromLinks]
+      });
       if (order) {
         order.status = 'disputed';
         order.disputeStatus = 'OPEN';
         order.disputeReason = resource?.reason || 'Customer dispute opened on PayPal';
         order.disputedAt = new Date().toISOString();
         await dbSaveOrder(sql, order);
+        await dbSaveAuditLog(sql, {
+          id: `aud_pp_dsp_${Date.now()}`,
+          actorEmail: 'paypal-webhook@system',
+          actorRole: 'SYSTEM',
+          action: 'PAYPAL_DISPUTE_CREATED',
+          entityType: 'Order',
+          entityId: order.orderId,
+          details: `PayPal dispute opened (${order.disputeReason}) for capture ${order.paymentId || 'unknown'}.`,
+          timestamp: order.disputedAt
+        });
       }
     }
-  }
 
-  return c.json({ status: 'ok' });
+    await dbCompletePayPalWebhookEvent(sql, eventId);
+    return c.json({ status: 'ok' });
+  } catch (err: any) {
+    const msg = err instanceof Error ? err.message : 'Unexpected PayPal webhook processing error.';
+    await dbFailPayPalWebhookEvent(sql, eventId, msg).catch(() => {});
+    return c.json({ error: 'Webhook processing failed; retry requested.' }, 500);
+  }
 });
 
 // ==================== SUBSCRIPTION CANCELLATION ====================
