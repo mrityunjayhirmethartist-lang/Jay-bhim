@@ -39,25 +39,39 @@ export interface ArtistProfileForm {
 
 export interface UploadEligibilityReport {
   eligible: boolean;
-  blockingCode: string | null;
-  blockingMessage: string | null;
-  profileStatus: ArtistProfileStatus;
-  profileCompletion: number;
-  missingProfileFields: string[];
+  code?: string | null;
+  reason?: string | null;
+  blockingCode?: string | null;
+  blockingMessage?: string | null;
+  accessState?: string;
+  profileStatus?: ArtistProfileStatus;
+  profileCompletion?: number;
+  missingProfileFields?: string[];
   reviewNotes?: string;
   subscriptionStatus: string;
-  planId: string | null;
-  planName: string | null;
-  isPromotional: boolean;
+  planActive?: boolean;
+  planId?: string | null;
+  planName?: string | null;
+  isPromotional?: boolean;
   promoSlotNumber?: number;
-  daysRemaining: number;
+  daysRemaining?: number;
   expiresAt?: string;
-  quota: {
+  releasesUsedInCycle?: number;
+  releasesLimit?: number | null;
+  remainingReleases?: number | null;
+  isOneTimePlan?: boolean;
+  oneTimeUsed?: boolean;
+  isUnlimited?: boolean;
+  maxTracksPerRelease?: number | null;
+  allowedReleaseTypes?: Array<'Single' | 'EP' | 'Album'>;
+  releaseLimitLabel?: string;
+  upgradeRequired?: boolean;
+  quota?: {
     limit: number | null;
     used: number;
     remaining: number | null;
   };
-  checks: {
+  checks?: {
     authenticated: boolean;
     emailVerified: boolean;
     profileCompleted: boolean;
@@ -260,6 +274,8 @@ export interface Release {
   adminRejectReason?: string;
   adminChangesRequired?: string;
   clientSubmissionToken?: string;
+  subscriptionOrderId?: string;
+  subscriptionPlanId?: string;
 }
 
 export interface LabelItem {
@@ -331,7 +347,7 @@ export interface TransactionItem {
   type: 'Credit' | 'Debit' | 'Payout' | 'Refund';
   amount: number;
   description: string;
-  status: 'Completed' | 'Processing';
+  status: 'Completed' | 'Processing' | 'Rejected';
   reference: string;
   date: string;
 }
@@ -446,6 +462,9 @@ export interface UserSubscription {
   manualRenewalRequired?: boolean;
   autoRenew: boolean;
   cancelledAt?: string;
+  oneTimeUsed?: boolean;
+  oneTimeUsedAt?: string;
+  consumedReleaseId?: string;
 }
 
 export type ForecastModelType = 'ensemble' | 'holt_winters' | 'linear_regression' | 'polynomial';
@@ -493,6 +512,8 @@ export interface CombinedChartPoint {
 }
 
 export interface QuarterlyForecastResult {
+  available: boolean;
+  unavailableReason?: string;
   quarterLabel: string;
   projectedQuarterNetTotal: number;
   projectedQuarterGrossTotal: number;

@@ -561,11 +561,11 @@ export const HomePage: React.FC = () => {
             {/* Dashboard 5 KPI summary cards */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 mt-6">
               {[
-                { title: 'Approved Labels', val: '2 Labels', sub: 'Verified Catalog Records' },
-                { title: 'Approved Catalog', val: '1 Release', sub: 'Active Master Titles' },
+                { title: 'Approved Labels', val: '0 Labels', sub: 'Verified Catalog Records' },
+                { title: 'Approved Catalog', val: '0 Releases', sub: 'Active Master Titles' },
                 { title: 'Account Balance', val: '₹0.00', sub: 'Available Cleared INR' },
-                { title: 'Last Payout', val: '₹480.00', sub: 'Completed IMPS Transfer' },
-                { title: 'Current Plan', val: 'Growth Monthly', sub: '5 Releases / Month' },
+                { title: 'Last Payout', val: '₹0.00', sub: 'No Completed Payouts Yet' },
+                { title: 'Current Plan', val: 'Select Plan', sub: 'Available After Approval' },
               ].map((kpi, i) => (
                 <div key={i} className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800">
                   <div className="text-[11px] text-slate-400">{kpi.title}</div>

@@ -256,6 +256,25 @@ export const MLRevenueForecast: React.FC<MLRevenueForecastProps> = ({
     document.body.removeChild(link);
   };
 
+  if (!forecastResult.available) {
+    return (
+      <div className="p-8 sm:p-10 rounded-2xl bg-[#090e1a] border border-slate-800 text-center space-y-3">
+        <div className="w-12 h-12 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center mx-auto">
+          <BrainCircuit className="w-6 h-6 text-slate-400" />
+        </div>
+        <div className="text-xs font-mono uppercase tracking-wider text-slate-400">
+          ML Royalty Forecast
+        </div>
+        <h3 className="text-lg font-bold text-white font-display">
+          {forecastResult.unavailableReason || 'Forecast Unavailable – Waiting for Verified Historical Data.'}
+        </h3>
+        <p className="text-xs sm:text-sm text-slate-400 max-w-lg mx-auto leading-relaxed">
+          Royalty forecasting only activates once at least 3 verified monthly DSP statement cycles with positive revenue are recorded in your account ledger. No estimated or simulated metrics are displayed.
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* SECTION HEADER & PROJECTION SUMMARY BANNER */}
@@ -339,7 +358,7 @@ export const MLRevenueForecast: React.FC<MLRevenueForecastProps> = ({
             </div>
             <div className="flex items-center justify-between text-[11px] pt-1">
               <span className="text-slate-400">Payout Per 1k Plays:</span>
-              <span className="font-mono text-white">Consistent 100% share</span>
+              <span className="font-mono text-white">Verified Net RPM</span>
             </div>
           </div>
 
@@ -732,8 +751,8 @@ export const MLRevenueForecast: React.FC<MLRevenueForecastProps> = ({
                 Past Quarter vs. Projected Quarter
               </h4>
             </div>
-            <span className="text-emerald-400 text-xs font-mono font-semibold">
-              +{forecastResult.projectedQoQGrowth}% Projected
+            <span className={`text-xs font-mono font-semibold ${forecastResult.projectedQoQGrowth >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {forecastResult.projectedQoQGrowth > 0 ? `+${forecastResult.projectedQoQGrowth}%` : `${forecastResult.projectedQoQGrowth}%`} Projected
             </span>
           </div>
 
@@ -745,7 +764,7 @@ export const MLRevenueForecast: React.FC<MLRevenueForecastProps> = ({
                 <YAxis
                   stroke="#64748b"
                   tick={{ fill: '#94a3b8', fontSize: 11, fontFamily: 'monospace' }}
-                  tickFormatter={(val) => `₹${(val / 1000).toFixed(0)}k`}
+                  tickFormatter={(val) => (val >= 1000 ? `₹${(val / 1000).toFixed(0)}k` : `₹${val}`)}
                 />
                 <Tooltip
                   formatter={(val: any) => [`₹${Number(val).toLocaleString('en-IN')}`, 'Net Royalty Total']}
@@ -779,30 +798,36 @@ export const MLRevenueForecast: React.FC<MLRevenueForecastProps> = ({
           </div>
 
           <div className="space-y-3 pt-1">
-            {platformProjections.map((p) => (
-              <div key={p.name} className="space-y-1">
-                <div className="flex justify-between text-xs">
-                  <span className="text-slate-300 flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: p.color }} />
-                    <span>{p.name}</span>
-                  </span>
-                  <div className="font-mono text-right">
-                    <span className="text-white font-semibold">₹{Math.round(p.amount).toLocaleString('en-IN')}</span>
-                    <span className="text-slate-400 text-[11px] ml-2">({p.percentage}%)</span>
+            {platformProjections.every((p) => p.amount === 0) ? (
+              <div className="py-10 text-center text-xs text-slate-400 bg-slate-950/60 rounded-xl border border-slate-800/80 px-4">
+                No itemized DSP channel breakdown available for the historical statements yet.
+              </div>
+            ) : (
+              platformProjections.map((p) => (
+                <div key={p.name} className="space-y-1">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-slate-300 flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: p.color }} />
+                      <span>{p.name}</span>
+                    </span>
+                    <div className="font-mono text-right">
+                      <span className="text-white font-semibold">₹{Math.round(p.amount).toLocaleString('en-IN')}</span>
+                      <span className="text-slate-400 text-[11px] ml-2">({p.percentage}%)</span>
+                    </div>
+                  </div>
+                  <div className="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{ width: `${p.percentage}%`, backgroundColor: p.color }}
+                    />
                   </div>
                 </div>
-                <div className="w-full bg-slate-900 h-1.5 rounded-full overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all duration-500"
-                    style={{ width: `${p.percentage}%`, backgroundColor: p.color }}
-                  />
-                </div>
-              </div>
-            ))}
+              ))
+            )}
           </div>
 
           <div className="pt-2 text-[11px] text-slate-400 leading-relaxed">
-            Platform shares are dynamically projected using your catalog's historical store ingestion weighting and regional streaming trends across Spotify, Apple Music, and YouTube.
+            Platform splits are computed strictly from historical itemized DSP breakdowns when present on verified statements.
           </div>
         </div>
       </div>

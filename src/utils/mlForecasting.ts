@@ -22,7 +22,7 @@ function fitLinearRegression(yValues: number[]): {
     return {
       slope: 0,
       intercept: yValues[0] || 0,
-      rSquared: 1,
+      rSquared: 0,
       rmse: 0,
       predict: () => yValues[0] || 0
     };
@@ -54,7 +54,7 @@ function fitLinearRegression(yValues: number[]): {
     ssRes += Math.pow(yValues[i] - yHat, 2);
   }
 
-  const rSquared = ssTot > 0 ? Math.max(0, Math.min(1, 1 - ssRes / ssTot)) : 1;
+  const rSquared = ssTot > 0 ? Math.max(0, Math.min(1, 1 - ssRes / ssTot)) : 0;
   const rmse = Math.sqrt(ssRes / n);
 
   return {
@@ -141,7 +141,7 @@ function fitPolynomialRegression(yValues: number[]): {
     ssRes += Math.pow(yValues[i] - yHat, 2);
   }
 
-  const rSquared = ssTot > 0 ? Math.max(0, Math.min(1, 1 - ssRes / ssTot)) : 1;
+  const rSquared = ssTot > 0 ? Math.max(0, Math.min(1, 1 - ssRes / ssTot)) : 0;
 
   return {
     predict: (x: number) => {
@@ -169,7 +169,7 @@ function fitHoltWinters(yValues: number[]): {
       predict: () => yValues[0] || 0,
       alpha: 0.5,
       beta: 0.2,
-      rSquared: 1,
+      rSquared: 0,
       rmse: 0
     };
   }
@@ -225,7 +225,7 @@ function fitHoltWinters(yValues: number[]): {
     ssTot += Math.pow(yValues[i] - yMean, 2);
     ssRes += Math.pow(yValues[i] - inSamplePreds[i], 2);
   }
-  const rSquared = ssTot > 0 ? Math.max(0, Math.min(1, 1 - ssRes / ssTot)) : 1;
+  const rSquared = ssTot > 0 ? Math.max(0, Math.min(1, 1 - ssRes / ssTot)) : 0;
   const rmse = Math.sqrt(ssRes / n);
 
   return {
@@ -297,43 +297,39 @@ export function generateRoyaltyForecast(
   const plannedReleases = options.plannedReleases || 0;
   const playlistTraction = Boolean(options.playlistTraction);
 
-  // If insufficient history, create fallback mock history
-  const safeHistory = history.length >= 2 ? history : [
-    {
-      month: '2025-11',
-      monthLabel: 'Nov 2025',
-      grossRoyalty: 5450,
-      netRoyalty: 5450,
-      streams: 68400,
-      spotify: 1950,
-      appleMusic: 1520,
-      youtubeMusic: 980,
-      jioSaavn: 520,
-      amazonMusic: 310,
-      otherDSPs: 170,
-      status: 'Cleared' as const,
-      statementId: 'STMT-01'
-    },
-    {
-      month: '2025-12',
-      monthLabel: 'Dec 2025',
-      grossRoyalty: 9820,
-      netRoyalty: 9820,
-      streams: 112800,
-      spotify: 3450,
-      appleMusic: 2700,
-      youtubeMusic: 1820,
-      jioSaavn: 980,
-      amazonMusic: 540,
-      otherDSPs: 330,
-      status: 'Cleared' as const,
-      statementId: 'STMT-02'
-    }
-  ];
+  // Strictly require verified historical records (never fabricate mock fallback history)
+  const verifiedHistory = (Array.isArray(history) ? history : [])
+    .filter((m) => m && String(m.status || '') !== 'Projected' && (Number(m.netRoyalty) > 0 || Number(m.streams) > 0))
+    .slice()
+    .sort((a, b) => String(a.month).localeCompare(String(b.month)));
 
+  const totalVerifiedNet = verifiedHistory.reduce((acc, m) => acc + Number(m.netRoyalty || 0), 0);
+
+  if (verifiedHistory.length < 3 || totalVerifiedNet <= 0) {
+    return {
+      available: false,
+      unavailableReason: 'Forecast Unavailable – Waiting for Verified Historical Data.',
+      quarterLabel: 'Forecast Unavailable',
+      projectedQuarterNetTotal: 0,
+      projectedQuarterGrossTotal: 0,
+      projectedQuarterStreams: 0,
+      previousQuarterNetTotal: 0,
+      projectedQoQGrowth: 0,
+      projectedAvgRPM: 0,
+      rSquared: 0,
+      mape: 0,
+      rmse: 0,
+      modelType,
+      scenario,
+      forecastMonths: [],
+      combinedChartData: []
+    };
+  }
+
+  const safeHistory = verifiedHistory;
   const n = safeHistory.length;
-  const netRoyalties = safeHistory.map(m => m.netRoyalty);
-  const streamCounts = safeHistory.map(m => m.streams);
+  const netRoyalties = safeHistory.map(m => Number(m.netRoyalty || 0));
+  const streamCounts = safeHistory.map(m => Number(m.streams || 0));
 
   // Fit Models
   const linNet = fitLinearRegression(netRoyalties);
@@ -362,30 +358,56 @@ export function generateRoyaltyForecast(
   // Catalyst multiplier: +8% velocity per planned release, +12% for playlist traction
   const catalystMultiplier = 1 + (plannedReleases * 0.08) + (playlistTraction ? 0.12 : 0);
 
-  // Calculate Average DSP Ratios from Historical Data
-  const totalNet = safeHistory.reduce((acc, m) => acc + m.netRoyalty, 0);
-  const dspRatios = {
-    spotify: safeHistory.reduce((acc, m) => acc + (m.spotify || 0), 0) / (totalNet || 1),
-    appleMusic: safeHistory.reduce((acc, m) => acc + (m.appleMusic || 0), 0) / (totalNet || 1),
-    youtubeMusic: safeHistory.reduce((acc, m) => acc + (m.youtubeMusic || 0), 0) / (totalNet || 1),
-    jioSaavn: safeHistory.reduce((acc, m) => acc + (m.jioSaavn || 0), 0) / (totalNet || 1),
-    amazonMusic: safeHistory.reduce((acc, m) => acc + (m.amazonMusic || 0), 0) / (totalNet || 1),
-    otherDSPs: safeHistory.reduce((acc, m) => acc + (m.otherDSPs || 0), 0) / (totalNet || 1)
+  // Calculate Real DSP Ratios strictly from Historical Data (zero hardcoded fallback shares)
+  const dspRawTotals = {
+    spotify: safeHistory.reduce((acc, m) => acc + (m.spotify || 0), 0),
+    appleMusic: safeHistory.reduce((acc, m) => acc + (m.appleMusic || 0), 0),
+    youtubeMusic: safeHistory.reduce((acc, m) => acc + (m.youtubeMusic || 0), 0),
+    jioSaavn: safeHistory.reduce((acc, m) => acc + (m.jioSaavn || 0), 0),
+    amazonMusic: safeHistory.reduce((acc, m) => acc + (m.amazonMusic || 0), 0),
+    otherDSPs: safeHistory.reduce((acc, m) => acc + (m.otherDSPs || 0), 0)
   };
+  const totalDspAttributed =
+    dspRawTotals.spotify +
+    dspRawTotals.appleMusic +
+    dspRawTotals.youtubeMusic +
+    dspRawTotals.jioSaavn +
+    dspRawTotals.amazonMusic +
+    dspRawTotals.otherDSPs;
 
-  // Ensure reasonable baseline proportions if history DSP numbers were zero
-  if (dspRatios.spotify === 0) {
-    dspRatios.spotify = 0.35;
-    dspRatios.appleMusic = 0.28;
-    dspRatios.youtubeMusic = 0.18;
-    dspRatios.jioSaavn = 0.10;
-    dspRatios.amazonMusic = 0.05;
-    dspRatios.otherDSPs = 0.04;
-  }
+  const dspRatios = {
+    spotify: totalDspAttributed > 0 ? dspRawTotals.spotify / totalDspAttributed : 0,
+    appleMusic: totalDspAttributed > 0 ? dspRawTotals.appleMusic / totalDspAttributed : 0,
+    youtubeMusic: totalDspAttributed > 0 ? dspRawTotals.youtubeMusic / totalDspAttributed : 0,
+    jioSaavn: totalDspAttributed > 0 ? dspRawTotals.jioSaavn / totalDspAttributed : 0,
+    amazonMusic: totalDspAttributed > 0 ? dspRawTotals.amazonMusic / totalDspAttributed : 0,
+    otherDSPs: totalDspAttributed > 0 ? dspRawTotals.otherDSPs / totalDspAttributed : 0
+  };
 
   // Get Next 3 Months
   const lastMonth = safeHistory[safeHistory.length - 1].month;
   const nextMonths = getNextQuarterMonths(lastMonth);
+
+  // Compute Model Quality Metric (R-squared and MAPE)
+  let sumApe = 0;
+  let positiveCount = 0;
+  for (let i = 0; i < n; i++) {
+    const actual = netRoyalties[i];
+    const pred = linNet.predict(i);
+    if (actual > 0) {
+      sumApe += Math.abs((actual - pred) / actual);
+      positiveCount++;
+    }
+  }
+  const mape = positiveCount > 0 ? Math.round((sumApe / positiveCount) * 1000) / 10 : 0;
+
+  const rSquared = modelType === 'polynomial'
+    ? Math.round(polyNet.rSquared * 1000) / 1000
+    : modelType === 'holt_winters'
+    ? Math.round(hwNet.rSquared * 1000) / 1000
+    : Math.round(linNet.rSquared * 1000) / 1000;
+
+  const rmse = Math.round(linNet.rmse * 100) / 100;
 
   // Generate 3 Forecasted Months
   const forecastMonths: ForecastMonthData[] = nextMonths.map((mInfo, index) => {
@@ -410,7 +432,9 @@ export function generateRoyaltyForecast(
 
     // Apply scenario and catalyst multipliers
     const adjustedNet = Math.round(rawNet * scenarioMultiplier * catalystMultiplier * 100) / 100;
-    const grossRoyalty = Math.round(adjustedNet * 1.05 * 100) / 100;
+    const totalGrossHist = safeHistory.reduce((acc, m) => acc + Number(m.grossRoyalty || 0), 0);
+    const grossToNetRatio = totalGrossHist > 0 && totalVerifiedNet > 0 ? totalGrossHist / totalVerifiedNet : 1;
+    const grossRoyalty = Math.round(adjustedNet * grossToNetRatio * 100) / 100;
 
     // Confidence Interval Spread
     const margin = zScore * stdError * Math.sqrt(1 + horizon / n);
@@ -421,24 +445,18 @@ export function generateRoyaltyForecast(
     const rawStreams = modelType === 'holt_winters'
       ? hwStreams.predict(horizon)
       : (linStreams.predict(xIndex) + hwStreams.predict(horizon)) / 2;
-    const projectedStreams = Math.round(rawStreams * scenarioMultiplier * catalystMultiplier);
+    const projectedStreams = Math.max(0, Math.round(rawStreams * scenarioMultiplier * catalystMultiplier));
 
-    // Confidence Score (decaying slightly with horizon)
-    const confidenceScore = Math.max(72, Math.round(96 - horizon * 4.5));
+    // Confidence Score derived from empirical R² & sample coverage, decaying by horizon
+    const confidenceScore = Math.max(0, Math.min(99, Math.round(rSquared * 100 - (horizon - 1) * 4)));
 
-    // DSP Allocations
+    // DSP Allocations strictly from historical proportions
     const spotify = Math.round(adjustedNet * dspRatios.spotify * 100) / 100;
     const appleMusic = Math.round(adjustedNet * dspRatios.appleMusic * 100) / 100;
     const youtubeMusic = Math.round(adjustedNet * dspRatios.youtubeMusic * 100) / 100;
     const jioSaavn = Math.round(adjustedNet * dspRatios.jioSaavn * 100) / 100;
     const amazonMusic = Math.round(adjustedNet * dspRatios.amazonMusic * 100) / 100;
     const otherDSPs = Math.round(adjustedNet * dspRatios.otherDSPs * 100) / 100;
-
-    // Projected Payout Settlement Date (approximately 45-60 days after month close)
-    const [y, mm] = mInfo.month.split('-');
-    const payoutMonth = (parseInt(mm, 10) + 1) > 12 ? '01' : String(parseInt(mm, 10) + 2).padStart(2, '0');
-    const payoutYear = (parseInt(mm, 10) + 1) > 12 ? parseInt(y, 10) + 1 : y;
-    const projectedPayoutDate = `${payoutYear}-${payoutMonth}-20`;
 
     return {
       month: mInfo.month,
@@ -456,7 +474,7 @@ export function generateRoyaltyForecast(
       jioSaavn,
       amazonMusic,
       otherDSPs,
-      projectedPayoutDate
+      projectedPayoutDate: 'Pending DSP Settlement Cycle'
     };
   });
 
@@ -467,7 +485,7 @@ export function generateRoyaltyForecast(
 
   // Previous Quarter actual total (last 3 historical months)
   const previous3Months = safeHistory.slice(-3);
-  const previousQuarterNetTotal = previous3Months.reduce((sum, m) => sum + m.netRoyalty, 0);
+  const previousQuarterNetTotal = previous3Months.reduce((sum, m) => sum + Number(m.netRoyalty || 0), 0);
 
   const projectedQoQGrowth = previousQuarterNetTotal > 0
     ? Math.round(((projectedQuarterNetTotal - previousQuarterNetTotal) / previousQuarterNetTotal) * 1000) / 10
@@ -476,25 +494,6 @@ export function generateRoyaltyForecast(
   const projectedAvgRPM = projectedQuarterStreams > 0
     ? Math.round((projectedQuarterNetTotal / projectedQuarterStreams) * 1000 * 100) / 100
     : 0;
-
-  // Compute Model Quality Metric (R-squared and MAPE)
-  let sumApe = 0;
-  for (let i = 0; i < n; i++) {
-    const actual = netRoyalties[i];
-    const pred = linNet.predict(i);
-    if (actual > 0) {
-      sumApe += Math.abs((actual - pred) / actual);
-    }
-  }
-  const mape = Math.round((sumApe / Math.max(1, n)) * 1000) / 10; // e.g. 4.2%
-
-  const rSquared = modelType === 'polynomial'
-    ? Math.round(polyNet.rSquared * 1000) / 1000
-    : modelType === 'holt_winters'
-    ? Math.round(hwNet.rSquared * 1000) / 1000
-    : Math.round(linNet.rSquared * 1000) / 1000;
-
-  const rmse = Math.round(linNet.rmse * 100) / 100;
 
   // Build Unified Chart Points: Historical (Actuals) + Transition + Forecast
   const combinedChartData: CombinedChartPoint[] = [];
@@ -555,6 +554,7 @@ export function generateRoyaltyForecast(
   const quarterLabel = `Next Quarter (${startM} – ${endM})`;
 
   return {
+    available: true,
     quarterLabel,
     projectedQuarterNetTotal,
     projectedQuarterGrossTotal,

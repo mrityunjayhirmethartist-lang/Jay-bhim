@@ -361,6 +361,8 @@ export interface StoredRelease {
   adminRejectReason?: string;
   adminChangesRequired?: string;
   clientSubmissionToken?: string;
+  subscriptionOrderId?: string;
+  subscriptionPlanId?: string;
 }
 
 export interface StoredNotification {
@@ -477,6 +479,9 @@ export interface UserSubscriptionInfo {
   isPromotional?: boolean;
   promoSlotNumber?: number;
   lastRenewalNoticeKey?: string;
+  oneTimeUsed?: boolean;
+  oneTimeUsedAt?: string;
+  consumedReleaseId?: string;
 }
 
 export interface PlanDefinition {
@@ -576,7 +581,7 @@ export interface UserDashboardData {
     type: 'Credit' | 'Debit' | 'Payout' | 'Refund';
     amount: number;
     description: string;
-    status: 'Completed' | 'Processing';
+    status: 'Completed' | 'Processing' | 'Rejected';
     reference: string;
     date: string;
   }>;

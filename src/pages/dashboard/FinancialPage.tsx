@@ -139,7 +139,6 @@ export const FinancialPage: React.FC = () => {
   const [balance, setBalance] = useState<number>(0);
   const [lastPayout, setLastPayout] = useState<number>(0);
   const [pendingRoyalties, setPendingRoyalties] = useState<number>(0);
-  const [projectedRoyalties, setProjectedRoyalties] = useState<number>(0);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [monthlyRoyalties, setMonthlyRoyalties] = useState<MonthlyRoyalty[]>([]);
   const [dspBreakdown, setDspBreakdown] = useState<DspRoyaltyShare[]>([]);
@@ -176,10 +175,9 @@ export const FinancialPage: React.FC = () => {
         return;
       }
       if (res.ok) {
-        setBalance(Number(d.balance ?? 0));
-        setLastPayout(Number(d.lastPayout ?? 0));
-        setPendingRoyalties(Number(d.pendingRoyalties ?? 0));
-        setProjectedRoyalties(Number(d.projectedRoyalties ?? 0));
+        setBalance(Number(d.balance ?? d.financialSummary?.clearedBalance ?? 0));
+        setLastPayout(Number(d.lastPayout ?? d.financialSummary?.lastPayout ?? 0));
+        setPendingRoyalties(Number(d.pendingRoyalties ?? d.financialSummary?.pendingRoyalties ?? 0));
         setTransactions(d.transactions || []);
         setMonthlyRoyalties(d.monthlyRoyalties || []);
         setDspBreakdown(d.dspBreakdown || []);
@@ -229,15 +227,18 @@ export const FinancialPage: React.FC = () => {
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        setBalance(data.newBalance);
-        setLastPayout(amt);
+        setBalance(Number(data.newBalance ?? 0));
+        if (data.lastPayout !== undefined) {
+          setLastPayout(Number(data.lastPayout ?? 0));
+        }
         setTransactions(prev => [data.transaction, ...prev]);
         setPayoutMsg({
           type: 'success',
-          text: `Payout request for ₹${amt.toFixed(2)} submitted successfully! Settlement Reference: ${data.transaction.reference}. Disbursement will credit within 24 business hours.`
+          text: `Payout request for ₹${amt.toFixed(2)} submitted for Super Admin settlement! Reference: ${data.transaction.reference}.`
         });
         setPayoutAmount('');
         setPayoutDetails('');
+        await fetchData();
       } else {
         setPayoutMsg({ type: 'error', text: data.error || 'Failed to submit withdrawal request.' });
       }
@@ -311,7 +312,7 @@ export const FinancialPage: React.FC = () => {
           <div>
             <div className="flex items-center gap-2">
               <span className="px-2 py-0.5 text-[10px] font-mono uppercase bg-blue-950 text-blue-400 border border-blue-800 rounded-md">
-                100% Artist Keep
+                Verified Net Royalties
               </span>
               <span className="text-xs text-slate-400">Account: {user?.fullName || 'Artist'}</span>
             </div>
@@ -319,14 +320,15 @@ export const FinancialPage: React.FC = () => {
               Financials & Royalty Intelligence
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-              Recharts visual analytics of digital streaming royalties, DSP market shares, and verified bank payouts
+              Verified digital streaming royalties, DSP revenue shares, and bank payout settlements from database records
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               onClick={() => handleDownloadStatement()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/80 rounded-xl text-xs font-semibold transition-all shadow-sm"
+              disabled={monthlyRoyalties.length === 0}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-slate-300 hover:text-white border border-slate-700/80 rounded-xl text-xs font-semibold transition-all shadow-sm"
               title="Download consolidated royalty ledger CSV"
             >
               <Download className="w-3.5 h-3.5 text-blue-400" />
@@ -393,11 +395,11 @@ export const FinancialPage: React.FC = () => {
             </div>
           </div>
 
-          {/* 3: Pending vs Projected Royalties */}
+          {/* 3: Pending Royalties (In Clearance) */}
           <div className="p-5 rounded-2xl bg-[#090e1a] border border-slate-800 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between text-slate-400 mb-2">
-                <span className="text-xs font-medium">Pending / Projected</span>
+                <span className="text-xs font-medium">Pending Royalties</span>
                 <Clock className="w-4 h-4 text-amber-400" />
               </div>
               <div className="text-2xl sm:text-3xl font-bold font-mono text-amber-400 tabular-nums">
@@ -405,8 +407,10 @@ export const FinancialPage: React.FC = () => {
               </div>
             </div>
             <div className="mt-4 pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
-              <span>Projected estimate:</span>
-              <span className="font-mono text-slate-300 tabular-nums">₹{projectedRoyalties.toFixed(2)}</span>
+              <span>Statements in clearance:</span>
+              <span className="font-mono text-slate-300 tabular-nums">
+                {monthlyRoyalties.filter(m => m.status !== 'Cleared').length}
+              </span>
             </div>
           </div>
 
@@ -536,7 +540,7 @@ export const FinancialPage: React.FC = () => {
                       Monthly Royalty Earnings Trends
                     </h2>
                     <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-cyan-950/80 text-cyan-400 border border-cyan-800/80">
-                      Live Telemetry
+                      Verified Ledger
                     </span>
                   </div>
                   <p className="text-xs text-slate-400 mt-0.5">
@@ -675,7 +679,11 @@ export const FinancialPage: React.FC = () => {
                         fontSize={11}
                         tickLine={false}
                         axisLine={{ stroke: '#334155' }}
-                        tickFormatter={(v) => (chartMetric === 'streams' ? `${(v / 1000).toFixed(0)}k` : `₹${(v / 1000).toFixed(0)}k`)}
+                        tickFormatter={(v) =>
+                          chartMetric === 'streams'
+                            ? v >= 1000 ? `${(v / 1000).toFixed(0)}k` : `${v}`
+                            : v >= 1000 ? `₹${(v / 1000).toFixed(0)}k` : `₹${v}`
+                        }
                       />
                       {chartMetric === 'dual' && (
                         <YAxis
@@ -747,7 +755,11 @@ export const FinancialPage: React.FC = () => {
                         fontSize={11}
                         tickLine={false}
                         axisLine={{ stroke: '#334155' }}
-                        tickFormatter={(v) => (chartMetric === 'streams' ? `${(v / 1000).toFixed(0)}k` : `₹${(v / 1000).toFixed(0)}k`)}
+                        tickFormatter={(v) =>
+                          chartMetric === 'streams'
+                            ? v >= 1000 ? `${(v / 1000).toFixed(0)}k` : `${v}`
+                            : v >= 1000 ? `₹${(v / 1000).toFixed(0)}k` : `₹${v}`
+                        }
                       />
                       <Tooltip content={<CustomTrendsTooltip />} />
                       <Legend wrapperStyle={{ paddingTop: 16, fontSize: 12, color: '#94a3b8' }} />
@@ -777,7 +789,11 @@ export const FinancialPage: React.FC = () => {
                         fontSize={11}
                         tickLine={false}
                         axisLine={{ stroke: '#334155' }}
-                        tickFormatter={(v) => (chartMetric === 'streams' ? `${(v / 1000).toFixed(0)}k` : `₹${(v / 1000).toFixed(0)}k`)}
+                        tickFormatter={(v) =>
+                          chartMetric === 'streams'
+                            ? v >= 1000 ? `${(v / 1000).toFixed(0)}k` : `${v}`
+                            : v >= 1000 ? `₹${(v / 1000).toFixed(0)}k` : `₹${v}`
+                        }
                       />
                       <Tooltip content={<CustomTrendsTooltip />} />
                       <Legend wrapperStyle={{ paddingTop: 16, fontSize: 12, color: '#94a3b8' }} />
@@ -842,12 +858,12 @@ export const FinancialPage: React.FC = () => {
                 <div className="p-3.5 bg-slate-900/60 rounded-xl border border-slate-800/80">
                   <div className="text-[11px] text-slate-400 flex items-center gap-1.5 mb-1">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Distribution Royalty Rate</span>
+                    <span>Accounting Basis</span>
                   </div>
                   <div className="text-sm font-bold text-emerald-400 font-display">
-                    100% Artist Keep
+                    Verified Net Artist Share
                   </div>
-                  <p className="text-[10px] text-slate-400 mt-0.5">Zero commission deduction on master rights</p>
+                  <p className="text-[10px] text-slate-400 mt-0.5">Derived exclusively from imported &amp; verified DSP statements</p>
                 </div>
 
                 <div className="p-3.5 bg-slate-900/60 rounded-xl border border-slate-800/80">
@@ -875,64 +891,72 @@ export const FinancialPage: React.FC = () => {
                   <p className="text-[11px] text-slate-400 mt-0.5">Revenue generated by track catalog</p>
                 </div>
 
-                <div className="h-64">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      layout="vertical"
-                      data={topTracks}
-                      margin={{ top: 5, right: 20, left: 20, bottom: 5 }}
-                    >
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" horizontal={false} />
-                      <XAxis
-                        type="number"
-                        stroke="#64748b"
-                        fontSize={11}
-                        tickFormatter={(v) => `₹${(v / 1000).toFixed(0)}k`}
-                      />
-                      <YAxis
-                        type="category"
-                        dataKey="title"
-                        stroke="#94a3b8"
-                        fontSize={11}
-                        tickLine={false}
-                        width={120}
-                        tickFormatter={(v) => (v.length > 14 ? v.slice(0, 14) + '…' : v)}
-                      />
-                      <Tooltip
-                        formatter={(val: any) => [`₹${Number(val).toLocaleString('en-IN')}`, 'Royalties']}
-                        contentStyle={{
-                          backgroundColor: '#0f172a',
-                          borderColor: '#334155',
-                          borderRadius: 8,
-                          fontSize: 11
-                        }}
-                      />
-                      <Bar dataKey="royalties" fill="#3b82f6" radius={[0, 6, 6, 0]}>
-                        {topTracks.map((_, index) => (
-                          <Cell
-                            key={`cell-${index}`}
-                            fill={['#3b82f6', '#06b6d4', '#10b981', '#8b5cf6'][index % 4]}
+                {topTracks.length === 0 ? (
+                  <div className="h-64 flex items-center justify-center rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-400 px-4 text-center">
+                    No verified track-level royalty data available yet.
+                  </div>
+                ) : (
+                  <>
+                    <div className="h-64">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart
+                          layout="vertical"
+                          data={topTracks}
+                          margin={{ top: 5, right: 20, left: 20, bottom: 5 }}
+                        >
+                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" horizontal={false} />
+                          <XAxis
+                            type="number"
+                            stroke="#64748b"
+                            fontSize={11}
+                            tickFormatter={(v) => (v >= 1000 ? `₹${(v / 1000).toFixed(0)}k` : `₹${v}`)}
                           />
-                        ))}
-                      </Bar>
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-
-                <div className="space-y-2 pt-2 border-t border-slate-800/80">
-                  {topTracks.map(trk => (
-                    <div key={trk.id} className="flex items-center justify-between text-xs">
-                      <div className="flex items-center gap-2 truncate max-w-[200px]">
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
-                        <span className="text-white truncate">{trk.title}</span>
-                      </div>
-                      <div className="flex items-center gap-3 font-mono">
-                        <span className="text-slate-400 text-[11px]">{trk.streams.toLocaleString('en-IN')} plays</span>
-                        <span className="text-emerald-400 font-bold">₹{trk.royalties.toLocaleString('en-IN')}</span>
-                      </div>
+                          <YAxis
+                            type="category"
+                            dataKey="title"
+                            stroke="#94a3b8"
+                            fontSize={11}
+                            tickLine={false}
+                            width={120}
+                            tickFormatter={(v) => (v.length > 14 ? v.slice(0, 14) + '…' : v)}
+                          />
+                          <Tooltip
+                            formatter={(val: any) => [`₹${Number(val).toLocaleString('en-IN')}`, 'Royalties']}
+                            contentStyle={{
+                              backgroundColor: '#0f172a',
+                              borderColor: '#334155',
+                              borderRadius: 8,
+                              fontSize: 11
+                            }}
+                          />
+                          <Bar dataKey="royalties" fill="#3b82f6" radius={[0, 6, 6, 0]}>
+                            {topTracks.map((_, index) => (
+                              <Cell
+                                key={`cell-${index}`}
+                                fill={['#3b82f6', '#06b6d4', '#10b981', '#8b5cf6'][index % 4]}
+                              />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
                     </div>
-                  ))}
-                </div>
+
+                    <div className="space-y-2 pt-2 border-t border-slate-800/80">
+                      {topTracks.map(trk => (
+                        <div key={trk.id} className="flex items-center justify-between text-xs">
+                          <div className="flex items-center gap-2 truncate max-w-[200px]">
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
+                            <span className="text-white truncate">{trk.title}</span>
+                          </div>
+                          <div className="flex items-center gap-3 font-mono">
+                            <span className="text-slate-400 text-[11px]">{trk.streams.toLocaleString('en-IN')} plays</span>
+                            <span className="text-emerald-400 font-bold">₹{trk.royalties.toLocaleString('en-IN')}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
 
               {/* DSP Quick Donut Card */}
@@ -954,39 +978,47 @@ export const FinancialPage: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="h-56">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={dspBreakdown}
-                        dataKey="royalties"
-                        nameKey="name"
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={50}
-                        outerRadius={80}
-                        paddingAngle={3}
-                      >
-                        {dspBreakdown.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={entry.color} />
-                        ))}
-                      </Pie>
-                      <Tooltip content={<CustomDspTooltip />} />
-                    </PieChart>
-                  </ResponsiveContainer>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-slate-800/80">
-                  {dspBreakdown.slice(0, 4).map(dsp => (
-                    <div key={dsp.name} className="flex items-center justify-between p-2 rounded-lg bg-slate-900/60 border border-slate-800/50">
-                      <div className="flex items-center gap-1.5 truncate">
-                        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: dsp.color }} />
-                        <span className="text-slate-300 text-[11px] truncate">{dsp.name}</span>
-                      </div>
-                      <span className="font-mono font-bold text-white text-[11px]">{dsp.percentage}%</span>
+                {dspBreakdown.length === 0 ? (
+                  <div className="h-56 flex items-center justify-center rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-400 px-4 text-center">
+                    No verified royalty data available yet.
+                  </div>
+                ) : (
+                  <>
+                    <div className="h-56">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <PieChart>
+                          <Pie
+                            data={dspBreakdown}
+                            dataKey="royalties"
+                            nameKey="name"
+                            cx="50%"
+                            cy="50%"
+                            innerRadius={50}
+                            outerRadius={80}
+                            paddingAngle={3}
+                          >
+                            {dspBreakdown.map((entry, index) => (
+                              <Cell key={`cell-${index}`} fill={entry.color} />
+                            ))}
+                          </Pie>
+                          <Tooltip content={<CustomDspTooltip />} />
+                        </PieChart>
+                      </ResponsiveContainer>
                     </div>
-                  ))}
-                </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs pt-2 border-t border-slate-800/80">
+                      {dspBreakdown.slice(0, 4).map(dsp => (
+                        <div key={dsp.name} className="flex items-center justify-between p-2 rounded-lg bg-slate-900/60 border border-slate-800/50">
+                          <div className="flex items-center gap-1.5 truncate">
+                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: dsp.color }} />
+                            <span className="text-slate-300 text-[11px] truncate">{dsp.name}</span>
+                          </div>
+                          <span className="font-mono font-bold text-white text-[11px]">{dsp.percentage}%</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
             </div>
             </>
@@ -1005,6 +1037,15 @@ export const FinancialPage: React.FC = () => {
         {/* TAB 2: DETAILED DSP PLATFORM BREAKDOWN */}
         {activeTab === 'dsp' && (
           <div className="space-y-6">
+            {dspBreakdown.length === 0 ? (
+              <div className="p-10 rounded-2xl bg-[#090e1a] border border-slate-800 text-center space-y-2">
+                <PieIcon className="w-9 h-9 text-slate-600 mx-auto" />
+                <div className="text-sm font-semibold text-white">No verified royalty data available yet.</div>
+                <p className="text-xs text-slate-400 max-w-md mx-auto">
+                  DSP platform revenue splits will populate once itemized streaming statements are imported and verified.
+                </p>
+              </div>
+            ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Pie Chart Card */}
               <div className="lg:col-span-5 p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-4">
@@ -1103,11 +1144,12 @@ export const FinancialPage: React.FC = () => {
                 <div className="p-4 rounded-xl bg-blue-950/30 border border-blue-900/60 flex items-start gap-3">
                   <Info className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
                   <div className="text-[11px] text-slate-300 leading-relaxed">
-                    <strong className="text-white">Store Payout Rates:</strong> Streaming rates vary based on subscriber territory (Tier 1 vs. India domestic), premium vs. ad-supported free tiers, and currency exchange rates. Naadferry Music Distribution settles 100% of the raw provider calculation directly to your wallet.
+                    <strong className="text-white">Store Payout Rates:</strong> Streaming rates vary based on subscriber territory, subscription vs. ad-supported tiers, and currency exchange rates. Displayed splits come directly from verified DSP accounting statements.
                   </div>
                 </div>
               </div>
             </div>
+            )}
           </div>
         )}
 
@@ -1126,13 +1168,19 @@ export const FinancialPage: React.FC = () => {
 
               <button
                 onClick={() => handleDownloadStatement()}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold transition-all shadow-md shadow-blue-600/20"
+                disabled={monthlyRoyalties.length === 0}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-semibold transition-all shadow-md shadow-blue-600/20"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Export Full Ledger (.CSV)</span>
               </button>
             </div>
 
+            {monthlyRoyalties.length === 0 ? (
+              <div className="py-12 text-center text-xs text-slate-400 bg-slate-950/60 rounded-xl border border-slate-800/80">
+                No verified royalty data available yet.
+              </div>
+            ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
@@ -1197,6 +1245,7 @@ export const FinancialPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         )}
 
@@ -1371,6 +1420,8 @@ export const FinancialPage: React.FC = () => {
                               className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
                                 tx.status === 'Completed'
                                   ? 'bg-emerald-950 text-emerald-400'
+                                  : tx.status === 'Rejected'
+                                  ? 'bg-rose-950 text-rose-400'
                                   : 'bg-amber-950 text-amber-400'
                               }`}
                             >
@@ -1379,10 +1430,14 @@ export const FinancialPage: React.FC = () => {
                           </td>
                           <td
                             className={`py-3 text-right font-mono font-bold ${
-                              tx.type === 'Credit' ? 'text-emerald-400' : 'text-slate-200'
+                              tx.type === 'Credit'
+                                ? 'text-emerald-400'
+                                : tx.status === 'Rejected'
+                                ? 'text-slate-400 line-through'
+                                : 'text-slate-200'
                             }`}
                           >
-                            {tx.type === 'Credit' ? '+' : '-'}₹
+                            {tx.type === 'Credit' ? '+' : tx.status === 'Rejected' ? '' : '-'}₹
                             {tx.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                           </td>
                         </tr>

@@ -50,7 +50,6 @@ export const DashboardOverviewPage: React.FC = () => {
   const [balance, setBalance] = useState<number>(0);
   const [lastPayout, setLastPayout] = useState<number>(0);
   const [pendingRoyalties, setPendingRoyalties] = useState<number>(0);
-  const [projectedRoyalties, setProjectedRoyalties] = useState<number>(0);
   const [totalNetRoyalties, setTotalNetRoyalties] = useState<number>(0);
   const [subscription, setSubscription] = useState<any>(null);
   const [currentPlanLabel, setCurrentPlanLabel] = useState<string>('No Active Plan');
@@ -84,26 +83,29 @@ export const DashboardOverviewPage: React.FC = () => {
           return;
         }
         if (res.ok) {
+          const dashPayload = data.dashboard || data;
+          const resolvedSub = dashPayload.subscription ?? data.subscription ?? null;
+          const resolvedElig = data.eligibility || data.uploadEligibility || null;
+
           setDisplayName(
             data.user?.artistProfile?.displayName ||
               data.user?.fullName ||
               user?.fullName ||
               'Artist'
           );
-          setReleases(data.releases || []);
-          setBalance(Number(data.balance ?? 0));
-          setLastPayout(Number(data.lastPayout ?? 0));
-          setPendingRoyalties(Number(data.pendingRoyalties ?? 0));
-          setProjectedRoyalties(Number(data.projectedRoyalties ?? 0));
-          setTotalNetRoyalties(Number(data.totalNetRoyalties ?? 0));
-          setMonthlyRoyalties(data.monthlyRoyalties || []);
-          setDspBreakdown(data.dspBreakdown || []);
-          setSubscription(data.subscription || null);
-          setEligibility(data.eligibility || null);
+          setReleases(dashPayload.releases || data.releases || []);
+          setBalance(Number(dashPayload.balance ?? data.balance ?? 0));
+          setLastPayout(Number(dashPayload.lastPayout ?? data.lastPayout ?? 0));
+          setPendingRoyalties(Number(data.pendingRoyalties ?? data.financialSummary?.pendingRoyalties ?? 0));
+          setTotalNetRoyalties(Number(data.totalNetRoyalties ?? data.financialSummary?.totalNetRoyalties ?? 0));
+          setMonthlyRoyalties(dashPayload.monthlyRoyalties || data.monthlyRoyalties || []);
+          setDspBreakdown(dashPayload.dspBreakdown || data.dspBreakdown || []);
+          setSubscription(resolvedSub);
+          setEligibility(resolvedElig);
           setPromoSummary(data.promotionalProgram || null);
 
-          if (data.subscription?.planName) {
-            setCurrentPlanLabel(data.subscription.planName);
+          if (resolvedSub?.planName) {
+            setCurrentPlanLabel(resolvedSub.planName);
           } else {
             setCurrentPlanLabel('No Active Plan');
           }
@@ -122,15 +124,46 @@ export const DashboardOverviewPage: React.FC = () => {
     r => r.status === 'Approved' || r.status === 'Distributed' || r.status === 'Live'
   ).length;
 
-  const profileStatus = eligibility?.profileStatus || user?.artistProfileStatus || 'Incomplete';
-  const profileCompletion = eligibility?.profileCompletion ?? 0;
+  const profileStatus = eligibility?.profileStatus || user?.artistAccess?.displayStatus || user?.artistProfileStatus || 'Incomplete';
+  const profileCompletion = eligibility?.profileCompletion ?? user?.profileCompletion ?? 0;
+  const isProfileApproved = Boolean(
+    eligibility?.accessState === 'APPROVED' ||
+      eligibility?.checks?.profileApproved ||
+      user?.isProfileApproved ||
+      profileStatus === 'Approved' ||
+      profileStatus === 'Fully Approved'
+  );
+
+  const releaseAllowanceBadge =
+    eligibility?.releaseLimitLabel ||
+    (!subscription
+      ? 'No Active Plan'
+      : subscription.billingFrequency === 'one-time'
+        ? subscription.oneTimeUsed
+          ? '1/1 Release Used'
+          : '1 Release Allowed'
+        : subscription.status === 'active'
+          ? 'Unlimited Releases'
+          : subscription.status === 'expired'
+            ? 'Plan Expired'
+            : 'Inactive');
+
+  const isOneTimeLimitReached = Boolean(
+    eligibility?.oneTimeUsed ||
+      subscription?.oneTimeUsed ||
+      eligibility?.code === 'RELEASE_LIMIT_REACHED' ||
+      eligibility?.blockingCode === 'PLAN_LIMIT_REACHED' ||
+      releaseAllowanceBadge === '1/1 Release Used'
+  );
 
   const subStatusLabel = !subscription
     ? 'No Active Subscription'
     : subscription.status === 'active'
       ? subscription.isPromotional
         ? `COMPED / PROMOTIONAL · ${subscription.daysRemaining ?? 30}d left`
-        : `Active · ${subscription.daysRemaining ?? 30}d left`
+        : subscription.billingFrequency === 'one-time'
+          ? releaseAllowanceBadge
+          : `Active · ${subscription.daysRemaining ?? 30}d left`
       : subscription.status === 'expired'
         ? 'Expired'
         : subscription.status === 'revoked'
@@ -196,12 +229,14 @@ export const DashboardOverviewPage: React.FC = () => {
               <ShieldAlert className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
               <div className="space-y-1">
                 <div className="text-sm font-semibold text-white">
-                  Onboarding Status: {profileStatus} · Profile Completion: <span className="font-mono tabular-nums text-amber-300">{profileCompletion}%</span>
+                  {isProfileApproved
+                    ? `Current Plan: ${currentPlanLabel} · ${releaseAllowanceBadge}`
+                    : `Onboarding Status: ${profileStatus} · Profile Completion: ${profileCompletion}%`}
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed max-w-2xl">
-                  {eligibility.blockingMessage}
+                  {eligibility.blockingMessage || eligibility.reason}
                 </p>
-                {promoSummary && promoSummary.slotsRemaining > 0 && profileStatus !== 'Approved' && (
+                {promoSummary && promoSummary.slotsRemaining > 0 && !isProfileApproved && (
                   <p className="text-xs text-emerald-400 font-medium">
                     First-10 Artists Offer: {promoSummary.slotsRemaining} of 10 complimentary 1-month slots still available upon Super Admin profile approval.
                   </p>
@@ -209,7 +244,7 @@ export const DashboardOverviewPage: React.FC = () => {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              {profileStatus !== 'Approved' ? (
+              {!isProfileApproved ? (
                 <button
                   onClick={() => navigate('/dashboard/profile')}
                   className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black rounded-xl text-xs font-bold whitespace-nowrap"
@@ -225,7 +260,7 @@ export const DashboardOverviewPage: React.FC = () => {
                   onClick={() => navigate('/dashboard/subscription')}
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold whitespace-nowrap"
                 >
-                  Activate Distribution Plan
+                  {isOneTimeLimitReached || eligibility.upgradeRequired ? 'Upgrade Plan' : 'Activate Distribution Plan'}
                 </button>
               )}
             </div>
@@ -307,7 +342,7 @@ export const DashboardOverviewPage: React.FC = () => {
                 ₹{balance.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </div>
               <div className="text-[11px] text-slate-400 mt-0.5">
-                Pending: ₹{pendingRoyalties.toFixed(2)} · Projected: ₹{projectedRoyalties.toFixed(2)}
+                Pending Clearance: ₹{pendingRoyalties.toFixed(2)}
               </div>
             </div>
             <button
@@ -350,13 +385,24 @@ export const DashboardOverviewPage: React.FC = () => {
               <div className="text-sm font-bold text-white font-display truncate">
                 {currentPlanLabel}
               </div>
-              <div className="text-[11px] text-slate-400 mt-0.5 truncate">{subStatusLabel}</div>
+              <div
+                className={`text-[11px] font-semibold mt-1 truncate ${
+                  isOneTimeLimitReached
+                    ? 'text-amber-300'
+                    : releaseAllowanceBadge === 'Unlimited Releases'
+                      ? 'text-emerald-400'
+                      : 'text-cyan-300'
+                }`}
+              >
+                {releaseAllowanceBadge}
+              </div>
+              <div className="text-[10px] text-slate-400 mt-0.5 truncate">{subStatusLabel}</div>
             </div>
             <button
               onClick={() => navigate('/dashboard/subscription')}
               className="mt-4 pt-3 border-t border-slate-800/80 text-xs text-blue-400 hover:text-blue-300 font-semibold flex items-center justify-between"
             >
-              <span>Manage Plan</span>
+              <span>{isOneTimeLimitReached ? 'Upgrade Plan' : 'Manage Plan'}</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
@@ -503,7 +549,7 @@ export const DashboardOverviewPage: React.FC = () => {
             <div>
               <h2 className="text-base font-bold text-white font-display">Verified Royalties & DSP Statements</h2>
               <p className="text-xs text-slate-400">
-                Cleared, pending clearance, and projected royalty figures derived strictly from verified statements
+                Cleared and in-clearance royalty figures derived strictly from verified statements
               </p>
             </div>
 
@@ -566,20 +612,26 @@ export const DashboardOverviewPage: React.FC = () => {
               </div>
 
               {trendFilter === 'Platform' ? (
-                <div className="h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={dspBreakdown} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
-                      <XAxis dataKey="name" stroke="#64748b" fontSize={11} tickLine={false} />
-                      <YAxis stroke="#64748b" fontSize={11} tickLine={false} tickFormatter={(v) => `₹${v}`} />
-                      <Tooltip
-                        contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: 8, fontSize: 11 }}
-                        formatter={(val: any) => [`₹${Number(val).toLocaleString('en-IN')}`, 'Royalties']}
-                      />
-                      <Bar dataKey="royalties" name="Royalties (₹)" fill="#06b6d4" radius={[6, 6, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                dspBreakdown.length === 0 ? (
+                  <div className="h-64 flex items-center justify-center rounded-xl bg-slate-950/60 border border-slate-800/80 text-xs text-slate-400 px-4 text-center">
+                    No itemized DSP channel breakdown available for recorded statements yet.
+                  </div>
+                ) : (
+                  <div className="h-64 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={dspBreakdown} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                        <XAxis dataKey="name" stroke="#64748b" fontSize={11} tickLine={false} />
+                        <YAxis stroke="#64748b" fontSize={11} tickLine={false} tickFormatter={(v) => `₹${v}`} />
+                        <Tooltip
+                          contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: 8, fontSize: 11 }}
+                          formatter={(val: any) => [`₹${Number(val).toLocaleString('en-IN')}`, 'Royalties']}
+                        />
+                        <Bar dataKey="royalties" name="Royalties (₹)" fill="#06b6d4" radius={[6, 6, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )
               ) : (
                 <div className="h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">

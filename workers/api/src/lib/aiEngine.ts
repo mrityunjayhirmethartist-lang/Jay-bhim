@@ -422,7 +422,19 @@ Tracks: ${JSON.stringify((release.tracks || []).map((t) => ({ title: t.title, is
       targetRel.status = decision === 'auto_approved' ? 'Approved' : 'Rejected';
       targetRel.lastReviewedAt = result.createdAt;
       targetRel.adminReviewNotes = result.summary;
-      if (decision === 'rejected') targetRel.adminRejectReason = result.summary;
+      if (decision === 'rejected') {
+        targetRel.adminRejectReason = result.summary;
+        if (dash.subscription && dash.subscription.consumedReleaseId === targetRel.id) {
+          const otherActive = (dash.releases || []).some(
+            (r) => r.id !== targetRel.id && r.status !== 'Draft' && r.status !== 'Rejected' && (!r.subscriptionOrderId || r.subscriptionOrderId === dash.subscription?.orderId)
+          );
+          if (!otherActive) {
+            dash.subscription.oneTimeUsed = false;
+            dash.subscription.oneTimeUsedAt = undefined;
+            dash.subscription.consumedReleaseId = undefined;
+          }
+        }
+      }
       await dbSaveDashboard(sql, owner.id, dash);
       await dbSaveReviewHistory(sql, {
         id: `revh_${Date.now()}`,

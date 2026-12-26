@@ -103,7 +103,20 @@ adminRoutes.post('/api/admin/releases/:id/review', requireAdmin, async (c) => {
       rel.lastReviewedAt = new Date().toISOString();
       rel.reviewedByEmail = adminUser.email;
       rel.adminReviewNotes = notes?.trim() || reason?.trim() || '';
-      if (newStatus === 'Rejected') rel.adminRejectReason = reason?.trim();
+      if (newStatus === 'Rejected') {
+        rel.adminRejectReason = reason?.trim();
+        const sub = row.data.subscription;
+        if (sub && sub.consumedReleaseId === rel.id) {
+          const otherActive = (row.data.releases || []).some(
+            (r) => r.id !== rel.id && r.status !== 'Draft' && r.status !== 'Rejected' && (!r.subscriptionOrderId || r.subscriptionOrderId === sub.orderId)
+          );
+          if (!otherActive) {
+            sub.oneTimeUsed = false;
+            sub.oneTimeUsedAt = undefined;
+            sub.consumedReleaseId = undefined;
+          }
+        }
+      }
       if (newStatus === 'Changes Requested') rel.adminChangesRequired = reason?.trim();
 
       await dbSaveDashboard(sql, row.userId, row.data);

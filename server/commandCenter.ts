@@ -1263,6 +1263,20 @@ export function registerCommandCenterRoutes(
         } else if (actionType === 'RELEASE_REJECT') {
           foundRelease.status = 'Rejected';
           foundRelease.adminRejectReason = reason;
+          if (ownerDash.subscription && ownerDash.subscription.consumedReleaseId === foundRelease.id) {
+            const otherActive = (ownerDash.releases || []).some(
+              (r: any) =>
+                r.id !== foundRelease.id &&
+                r.status !== 'Draft' &&
+                r.status !== 'Rejected' &&
+                (!r.subscriptionOrderId || r.subscriptionOrderId === ownerDash.subscription?.orderId)
+            );
+            if (!otherActive) {
+              ownerDash.subscription.oneTimeUsed = false;
+              ownerDash.subscription.oneTimeUsedAt = undefined;
+              ownerDash.subscription.consumedReleaseId = undefined;
+            }
+          }
         } else {
           foundRelease.status = 'Changes Requested';
           foundRelease.adminChangesRequired = reason;
@@ -1355,11 +1369,14 @@ export function registerCommandCenterRoutes(
             expiresAt: expiresAtIso,
             renewsAt: expiresAtIso.split('T')[0],
             daysRemaining: days,
-            orderId: dash.subscription?.orderId || `admin_sub_${Date.now().toString().slice(-6)}`,
-            paymentId: dash.subscription?.paymentId || `ADMIN_${operation.toUpperCase()}_${Date.now().toString().slice(-5)}`,
+            orderId: `admin_sub_${Date.now().toString().slice(-6)}`,
+            paymentId: `ADMIN_${operation.toUpperCase()}_${Date.now().toString().slice(-5)}`,
             amount: plan.priceINR,
             autoRenew: false,
-            paymentStatus: `Owner-Approved (${operation})`
+            paymentStatus: `Owner-Approved (${operation})`,
+            oneTimeUsed: false,
+            oneTimeUsedAt: undefined,
+            consumedReleaseId: undefined
           };
           await deps.dbUpsertUser(target);
           await deps.dbSaveDashboard(target.id, dash);

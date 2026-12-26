@@ -230,7 +230,10 @@ async function activatePlanForOrder(
     manualRenewalRequired,
     autoRenew: gateway === 'PAYPAL' ? false : order.autoRenew,
     paymentStatus: 'Verified & Paid',
-    daysRemaining: validityDays
+    daysRemaining: validityDays,
+    oneTimeUsed: false,
+    oneTimeUsedAt: undefined,
+    consumedReleaseId: undefined
   };
 
   if (!dashboard.transactions.some((t) => t.reference === paymentId)) {

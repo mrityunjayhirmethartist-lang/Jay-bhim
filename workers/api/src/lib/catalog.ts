@@ -73,13 +73,13 @@ export const BASE_PLAN_CATALOG: Record<string, PlanDefinition> = {
     priceINR: 20,
     amountPaise: 2000,
     billingText: 'one-time payment',
-    allowance: '1 single track submission',
-    description: '1 audio track distribution with free ISRC & UPC barcode generation.',
+    allowance: '1 single-track release allowed',
+    description: 'Distribute 1 single song with free ISRC & UPC barcode generation. Upgrade anytime for unlimited releases.',
     isSubscription: false,
     validityDays: 365,
     enabled: true,
     features: [
-      '1 audio track distribution (up to 10 min)',
+      '1 single-track song release allowed (one-time credit)',
       'Free ISRC & UPC barcode generation',
       'Lossless WAV / FLAC audio ingestion',
       'Cover artwork technical verification',
@@ -119,13 +119,13 @@ export const BASE_PLAN_CATALOG: Record<string, PlanDefinition> = {
     priceINR: 149,
     amountPaise: 14900,
     billingText: '/month',
-    allowance: '1 release submission per billing month',
-    description: '1 release each billing cycle for steady solo creators.',
+    allowance: 'Unlimited releases',
+    description: 'Unlimited singles, EPs, and albums for solo creators.',
     isSubscription: true,
     validityDays: 30,
     enabled: true,
     features: [
-      '1 release submission each billing cycle',
+      'Unlimited music releases (singles, EPs & albums)',
       '1 primary artist profile management',
       'Free automated ISRC & UPC assignment',
       'Audio & artwork quality validation',
@@ -141,13 +141,13 @@ export const BASE_PLAN_CATALOG: Record<string, PlanDefinition> = {
     priceINR: 200,
     amountPaise: 20000,
     billingText: '/month',
-    allowance: '5 release submissions per billing month',
-    description: '5 releases per month, up to 3 artist profiles, and record label creation.',
+    allowance: 'Unlimited releases',
+    description: 'Unlimited releases, up to 3 artist profiles, and record label creation.',
     isSubscription: true,
     validityDays: 30,
     enabled: true,
     features: [
-      '5 release submissions each billing cycle',
+      'Unlimited music releases (singles, EPs & albums)',
       'Up to 3 artist profiles managed',
       'Record label profile creation (My Labels)',
       'Smart Links generator with pre-save landing page',
@@ -185,13 +185,13 @@ export const BASE_PLAN_CATALOG: Record<string, PlanDefinition> = {
     priceINR: 1688,
     amountPaise: 168800,
     billingText: '/year',
-    allowance: '1 release submission per month (12 / year)',
-    description: 'Save with annual billing. ₹149 × 12 − ₹100 discount = ₹1,688/year.',
+    allowance: 'Unlimited releases',
+    description: 'Save with annual billing. Unlimited singles, EPs & albums all year (₹1,688/year).',
     isSubscription: true,
     validityDays: 365,
     enabled: true,
     features: [
-      '1 release per month for a full 12 months',
+      'Unlimited music releases for a full 12 months',
       'Includes ₹100 direct annual savings',
       '1 primary artist profile',
       'Uninterrupted catalog preservation',
@@ -207,13 +207,13 @@ export const BASE_PLAN_CATALOG: Record<string, PlanDefinition> = {
     priceINR: 2300,
     amountPaise: 230000,
     billingText: '/year',
-    allowance: '5 release submissions per month (60 / year)',
-    description: 'Save with annual billing. ₹200 × 12 − ₹100 discount = ₹2,300/year.',
+    allowance: 'Unlimited releases',
+    description: 'Save with annual billing. Unlimited releases & label tools (₹2,300/year).',
     isSubscription: true,
     validityDays: 365,
     enabled: true,
     features: [
-      'Up to 5 releases per month (60 / year)',
+      'Unlimited music releases all year (singles, EPs & albums)',
       'Includes ₹100 direct annual savings',
       'Up to 3 artist profiles and label records',
       'Smart Links & release landing pages included',
@@ -278,15 +278,15 @@ export const INTERNATIONAL_PLAN_CATALOG: Record<string, PlanDefinition> = {
     currency: 'USD',
     gateway: 'PAYPAL',
     billingText: 'one-time payment',
-    allowance: '1 single or release distribution',
-    description: 'Standalone international distribution with free ISRC & UPC barcodes and zero recurring commitment.',
+    allowance: '1 single-track release allowed',
+    description: 'Distribute 1 single song internationally with free ISRC & UPC barcodes and zero recurring commitment.',
     isSubscription: false,
     validityDays: 365,
     enabled: true,
     taxNote: 'Applicable local taxes may apply at PayPal checkout.',
-    renewalNote: 'One-time payment. No automatic renewal.',
+    renewalNote: 'One-time payment. Covers 1 single song release.',
     features: [
-      '1 music release distribution to major global DSPs',
+      '1 single-track song release allowed (one-time credit)',
       'Free automated ISRC & UPC barcode generation',
       'Lossless WAV / FLAC audio ingestion & validation',
       'Cover artwork technical compliance verification',
@@ -307,15 +307,15 @@ export const INTERNATIONAL_PLAN_CATALOG: Record<string, PlanDefinition> = {
     currency: 'USD',
     gateway: 'PAYPAL',
     billingText: '/month',
-    allowance: '1 release submission per billing month',
-    description: 'Reliable monthly distribution plan for independent international artists releasing consistently.',
+    allowance: 'Unlimited releases',
+    description: 'Unlimited monthly distribution plan for independent international artists.',
     isSubscription: true,
     validityDays: 30,
     enabled: true,
     taxNote: 'Applicable local taxes may apply at PayPal checkout.',
     renewalNote: 'Manual renewal required before expiry unless PayPal recurring billing is enabled on merchant account.',
     features: [
-      '1 release submission per monthly billing cycle',
+      'Unlimited music releases (singles, EPs & albums)',
       '1 primary artist profile management',
       'Free automated ISRC & UPC assignment',
       'Audio & artwork quality validation',
@@ -921,31 +921,79 @@ export function evaluateArtistAccessState(
   };
 }
 
-export function getPlanReleaseLimit(planId: string): { limit: number | null; scope: 'one-time' | 'monthly' | 'annual' | 'promo' } {
+export interface PlanReleaseRule {
+  limit: number | null;
+  scope: 'one-time' | 'monthly' | 'annual' | 'promo';
+  isOneTime: boolean;
+  isUnlimited: boolean;
+  maxTracksPerRelease: number | null;
+  allowedReleaseTypes: Array<'Single' | 'EP' | 'Album'>;
+}
+
+export function getPlanReleaseLimit(planId: string): PlanReleaseRule {
   switch (planId) {
     case 'single-track':
     case 'intl-one-time':
-      return { limit: 1, scope: 'one-time' };
+      return {
+        limit: 1,
+        scope: 'one-time',
+        isOneTime: true,
+        isUnlimited: false,
+        maxTracksPerRelease: 1,
+        allowedReleaseTypes: ['Single']
+      };
     case 'ep-album':
-      return { limit: 1, scope: 'one-time' };
-    case 'starter-monthly':
-    case 'intl-basic-monthly':
-      return { limit: 1, scope: 'monthly' };
-    case 'starter-annual':
-      return { limit: 12, scope: 'annual' };
-    case 'growth-monthly':
-      return { limit: 5, scope: 'monthly' };
-    case 'growth-annual':
-      return { limit: 60, scope: 'annual' };
+      return {
+        limit: 1,
+        scope: 'one-time',
+        isOneTime: true,
+        isUnlimited: false,
+        maxTracksPerRelease: 15,
+        allowedReleaseTypes: ['Single', 'EP', 'Album']
+      };
     case 'promo-first-10-monthly':
-      return { limit: 5, scope: 'promo' };
+      return {
+        limit: 5,
+        scope: 'promo',
+        isOneTime: false,
+        isUnlimited: false,
+        maxTracksPerRelease: null,
+        allowedReleaseTypes: ['Single', 'EP', 'Album']
+      };
+    case 'starter-monthly':
+    case 'growth-monthly':
     case 'unlimited-monthly':
-    case 'unlimited-annual':
+    case 'intl-basic-monthly':
     case 'intl-premium-monthly':
+      return {
+        limit: null,
+        scope: 'monthly',
+        isOneTime: false,
+        isUnlimited: true,
+        maxTracksPerRelease: null,
+        allowedReleaseTypes: ['Single', 'EP', 'Album']
+      };
+    case 'starter-annual':
+    case 'growth-annual':
+    case 'unlimited-annual':
     case 'intl-premium-yearly':
-      return { limit: null, scope: 'monthly' };
+      return {
+        limit: null,
+        scope: 'annual',
+        isOneTime: false,
+        isUnlimited: true,
+        maxTracksPerRelease: null,
+        allowedReleaseTypes: ['Single', 'EP', 'Album']
+      };
     default:
-      return { limit: 0, scope: 'one-time' };
+      return {
+        limit: 0,
+        scope: 'one-time',
+        isOneTime: false,
+        isUnlimited: false,
+        maxTracksPerRelease: 0,
+        allowedReleaseTypes: []
+      };
   }
 }
 
@@ -964,7 +1012,9 @@ export function evaluateReleaseUploadEligibility(
 ): {
   eligible: boolean;
   reason?: string;
+  blockingMessage?: string;
   code?: string;
+  blockingCode?: string;
   accessState?: ArtistAccessSummary['state'];
   planId?: string;
   planName?: string;
@@ -973,6 +1023,14 @@ export function evaluateReleaseUploadEligibility(
   releasesUsedInCycle: number;
   releasesLimit: number | null;
   remainingReleases: number | null;
+  isOneTimePlan?: boolean;
+  oneTimeUsed?: boolean;
+  isUnlimited?: boolean;
+  maxTracksPerRelease?: number | null;
+  allowedReleaseTypes?: Array<'Single' | 'EP' | 'Album'>;
+  releaseLimitLabel?: string;
+  upgradeRequired?: boolean;
+  quota?: { limit: number | null; used: number; remaining: number | null };
   expiresAt?: string;
   daysRemaining?: number;
   subscriptionStatus: string;
@@ -986,18 +1044,37 @@ export function evaluateReleaseUploadEligibility(
       releasesUsedInCycle: 0,
       releasesLimit: null,
       remainingReleases: null,
+      isOneTimePlan: false,
+      oneTimeUsed: false,
+      isUnlimited: true,
+      maxTracksPerRelease: null,
+      allowedReleaseTypes: ['Single', 'EP', 'Album'],
+      releaseLimitLabel: 'Unlimited Releases',
+      upgradeRequired: false,
+      quota: { limit: null, used: 0, remaining: null },
       subscriptionStatus: 'active'
     };
   }
 
   if (user.accountStatus === 'suspended' || user.accountStatus === 'terminated') {
+    const reason = user.statusReason || `Your account is ${user.accountStatus}.`;
     return {
       eligible: false,
       code: 'ACCOUNT_RESTRICTED',
-      reason: user.statusReason || `Your account is ${user.accountStatus}.`,
+      blockingCode: 'ACCOUNT_RESTRICTED',
+      reason,
+      blockingMessage: reason,
       releasesUsedInCycle: 0,
       releasesLimit: 0,
       remainingReleases: 0,
+      isOneTimePlan: false,
+      oneTimeUsed: false,
+      isUnlimited: false,
+      maxTracksPerRelease: 0,
+      allowedReleaseTypes: [],
+      releaseLimitLabel: 'Account Restricted',
+      upgradeRequired: false,
+      quota: { limit: 0, used: 0, remaining: 0 },
       subscriptionStatus: user.accountStatus
     };
   }
@@ -1019,39 +1096,71 @@ export function evaluateReleaseUploadEligibility(
     return {
       eligible: false,
       code: access.state,
+      blockingCode: access.state,
       accessState: access.state,
       reason,
+      blockingMessage: reason,
       releasesUsedInCycle: 0,
       releasesLimit: 0,
       remainingReleases: 0,
+      isOneTimePlan: false,
+      oneTimeUsed: false,
+      isUnlimited: false,
+      maxTracksPerRelease: 0,
+      allowedReleaseTypes: [],
+      releaseLimitLabel: 'Approval Required',
+      upgradeRequired: false,
+      quota: { limit: 0, used: 0, remaining: 0 },
       subscriptionStatus: dashboard.subscription?.status || 'none'
     };
   }
 
   const sub = dashboard.subscription;
   if (!sub) {
+    const reason = 'An active paid plan or Super Admin approved First-10 promotional allocation is required before uploading a release.';
     return {
       eligible: false,
       code: 'NO_ACTIVE_PLAN',
+      blockingCode: 'NO_ACTIVE_PLAN',
       accessState: 'APPROVED',
-      reason: 'An active paid plan or Super Admin approved First-10 promotional allocation is required before uploading a release.',
+      reason,
+      blockingMessage: reason,
       releasesUsedInCycle: 0,
       releasesLimit: 0,
       remainingReleases: 0,
+      isOneTimePlan: false,
+      oneTimeUsed: false,
+      isUnlimited: false,
+      maxTracksPerRelease: 0,
+      allowedReleaseTypes: [],
+      releaseLimitLabel: 'No Active Plan',
+      upgradeRequired: true,
+      quota: { limit: 0, used: 0, remaining: 0 },
       subscriptionStatus: 'none'
     };
   }
 
   if (sub.status === 'revoked' || sub.status === 'cancelled' || sub.status === 'expired' || sub.status === 'pending') {
+    const reason = `Your distribution plan is ${sub.status}. Activate a valid plan to submit releases.`;
     return {
       eligible: false,
       code: 'PLAN_INACTIVE',
-      reason: `Your distribution plan is ${sub.status}. Activate a valid plan to submit releases.`,
+      blockingCode: 'PLAN_INACTIVE',
+      reason,
+      blockingMessage: reason,
       planId: sub.planId,
       planName: sub.planName,
       releasesUsedInCycle: 0,
       releasesLimit: 0,
       remainingReleases: 0,
+      isOneTimePlan: sub.billingFrequency === 'one-time',
+      oneTimeUsed: Boolean(sub.oneTimeUsed),
+      isUnlimited: false,
+      maxTracksPerRelease: 0,
+      allowedReleaseTypes: [],
+      releaseLimitLabel: `Plan ${sub.status}`,
+      upgradeRequired: true,
+      quota: { limit: 0, used: 0, remaining: 0 },
       expiresAt: sub.expiresAt,
       subscriptionStatus: sub.status
     };
@@ -1060,15 +1169,26 @@ export function evaluateReleaseUploadEligibility(
   const nowMs = Date.now();
   const expiresMs = sub.expiresAt ? new Date(sub.expiresAt).getTime() : 0;
   if (expiresMs && expiresMs <= nowMs) {
+    const reason = 'Your active plan or promotional period has expired. Please renew or select a distribution plan.';
     return {
       eligible: false,
       code: 'PLAN_EXPIRED',
-      reason: 'Your active plan or promotional period has expired. Please renew or select a distribution plan.',
+      blockingCode: 'PLAN_EXPIRED',
+      reason,
+      blockingMessage: reason,
       planId: sub.planId,
       planName: sub.planName,
       releasesUsedInCycle: 0,
       releasesLimit: 0,
       remainingReleases: 0,
+      isOneTimePlan: sub.billingFrequency === 'one-time',
+      oneTimeUsed: Boolean(sub.oneTimeUsed),
+      isUnlimited: false,
+      maxTracksPerRelease: 0,
+      allowedReleaseTypes: [],
+      releaseLimitLabel: 'Plan Expired',
+      upgradeRequired: true,
+      quota: { limit: 0, used: 0, remaining: 0 },
       expiresAt: sub.expiresAt,
       daysRemaining: 0,
       subscriptionStatus: 'expired'
@@ -1084,36 +1204,73 @@ export function evaluateReleaseUploadEligibility(
   );
 
   if (!isPromo && !isVerifiedGrant && sub.amount <= 0) {
+    const reason = 'Distribution plan payment has not been verified.';
     return {
       eligible: false,
       code: 'PAYMENT_NOT_VERIFIED',
-      reason: 'Distribution plan payment has not been verified.',
+      blockingCode: 'PAYMENT_NOT_VERIFIED',
+      reason,
+      blockingMessage: reason,
       planId: sub.planId,
       planName: sub.planName,
       releasesUsedInCycle: 0,
       releasesLimit: 0,
       remainingReleases: 0,
+      isOneTimePlan: sub.billingFrequency === 'one-time',
+      oneTimeUsed: Boolean(sub.oneTimeUsed),
+      isUnlimited: false,
+      maxTracksPerRelease: 0,
+      allowedReleaseTypes: [],
+      releaseLimitLabel: 'Payment Pending',
+      upgradeRequired: false,
+      quota: { limit: 0, used: 0, remaining: 0 },
       subscriptionStatus: 'pending'
     };
   }
 
+  const planRule = getPlanReleaseLimit(sub.planId);
   const startedMs = sub.startedAt ? new Date(sub.startedAt).getTime() : 0;
-  const activeReleasesInWindow = (dashboard.releases || []).filter((r) => {
+
+  // Count only successfully accepted submissions (never Drafts or Rejected releases),
+  // bound strictly to this subscription order (with safe startedAt fallback for legacy records).
+  const activeReleasesInOrder = (dashboard.releases || []).filter((r) => {
     if (r.status === 'Draft' || r.status === 'Rejected') return false;
+    if (r.subscriptionOrderId && sub.orderId) {
+      return r.subscriptionOrderId === sub.orderId;
+    }
     if (!startedMs) return true;
     const t = new Date(r.submittedAt || Date.now()).getTime();
-    return t >= startedMs - 60_000;
+    return t >= startedMs;
   });
 
-  const { limit } = getPlanReleaseLimit(sub.planId);
-  const used = activeReleasesInWindow.length;
+  const usedFromReleases = activeReleasesInOrder.length;
+  const oneTimeMarkedUsed =
+    planRule.isOneTime &&
+    Boolean(sub.oneTimeUsed) &&
+    (!sub.consumedReleaseId || activeReleasesInOrder.some((r) => r.id === sub.consumedReleaseId));
+
+  const used = planRule.isOneTime ? Math.max(usedFromReleases, oneTimeMarkedUsed ? 1 : 0) : usedFromReleases;
+  const { limit } = planRule;
   const daysRemaining = expiresMs ? Math.max(0, Math.ceil((expiresMs - nowMs) / 86_400_000)) : sub.daysRemaining ?? 30;
+  const releaseLimitLabel = planRule.isOneTime
+    ? used >= 1
+      ? '1/1 Release Used'
+      : '1 Release Allowed'
+    : limit === null
+      ? 'Unlimited Releases'
+      : `${used}/${limit} Releases Used`;
 
   if (limit !== null && used >= limit) {
+    const reason = planRule.isOneTime
+      ? `Your One-Time plan (${sub.planName}) has already been used for 1 release (1/1 Release Used). Upgrade to a Monthly or Yearly plan for unlimited music releases.`
+      : `You have reached the ${limit} release submission limit for ${sub.planName}. Upgrade or renew to upload more releases.`;
     return {
       eligible: false,
       code: 'RELEASE_LIMIT_REACHED',
-      reason: `You have reached the ${limit} release submission limit for ${sub.planName}. Upgrade or renew to upload more releases.`,
+      blockingCode: 'RELEASE_LIMIT_REACHED',
+      accessState: 'APPROVED',
+      reason,
+      blockingMessage: reason,
       planId: sub.planId,
       planName: sub.planName,
       isPromotional: isPromo,
@@ -1121,6 +1278,14 @@ export function evaluateReleaseUploadEligibility(
       releasesUsedInCycle: used,
       releasesLimit: limit,
       remainingReleases: 0,
+      isOneTimePlan: planRule.isOneTime,
+      oneTimeUsed: planRule.isOneTime,
+      isUnlimited: false,
+      maxTracksPerRelease: planRule.maxTracksPerRelease,
+      allowedReleaseTypes: planRule.allowedReleaseTypes,
+      releaseLimitLabel,
+      upgradeRequired: true,
+      quota: { limit, used, remaining: 0 },
       expiresAt: sub.expiresAt,
       daysRemaining,
       subscriptionStatus: 'active'
@@ -1129,6 +1294,7 @@ export function evaluateReleaseUploadEligibility(
 
   return {
     eligible: true,
+    accessState: 'APPROVED',
     planId: sub.planId,
     planName: sub.planName,
     isPromotional: isPromo,
@@ -1136,6 +1302,14 @@ export function evaluateReleaseUploadEligibility(
     releasesUsedInCycle: used,
     releasesLimit: limit,
     remainingReleases: limit === null ? null : Math.max(0, limit - used),
+    isOneTimePlan: planRule.isOneTime,
+    oneTimeUsed: false,
+    isUnlimited: planRule.isUnlimited,
+    maxTracksPerRelease: planRule.maxTracksPerRelease,
+    allowedReleaseTypes: planRule.allowedReleaseTypes,
+    releaseLimitLabel,
+    upgradeRequired: false,
+    quota: { limit, used, remaining: limit === null ? null : Math.max(0, limit - used) },
     expiresAt: sub.expiresAt,
     daysRemaining,
     subscriptionStatus: 'active'

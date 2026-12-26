@@ -42,6 +42,7 @@ import { registerCommandCenterRoutes, recordAdminSessionMeta } from './server/co
 import {
   registerArtistOnboardingAndFinanceRoutes,
   evaluateReleaseUploadEligibility,
+  getPlanSubmissionQuota,
   computeRealFinancialSummary,
   computeArtistProfileCompletion,
   type ArtistProfilePayload,
@@ -569,6 +570,8 @@ export interface StoredRelease {
   adminRejectReason?: string;
   adminChangesRequired?: string;
   clientSubmissionToken?: string;
+  subscriptionOrderId?: string;
+  subscriptionPlanId?: string;
 }
 
 export interface StoredNotification {
@@ -655,6 +658,9 @@ export interface UserSubscriptionInfo {
   daysRemaining?: number;
   isPromotional?: boolean;
   promoSlotNumber?: number;
+  oneTimeUsed?: boolean;
+  oneTimeUsedAt?: string;
+  consumedReleaseId?: string;
 }
 
 const razorpayOrders: Map<string, RazorpayOrderRecord> = new Map();
@@ -685,13 +691,13 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
     priceINR: 20,
     amountPaise: 2000,
     billingText: 'one-time payment',
-    allowance: '1 single track submission',
-    description: '1 audio track distribution with free ISRC & UPC barcode generation.',
+    allowance: '1 single-track release allowed',
+    description: 'Distribute 1 single song with free ISRC & UPC barcode generation. Upgrade anytime for unlimited releases.',
     isSubscription: false,
     validityDays: 365,
     enabled: true,
     features: [
-      '1 audio track distribution (up to 10 min)',
+      '1 single-track song release allowed (one-time credit)',
       'Free ISRC & UPC barcode generation',
       'Lossless WAV / FLAC audio ingestion',
       'Cover artwork technical verification',
@@ -731,13 +737,13 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
     priceINR: 149,
     amountPaise: 14900,
     billingText: '/month',
-    allowance: '1 release submission per billing month',
-    description: '1 release each billing cycle for steady solo creators.',
+    allowance: 'Unlimited releases',
+    description: 'Unlimited singles, EPs, and albums for solo creators.',
     isSubscription: true,
     validityDays: 30,
     enabled: true,
     features: [
-      '1 release submission each billing cycle',
+      'Unlimited music releases (singles, EPs & albums)',
       '1 primary artist profile management',
       'Free automated ISRC & UPC assignment',
       'Audio & artwork quality validation',
@@ -753,13 +759,13 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
     priceINR: 200,
     amountPaise: 20000,
     billingText: '/month',
-    allowance: '5 release submissions per billing month',
-    description: '5 releases per month, up to 3 artist profiles, and record label creation.',
+    allowance: 'Unlimited releases',
+    description: 'Unlimited releases, up to 3 artist profiles, and record label creation.',
     isSubscription: true,
     validityDays: 30,
     enabled: true,
     features: [
-      '5 release submissions each billing cycle',
+      'Unlimited music releases (singles, EPs & albums)',
       'Up to 3 artist profiles managed',
       'Record label profile creation (My Labels)',
       'Smart Links generator with pre-save landing page',
@@ -797,13 +803,13 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
     priceINR: 1688,
     amountPaise: 168800,
     billingText: '/year',
-    allowance: '1 release submission per month (12 / year)',
-    description: 'Save with annual billing. ₹149 × 12 − ₹100 discount = ₹1,688/year.',
+    allowance: 'Unlimited releases',
+    description: 'Save with annual billing. Unlimited singles, EPs & albums all year (₹1,688/year).',
     isSubscription: true,
     validityDays: 365,
     enabled: true,
     features: [
-      '1 release per month for a full 12 months',
+      'Unlimited music releases for a full 12 months',
       'Includes ₹100 direct annual savings',
       '1 primary artist profile',
       'Uninterrupted catalog preservation',
@@ -819,13 +825,13 @@ export const PLAN_CATALOG: Record<string, PlanDefinition> = {
     priceINR: 2300,
     amountPaise: 230000,
     billingText: '/year',
-    allowance: '5 release submissions per month (60 / year)',
-    description: 'Save with annual billing. ₹200 × 12 − ₹100 discount = ₹2,300/year.',
+    allowance: 'Unlimited releases',
+    description: 'Save with annual billing. Unlimited releases & label tools (₹2,300/year).',
     isSubscription: true,
     validityDays: 365,
     enabled: true,
     features: [
-      'Up to 5 releases per month (60 / year)',
+      'Unlimited music releases all year (singles, EPs & albums)',
       'Includes ₹100 direct annual savings',
       'Up to 3 artist profiles and label records',
       'Smart Links & release landing pages included',
@@ -1098,14 +1104,9 @@ if (process.env.NODE_ENV !== 'production') {
   requests: [
     { id: 'req-601', type: 'Metadata Correction', details: 'Update featured artist credit spelling on Track 3', status: 'Completed', date: '2026-03-12' }
   ],
-  transactions: [
-    { id: 'tx-rzp-001', type: 'Debit', amount: 200.00, description: 'Razorpay Payment: Growth Monthly (/month)', status: 'Completed', reference: 'pay_demo_984120', date: '2026-02-01' },
-    { id: 'tx-700', type: 'Credit', amount: 3450.00, description: 'Feb 2026 Cleared DSP Streaming Royalties Settlement', status: 'Completed', reference: 'ROY-2026-02-CLR', date: '2026-03-20' },
-    { id: 'tx-701', type: 'Credit', amount: 480.00, description: 'Q4 2025 Digital Streaming Royalties (Processed)', status: 'Completed', reference: 'ROY-2025-Q4-01', date: '2026-02-15' },
-    { id: 'tx-702', type: 'Payout', amount: 480.00, description: 'Direct Bank Settlement (IMPS Transfer Ref #992812)', status: 'Completed', reference: 'PAY-0082918', date: '2026-02-28' }
-  ],
-  balance: 3450.00,
-  lastPayout: 480.00,
+  transactions: [],
+  balance: 0,
+  lastPayout: 0,
   planId: 'growth-monthly',
   subscription: {
     status: 'active',
@@ -1122,132 +1123,9 @@ if (process.env.NODE_ENV !== 'production') {
   teamMembers: [
     { id: 'tm-1', name: 'Aarav Mehta', email: 'demo@rudraatmamusic.com', role: 'Owner', status: 'Active' }
   ],
-  monthlyRoyalties: [
-    {
-      month: '2025-10',
-      monthLabel: 'Oct 2025',
-      grossRoyalty: 3120.00,
-      netRoyalty: 3120.00,
-      streams: 42100,
-      spotify: 1100.00,
-      appleMusic: 850.00,
-      youtubeMusic: 580.00,
-      jioSaavn: 310.00,
-      amazonMusic: 180.00,
-      otherDSPs: 100.00,
-      status: 'Cleared',
-      statementId: 'STMT-2025-10-RUD',
-      payoutDate: '2025-11-20'
-    },
-    {
-      month: '2025-11',
-      monthLabel: 'Nov 2025',
-      grossRoyalty: 5450.00,
-      netRoyalty: 5450.00,
-      streams: 68400,
-      spotify: 1950.00,
-      appleMusic: 1520.00,
-      youtubeMusic: 980.00,
-      jioSaavn: 520.00,
-      amazonMusic: 310.00,
-      otherDSPs: 170.00,
-      status: 'Cleared',
-      statementId: 'STMT-2025-11-RUD',
-      payoutDate: '2025-12-20'
-    },
-    {
-      month: '2025-12',
-      monthLabel: 'Dec 2025',
-      grossRoyalty: 9820.00,
-      netRoyalty: 9820.00,
-      streams: 112800,
-      spotify: 3450.00,
-      appleMusic: 2700.00,
-      youtubeMusic: 1820.00,
-      jioSaavn: 980.00,
-      amazonMusic: 540.00,
-      otherDSPs: 330.00,
-      status: 'Cleared',
-      statementId: 'STMT-2025-12-RUD',
-      payoutDate: '2026-01-20'
-    },
-    {
-      month: '2026-01',
-      monthLabel: 'Jan 2026',
-      grossRoyalty: 12650.00,
-      netRoyalty: 12650.00,
-      streams: 145200,
-      spotify: 4350.00,
-      appleMusic: 3450.00,
-      youtubeMusic: 2350.00,
-      jioSaavn: 1280.00,
-      amazonMusic: 720.00,
-      otherDSPs: 500.00,
-      status: 'Cleared',
-      statementId: 'STMT-2026-01-RUD',
-      payoutDate: '2026-02-20'
-    },
-    {
-      month: '2026-02',
-      monthLabel: 'Feb 2026',
-      grossRoyalty: 17420.00,
-      netRoyalty: 17420.00,
-      streams: 198600,
-      spotify: 6100.00,
-      appleMusic: 4850.00,
-      youtubeMusic: 3150.00,
-      jioSaavn: 1780.00,
-      amazonMusic: 980.00,
-      otherDSPs: 560.00,
-      status: 'Cleared',
-      statementId: 'STMT-2026-02-RUD',
-      payoutDate: '2026-03-20'
-    },
-    {
-      month: '2026-03',
-      monthLabel: 'Mar 2026',
-      grossRoyalty: 21800.00,
-      netRoyalty: 21800.00,
-      streams: 245100,
-      spotify: 7650.00,
-      appleMusic: 6050.00,
-      youtubeMusic: 3950.00,
-      jioSaavn: 2180.00,
-      amazonMusic: 1240.00,
-      otherDSPs: 730.00,
-      status: 'In Clearance',
-      statementId: 'STMT-2026-03-RUD'
-    },
-    {
-      month: '2026-04',
-      monthLabel: 'Apr 2026',
-      grossRoyalty: 25400.00,
-      netRoyalty: 25400.00,
-      streams: 289300,
-      spotify: 8850.00,
-      appleMusic: 7100.00,
-      youtubeMusic: 4620.00,
-      jioSaavn: 2580.00,
-      amazonMusic: 1420.00,
-      otherDSPs: 830.00,
-      status: 'Processing',
-      statementId: 'STMT-2026-04-RUD'
-    }
-  ],
-  dspBreakdown: [
-    { name: 'Spotify', royalties: 33450, streams: 382400, percentage: 34.9, color: '#10b981' },
-    { name: 'Apple Music', royalties: 26520, streams: 215300, percentage: 27.7, color: '#f43f5e' },
-    { name: 'YouTube Music & Content ID', royalties: 17450, streams: 320100, percentage: 18.2, color: '#ef4444' },
-    { name: 'JioSaavn', royalties: 9130, streams: 218400, percentage: 9.5, color: '#06b6d4' },
-    { name: 'Amazon Music', royalties: 5390, streams: 88200, percentage: 5.6, color: '#f59e0b' },
-    { name: 'Wynk & Other DSPs', royalties: 3720, streams: 98100, percentage: 3.9, color: '#8b5cf6' }
-  ],
-  topTracks: [
-    { id: 'trk-1', title: 'Midnight Ragas in Blue', artist: 'Aarav Mehta', streams: 680200, royalties: 58400, topPlatform: 'Spotify' },
-    { id: 'trk-2', title: 'Rain Clouds Awakening', artist: 'Aarav Mehta', streams: 340100, royalties: 23150, topPlatform: 'Apple Music' },
-    { id: 'trk-3', title: 'Streets in Chai Mist', artist: 'Aarav Mehta ft. Neha', streams: 198200, royalties: 9710, topPlatform: 'YouTube Music' },
-    { id: 'trk-4', title: 'Thunderclap Horizon', artist: 'Aarav Mehta', streams: 104000, royalties: 4400, topPlatform: 'JioSaavn' }
-  ]
+  monthlyRoyalties: [],
+  dspBreakdown: [],
+  topTracks: []
   });
 
   // Dev-only sample notification
@@ -2285,6 +2163,16 @@ app.post('/api/admin/releases/:id/review', requireAdmin, async (req, res) => {
     release.status = 'Rejected';
     release.adminRejectReason = String(reason).trim();
     release.adminReviewNotes = notes?.trim() || release.adminReviewNotes;
+    if (dashboard.subscription && dashboard.subscription.consumedReleaseId === release.id) {
+      const otherActive = (dashboard.releases || []).some(
+        (r) => r.id !== release.id && r.status !== 'Draft' && r.status !== 'Rejected' && (!r.subscriptionOrderId || r.subscriptionOrderId === dashboard.subscription?.orderId)
+      );
+      if (!otherActive) {
+        dashboard.subscription.oneTimeUsed = false;
+        dashboard.subscription.oneTimeUsedAt = undefined;
+        dashboard.subscription.consumedReleaseId = undefined;
+      }
+    }
   }
 
   release.lastReviewedAt = new Date().toISOString();
@@ -2391,14 +2279,14 @@ const INTERNATIONAL_PLANS_EXPRESS = [
     currency: 'USD',
     gateway: 'PAYPAL',
     billingText: 'one-time payment',
-    allowance: '1 single or release distribution',
-    description: 'Standalone international distribution with free ISRC & UPC barcodes.',
+    allowance: '1 single-track release allowed',
+    description: 'Distribute 1 single song internationally with free ISRC & UPC barcodes.',
     isSubscription: false,
     validityDays: 365,
     enabled: true,
     taxNote: 'Applicable local taxes may apply at PayPal checkout.',
-    renewalNote: 'One-time payment. No automatic renewal.',
-    features: ['1 music release distribution to major global DSPs', 'Free ISRC & UPC barcodes', 'Lossless WAV/FLAC ingestion', 'Artist royalty reporting']
+    renewalNote: 'One-time payment. Covers 1 single song release.',
+    features: ['1 single-track song release allowed', 'Free ISRC & UPC barcodes', 'Lossless WAV/FLAC ingestion', 'Artist royalty reporting']
   },
   {
     id: 'intl-basic-monthly',
@@ -2411,14 +2299,14 @@ const INTERNATIONAL_PLANS_EXPRESS = [
     currency: 'USD',
     gateway: 'PAYPAL',
     billingText: '/month',
-    allowance: '1 release submission per billing month',
-    description: 'Monthly international distribution plan for steady solo creators.',
+    allowance: 'Unlimited releases',
+    description: 'Unlimited monthly international distribution plan for solo creators.',
     isSubscription: true,
     validityDays: 30,
     enabled: true,
     taxNote: 'Applicable local taxes may apply at PayPal checkout.',
     renewalNote: 'Manual renewal required before expiry unless PayPal recurring billing is enabled.',
-    features: ['1 release submission per billing month', '1 primary artist profile', 'Free ISRC & UPC assignment', 'Monthly royalty statements']
+    features: ['Unlimited music releases (singles, EPs & albums)', '1 primary artist profile', 'Free ISRC & UPC assignment', 'Monthly royalty statements']
   },
   {
     id: 'intl-premium-monthly',
@@ -2713,7 +2601,10 @@ app.post('/api/admin/subscriptions/grant', requireAdmin, async (req, res) => {
     amount: plan.priceINR,
     autoRenew: false,
     paymentStatus: 'Manually Granted by Super Admin',
-    daysRemaining: days
+    daysRemaining: days,
+    oneTimeUsed: false,
+    oneTimeUsedAt: undefined,
+    consumedReleaseId: undefined
   };
 
   // Add ledger credit transaction
@@ -3111,7 +3002,10 @@ app.post('/api/razorpay/verify-payment', async (req, res) => {
     amount: plan.priceINR,
     autoRenew: order.autoRenew,
     paymentStatus: 'Verified & Paid',
-    daysRemaining: validityDays
+    daysRemaining: validityDays,
+    oneTimeUsed: false,
+    oneTimeUsedAt: undefined,
+    consumedReleaseId: undefined
   };
 
   // Add confirmed debit transaction to artist wallet ledger
@@ -3306,7 +3200,10 @@ app.post('/api/razorpay/webhook', async (req: any, res) => {
               orderId,
               paymentId,
               amount: order.amount,
-              autoRenew: order.autoRenew
+              autoRenew: order.autoRenew,
+              oneTimeUsed: false,
+              oneTimeUsedAt: undefined,
+              consumedReleaseId: undefined
             };
 
             dashboard.transactions.unshift({
@@ -3411,17 +3308,13 @@ app.get('/api/dashboard/data', async (req, res) => {
   await dbSyncAndListPromotions().catch(() => []);
   const eligibility = evaluateReleaseUploadEligibility(user, data, PLAN_CATALOG);
 
-  // Strict real ledger & statement verification for all non-dev-demo users
-  const isDevDemo = process.env.NODE_ENV !== 'production' && user.id === demoUserId;
-  let realFinance = null as any;
-  if (!isDevDemo) {
-    realFinance = await computeRealFinancialSummary(user.id);
-    if (realFinance.dataUnavailable) {
-      return res.status(503).json({
-        error: 'Data Unavailable: Unable to query verified financial ledger.',
-        dataUnavailable: true
-      });
-    }
+  // Strict real ledger & statement verification for all accounts
+  const realFinance = await computeRealFinancialSummary(user.id);
+  if (realFinance.dataUnavailable) {
+    return res.status(503).json({
+      error: 'Data Unavailable: Unable to query verified financial ledger.',
+      dataUnavailable: true
+    });
   }
 
   const promotions = await dbSyncAndListPromotions().catch(() => []);
@@ -3439,19 +3332,17 @@ app.get('/api/dashboard/data', async (req, res) => {
       artistProfile: user.artistProfile || undefined
     },
     ...data,
-    balance: isDevDemo ? data.balance : realFinance.clearedBalance,
-    lastPayout: isDevDemo ? data.lastPayout : realFinance.lastPayout,
-    pendingRoyalties: isDevDemo ? 0 : realFinance.pendingRoyalties,
-    projectedRoyalties: isDevDemo ? 0 : realFinance.projectedRoyalties,
-    totalNetRoyalties: isDevDemo
-      ? data.monthlyRoyalties.reduce((a, b) => a + b.netRoyalty, 0)
-      : realFinance.totalNetRoyalties,
-    hasFinancialRecords: isDevDemo ? true : realFinance.hasFinancialRecords,
-    monthlyRoyalties: isDevDemo ? data.monthlyRoyalties : realFinance.monthlyRoyalties,
-    dspBreakdown: isDevDemo ? data.dspBreakdown : realFinance.dspBreakdown,
-    topTracks: isDevDemo ? data.topTracks : realFinance.topTracks,
-    transactions: isDevDemo ? data.transactions : realFinance.transactions,
-    payouts: isDevDemo ? [] : realFinance.payouts,
+    balance: realFinance.clearedBalance,
+    lastPayout: realFinance.lastPayout,
+    pendingRoyalties: realFinance.pendingRoyalties,
+    projectedRoyalties: 0,
+    totalNetRoyalties: realFinance.totalNetRoyalties,
+    hasFinancialRecords: realFinance.hasFinancialRecords,
+    monthlyRoyalties: realFinance.monthlyRoyalties,
+    dspBreakdown: realFinance.dspBreakdown,
+    topTracks: realFinance.topTracks,
+    transactions: realFinance.transactions,
+    payouts: realFinance.payouts,
     eligibility,
     promotionalProgram: {
       totalSlots: 10,
@@ -3801,18 +3692,67 @@ function validateReleaseSubmission(normalized: ReturnType<typeof buildNormalized
   return missing;
 }
 
+function validateExpressPlanReleaseConstraints(
+  userRole: string | undefined,
+  planId: string | undefined,
+  releaseType: 'Single' | 'EP' | 'Album',
+  tracks: ReleaseTrack[]
+): { error: string; code: string; upgradeRequired?: boolean } | null {
+  if (userRole === 'SUPER_ADMIN' || userRole === 'admin') return null;
+  if (!planId) return null;
+  const quotaSpec = getPlanSubmissionQuota(planId);
+  if (quotaSpec.maxTracksPerRelease === 1 && (tracks.length !== 1 || releaseType !== 'Single')) {
+    return {
+      error:
+        'Your One-Time plan covers only 1 single song release (1 track maximum). Upgrade to a Monthly or Yearly plan for unlimited singles, EPs, and albums.',
+      code: 'ONE_TIME_SINGLE_TRACK_ONLY',
+      upgradeRequired: true
+    };
+  }
+  if (quotaSpec.maxTracksPerRelease !== null && quotaSpec.maxTracksPerRelease > 0 && tracks.length > quotaSpec.maxTracksPerRelease) {
+    return {
+      error: `Your current plan allows up to ${quotaSpec.maxTracksPerRelease} tracks per release. Upgrade to a Monthly or Yearly plan for unlimited releases.`,
+      code: 'PLAN_TRACK_LIMIT_EXCEEDED',
+      upgradeRequired: true
+    };
+  }
+  return null;
+}
+
+function markExpressOneTimePlanUsed(
+  dashboard: UserDashboardData,
+  userRole: string | undefined,
+  releaseId: string,
+  nowIso: string
+) {
+  if (userRole === 'SUPER_ADMIN' || userRole === 'admin') return;
+  if (!dashboard.subscription) return;
+  const quotaSpec = getPlanSubmissionQuota(dashboard.subscription.planId);
+  if (quotaSpec.isOneTime) {
+    dashboard.subscription.oneTimeUsed = true;
+    dashboard.subscription.oneTimeUsedAt = nowIso;
+    dashboard.subscription.consumedReleaseId = releaseId;
+  }
+}
+
 // Create Release (Draft save or Final Submission -> Under Review)
 app.post('/api/dashboard/releases', async (req, res) => {
   const user = getAuthenticatedUser(req);
   if (!user) return res.status(401).json({ error: 'Unauthorized.' });
 
-  const { status, draftId, clientSubmissionToken } = req.body || {};
-  const targetStatus: 'Draft' | 'Under Review' = status === 'Draft' ? 'Draft' : 'Under Review';
+  const { status, saveAsDraft, draftId, clientSubmissionToken } = req.body || {};
+  const roleUpper = String(user.role || '').toUpperCase();
+  const isPrivileged = roleUpper === 'SUPER_ADMIN' || roleUpper === 'ADMIN';
+  const rawReqStatus = String(status || '').trim();
+  const forbiddenStatuses = ['Approved', 'Distributed', 'Delivered', 'Live', 'Rejected'];
+  if (rawReqStatus && forbiddenStatuses.includes(rawReqStatus) && !isPrivileged) {
+    return res.status(403).json({ error: `Status "${rawReqStatus}" cannot be set directly by an artist.`, code: 'FORBIDDEN_STATUS' });
+  }
+  const targetStatus: 'Draft' | 'Under Review' = saveAsDraft || status === 'Draft' ? 'Draft' : 'Under Review';
 
   const dashboard = getUserDashboard(user.id);
   const eligibility = evaluateReleaseUploadEligibility(user, dashboard, PLAN_CATALOG);
-  const roleUpper = String(user.role || '').toUpperCase();
-  if (roleUpper !== 'SUPER_ADMIN' && roleUpper !== 'ADMIN' && String(user.artistProfileStatus || '').toUpperCase() !== 'APPROVED') {
+  if (!isPrivileged && String(user.artistProfileStatus || '').toUpperCase() !== 'APPROVED') {
     return res.status(403).json({
       error: 'Access locked: Your Artist Profile must be completed and approved by Super Admin before creating or submitting releases.',
       code: user.artistProfileStatus === 'Submitted' || user.artistProfileStatus === 'Under Review' ? 'PENDING_APPROVAL' : user.artistProfileStatus === 'Rejected' || user.artistProfileStatus === 'Changes Requested' ? 'REJECTED' : 'PROFILE_INCOMPLETE',
@@ -3826,8 +3766,9 @@ app.post('/api/dashboard/releases', async (req, res) => {
       r => r.clientSubmissionToken === clientSubmissionToken && r.status !== 'Draft'
     );
     if (duplicate) {
-      return res.status(409).json({
-        error: 'Duplicate submission prevented. This release was already submitted.',
+      return res.json({
+        success: true,
+        duplicatePrevented: true,
         release: duplicate
       });
     }
@@ -3848,10 +3789,12 @@ app.post('/api/dashboard/releases', async (req, res) => {
         });
       }
 
-      const canSubmit = eligibility.eligible || (existing.status === 'Changes Requested' || existing.status === 'Action Required');
+      const canSubmit = eligibility.eligible || ((existing.status === 'Changes Requested' || existing.status === 'Action Required') && eligibility.checks.subscriptionActive);
       if (!canSubmit && targetStatus === 'Under Review') {
         return res.status(403).json({
           error: eligibility.blockingMessage || 'Release submission requires a verified email, 100% approved Artist Profile, and an active distribution plan.',
+          code: eligibility.blockingCode,
+          upgradeRequired: eligibility.upgradeRequired,
           eligibility
         });
       }
@@ -3865,16 +3808,37 @@ app.post('/api/dashboard/releases', async (req, res) => {
             missingFields: missing
           });
         }
+        const planConstraint = validateExpressPlanReleaseConstraints(
+          user.role,
+          dashboard.subscription?.planId || existing.subscriptionPlanId,
+          normalized.type,
+          normalized.tracks
+        );
+        if (planConstraint) {
+          return res.status(400).json(planConstraint);
+        }
       }
 
+      const nowIso = new Date().toISOString();
       const updatedRelease: StoredRelease = {
         ...existing,
         ...normalized,
         status: targetStatus,
-        submittedAt: targetStatus === 'Under Review' ? new Date().toISOString() : existing.submittedAt || new Date().toISOString(),
-        updatedAt: new Date().toISOString()
+        submittedAt: targetStatus === 'Under Review' && existing.status === 'Draft' ? nowIso : existing.submittedAt || nowIso,
+        updatedAt: nowIso,
+        subscriptionOrderId:
+          targetStatus === 'Under Review' && existing.status === 'Draft' && !isPrivileged
+            ? dashboard.subscription?.orderId
+            : existing.subscriptionOrderId,
+        subscriptionPlanId:
+          targetStatus === 'Under Review' && existing.status === 'Draft' && !isPrivileged
+            ? dashboard.subscription?.planId
+            : existing.subscriptionPlanId
       };
       dashboard.releases[existingIdx] = updatedRelease;
+      if (targetStatus === 'Under Review' && existing.status === 'Draft') {
+        markExpressOneTimePlanUsed(dashboard, user.role, updatedRelease.id, nowIso);
+      }
       await dbSaveDashboard(user.id, dashboard);
 
       let aiJob: AiReviewJob | null = null;
@@ -3887,7 +3851,7 @@ app.post('/api/dashboard/releases', async (req, res) => {
           entityType: 'Release',
           entityId: updatedRelease.id,
           details: `Release "${updatedRelease.title}" submitted for review by ${user.fullName}`,
-          timestamp: new Date().toISOString()
+          timestamp: nowIso
         };
         auditLogs.push(relAudit);
         await dbSaveAuditLog(relAudit);
@@ -3909,9 +3873,11 @@ app.post('/api/dashboard/releases', async (req, res) => {
     }
   }
 
-  if (!eligibility.eligible) {
+  if (targetStatus === 'Under Review' && !eligibility.eligible) {
     return res.status(403).json({
       error: eligibility.blockingMessage || 'Release submission requires a verified email, 100% approved Artist Profile, and an active distribution plan.',
+      code: eligibility.blockingCode,
+      upgradeRequired: eligibility.upgradeRequired,
       eligibility
     });
   }
@@ -3925,19 +3891,34 @@ app.post('/api/dashboard/releases', async (req, res) => {
         missingFields: missing
       });
     }
+    const planConstraint = validateExpressPlanReleaseConstraints(
+      user.role,
+      dashboard.subscription?.planId,
+      normalized.type,
+      normalized.tracks
+    );
+    if (planConstraint) {
+      return res.status(400).json(planConstraint);
+    }
   }
 
+  const nowIso = new Date().toISOString();
   const releaseId = 'rel-' + (dashboard.releases.length + 301) + '-' + Date.now().toString().slice(-4);
   const newRelease: StoredRelease = {
     id: releaseId,
     userId: user.id,
     ...normalized,
     status: targetStatus,
-    submittedAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
+    submittedAt: nowIso,
+    updatedAt: nowIso,
+    subscriptionOrderId: targetStatus === 'Under Review' && !isPrivileged ? dashboard.subscription?.orderId : undefined,
+    subscriptionPlanId: targetStatus === 'Under Review' && !isPrivileged ? dashboard.subscription?.planId : undefined
   };
 
   dashboard.releases.unshift(newRelease);
+  if (targetStatus === 'Under Review') {
+    markExpressOneTimePlanUsed(dashboard, user.role, newRelease.id, nowIso);
+  }
   await dbSaveDashboard(user.id, dashboard);
 
   let aiJob: AiReviewJob | null = null;
@@ -3950,7 +3931,7 @@ app.post('/api/dashboard/releases', async (req, res) => {
       entityType: 'Release',
       entityId: releaseId,
       details: `Release "${newRelease.title}" submitted for review by ${user.fullName}`,
-      timestamp: new Date().toISOString()
+      timestamp: nowIso
     };
     auditLogs.push(relAudit);
     await dbSaveAuditLog(relAudit);
@@ -3960,10 +3941,12 @@ app.post('/api/dashboard/releases', async (req, res) => {
     }
   }
 
+  const updatedEligibility = evaluateReleaseUploadEligibility(user, dashboard, PLAN_CATALOG);
   return res.json({
     success: true,
     submissionId: 'SUB-' + Date.now().toString().slice(-6),
     release: newRelease,
+    eligibility: updatedEligibility,
     aiJob,
     message:
       targetStatus === 'Draft'
@@ -3988,16 +3971,34 @@ app.put('/api/dashboard/releases/:id', async (req, res) => {
     return res.status(403).json({ error: 'Forbidden. You can only modify your own releases.' });
   }
 
+  const { status, saveAsDraft, clientSubmissionToken } = req.body || {};
+  const roleUpperPut = String(user.role || '').toUpperCase();
+  const isPrivilegedPut = roleUpperPut === 'SUPER_ADMIN' || roleUpperPut === 'ADMIN';
+  const rawReqStatusPut = String(status || '').trim();
+  const forbiddenStatusesPut = ['Approved', 'Distributed', 'Delivered', 'Live', 'Rejected'];
+  if (rawReqStatusPut && forbiddenStatusesPut.includes(rawReqStatusPut) && !isPrivilegedPut) {
+    return res.status(403).json({ error: `Status "${rawReqStatusPut}" cannot be set directly by an artist.`, code: 'FORBIDDEN_STATUS' });
+  }
+  const targetStatus: 'Draft' | 'Under Review' = saveAsDraft === true || status === 'Draft' ? 'Draft' : 'Under Review';
+
+  if (
+    targetStatus === 'Under Review' &&
+    existing.status === 'Under Review' &&
+    clientSubmissionToken &&
+    existing.clientSubmissionToken === clientSubmissionToken
+  ) {
+    return res.json({ success: true, release: existing, duplicatePrevented: true });
+  }
+
   if (existing.status !== 'Draft' && existing.status !== 'Changes Requested' && existing.status !== 'Action Required') {
     return res.status(409).json({
       error: `Release "${existing.title}" is currently ${existing.status} and locked from artist edits.`
     });
   }
 
-  const { status } = req.body || {};
-  const targetStatus: 'Draft' | 'Under Review' = status === 'Draft' ? 'Draft' : 'Under Review';
-
   const eligibility = evaluateReleaseUploadEligibility(user, dashboard, PLAN_CATALOG);
+  const roleUpper = String(user.role || '').toUpperCase();
+  const isPrivileged = roleUpper === 'SUPER_ADMIN' || roleUpper === 'ADMIN';
   const wasResubmission = existing.status === 'Changes Requested' || existing.status === 'Action Required';
   const eligibleToSubmit =
     eligibility.eligible ||
@@ -4010,6 +4011,8 @@ app.put('/api/dashboard/releases/:id', async (req, res) => {
   if (targetStatus === 'Under Review' && !eligibleToSubmit) {
     return res.status(403).json({
       error: eligibility.blockingMessage || 'Release submission requires verified onboarding and an active distribution plan.',
+      code: eligibility.blockingCode,
+      upgradeRequired: eligibility.upgradeRequired,
       eligibility
     });
   }
@@ -4023,18 +4026,45 @@ app.put('/api/dashboard/releases/:id', async (req, res) => {
         missingFields: missing
       });
     }
+    const activePlan =
+      dashboard.subscription?.status === 'active'
+        ? dashboard.subscription.planId
+        : existing.subscriptionPlanId || dashboard.subscription?.planId;
+    const planConstraint = validateExpressPlanReleaseConstraints(
+      user.role,
+      activePlan,
+      normalized.type,
+      normalized.tracks
+    );
+    if (planConstraint) {
+      return res.status(400).json(planConstraint);
+    }
   }
 
+  const nowIso = new Date().toISOString();
   const updatedRelease: StoredRelease = {
     ...existing,
     ...normalized,
+    id: existing.id,
+    userId: user.id,
     status: targetStatus,
     adminChangesRequired: targetStatus === 'Under Review' ? undefined : existing.adminChangesRequired,
-    submittedAt: targetStatus === 'Under Review' ? new Date().toISOString() : existing.submittedAt,
-    updatedAt: new Date().toISOString()
+    submittedAt: targetStatus === 'Under Review' && existing.status === 'Draft' ? nowIso : existing.submittedAt,
+    updatedAt: nowIso,
+    subscriptionOrderId:
+      targetStatus === 'Under Review' && existing.status === 'Draft' && !isPrivileged
+        ? dashboard.subscription?.orderId
+        : existing.subscriptionOrderId,
+    subscriptionPlanId:
+      targetStatus === 'Under Review' && existing.status === 'Draft' && !isPrivileged
+        ? dashboard.subscription?.planId
+        : existing.subscriptionPlanId
   };
 
   dashboard.releases[idx] = updatedRelease;
+  if (targetStatus === 'Under Review' && existing.status === 'Draft') {
+    markExpressOneTimePlanUsed(dashboard, user.role, updatedRelease.id, nowIso);
+  }
   await dbSaveDashboard(user.id, dashboard);
 
   let aiJob: AiReviewJob | null = null;
@@ -4047,7 +4077,7 @@ app.put('/api/dashboard/releases/:id', async (req, res) => {
       entityType: 'Release',
       entityId: updatedRelease.id,
       details: `Release "${updatedRelease.title}" submitted for review by ${user.fullName}`,
-      timestamp: new Date().toISOString()
+      timestamp: nowIso
     };
     auditLogs.push(relAudit);
     await dbSaveAuditLog(relAudit);
@@ -4057,10 +4087,12 @@ app.put('/api/dashboard/releases/:id', async (req, res) => {
     }
   }
 
+  const updatedEligibility = evaluateReleaseUploadEligibility(user, dashboard, PLAN_CATALOG);
   return res.json({
     success: true,
     submissionId: 'SUB-' + Date.now().toString().slice(-6),
     release: updatedRelease,
+    eligibility: updatedEligibility,
     aiJob,
     message:
       targetStatus === 'Draft'
@@ -4381,12 +4413,16 @@ app.post('/api/dashboard/payout', async (req, res) => {
 
   const dashboard = getUserDashboard(user.id);
   const { amount, method, details } = req.body;
-  const payoutAmount = Number(amount);
+  const payoutAmount = Math.round(Number(amount) * 100) / 100;
+  const cleanDetails = String(details || '').trim();
 
   if (!Number.isFinite(payoutAmount) || payoutAmount < 100) {
     return res.status(400).json({ error: 'Minimum payout threshold is ₹100.00.' });
   }
-  if (payoutAmount > summary.clearedBalance) {
+  if (!cleanDetails) {
+    return res.status(400).json({ error: 'Valid destination payout details (bank account/IFSC or UPI/PayPal) are required.' });
+  }
+  if (Math.round(payoutAmount * 100) > Math.round(summary.clearedBalance * 100)) {
     return res.status(400).json({ error: 'Requested payout exceeds cleared available balance.' });
   }
 
@@ -4398,21 +4434,21 @@ app.post('/api/dashboard/payout', async (req, res) => {
     id: payoutId,
     userId: user.id,
     amountINR: payoutAmount,
-    method: String(method || 'Bank Transfer (IMPS)'),
-    details: String(details || '').trim(),
+    method: String(method || 'Bank Transfer (IMPS)').trim(),
+    details: cleanDetails,
     reference: refCode,
     status: 'Pending',
     createdAt: nowIso
   });
 
   await dbSaveLedgerEntry({
-    id: 'led_po_' + Date.now().toString().slice(-6),
+    id: `led_po_${payoutId}`,
     userId: user.id,
     entryType: 'PAYOUT_PENDING',
     amountINR: payoutAmount,
     status: 'PENDING',
     referenceId: refCode,
-    description: `Payout Request (${method || 'Bank Transfer'}) - ${details || 'Pending Settlement'}`,
+    description: `Payout Request (${method || 'Bank Transfer'}) - ${cleanDetails}`,
     source: 'artist_payout_request',
     createdBy: user.email,
     createdAt: nowIso
@@ -4430,7 +4466,7 @@ app.post('/api/dashboard/payout', async (req, res) => {
       id: payoutId,
       type: 'Payout' as const,
       amount: payoutAmount,
-      description: `Payout Request (${method || 'Bank Transfer'}) - ${details || 'Pending Settlement'}`,
+      description: `Payout Request (${method || 'Bank Transfer'}) - ${cleanDetails}`,
       status: 'Processing' as const,
       reference: refCode,
       date: nowIso.split('T')[0]
@@ -4450,13 +4486,11 @@ app.get('/api/dashboard/royalties/export', async (req, res) => {
     return res.status(400).json({ error: 'Unsupported export format. Allowed formats: csv, pdf.' });
   }
 
-  const dashboard = getUserDashboard(user.id);
-  const isDevDemo = process.env.NODE_ENV !== 'production' && user.id === demoUserId;
-  const realFinance = isDevDemo ? null : await computeRealFinancialSummary(user.id);
-  if (realFinance?.dataUnavailable) {
+  const realFinance = await computeRealFinancialSummary(user.id);
+  if (realFinance.dataUnavailable) {
     return res.status(503).json({ error: 'Data Unavailable: Unable to query verified royalty statements.', dataUnavailable: true });
   }
-  const sourceRoyalties = isDevDemo ? (dashboard.monthlyRoyalties || []) : (realFinance?.monthlyRoyalties || []);
+  const sourceRoyalties = realFinance.monthlyRoyalties || [];
   const targetMonth = typeof req.query.month === 'string' ? req.query.month.trim() : '';
   const fromMonth = typeof req.query.fromMonth === 'string' ? req.query.fromMonth.trim() : '';
   const toMonth = typeof req.query.toMonth === 'string' ? req.query.toMonth.trim() : '';
@@ -4483,7 +4517,7 @@ app.get('/api/dashboard/royalties/export', async (req, res) => {
         : fromMonth || toMonth
           ? `${fromMonth || 'Start'} to ${toMonth || 'Latest'}`
           : 'All Available Cycles';
-      const pdfBuffer = await generateRoyaltyPdfBuffer(records, dashboard.topTracks || [], {
+      const pdfBuffer = await generateRoyaltyPdfBuffer(records, realFinance.topTracks || [], {
         artistName: user.fullName || 'Artist Account',
         artistEmail: user.email,
         scopeLabel,
@@ -4516,13 +4550,11 @@ app.get('/api/dashboard/royalties/forecast', async (req, res) => {
   const user = getAuthenticatedUser(req);
   if (!user) return res.status(401).json({ error: 'Unauthorized.' });
 
-  const dashboard = getUserDashboard(user.id);
-  const isDevDemo = process.env.NODE_ENV !== 'production' && user.id === demoUserId;
-  const realFinance = isDevDemo ? null : await computeRealFinancialSummary(user.id);
-  if (realFinance?.dataUnavailable) {
+  const realFinance = await computeRealFinancialSummary(user.id);
+  if (realFinance.dataUnavailable) {
     return res.status(503).json({ error: 'Data Unavailable: Unable to query verified royalty statements.', dataUnavailable: true });
   }
-  const sourceRoyalties = isDevDemo ? (dashboard.monthlyRoyalties || []) : (realFinance?.monthlyRoyalties || []);
+  const sourceRoyalties = realFinance.monthlyRoyalties || [];
 
   const rawModel = req.query.model as string;
   const modelType: ForecastModelType =
@@ -4552,6 +4584,8 @@ app.get('/api/dashboard/royalties/forecast', async (req, res) => {
 
     return res.json({
       success: true,
+      available: forecast.available,
+      reason: forecast.unavailableReason,
       forecast
     });
   } catch (err: any) {
@@ -4560,11 +4594,15 @@ app.get('/api/dashboard/royalties/forecast', async (req, res) => {
 });
 
 // Download Machine Learning Forecast CSV
-app.get('/api/dashboard/royalties/forecast/export', (req, res) => {
+app.get('/api/dashboard/royalties/forecast/export', async (req, res) => {
   const user = getAuthenticatedUser(req);
   if (!user) return res.status(401).json({ error: 'Unauthorized.' });
 
-  const dashboard = getUserDashboard(user.id);
+  const realFinance = await computeRealFinancialSummary(user.id);
+  if (realFinance.dataUnavailable) {
+    return res.status(503).json({ error: 'Data Unavailable: Unable to query verified royalty statements.', dataUnavailable: true });
+  }
+
   const rawModel = req.query.model as string;
   const modelType: ForecastModelType =
     rawModel === 'holt_winters' || rawModel === 'linear_regression' || rawModel === 'polynomial'
@@ -4576,11 +4614,18 @@ app.get('/api/dashboard/royalties/forecast/export', (req, res) => {
     rawScenario === 'conservative' || rawScenario === 'optimistic' ? rawScenario : 'baseline';
 
   try {
-    const forecast = generateRoyaltyForecast(dashboard.monthlyRoyalties, {
+    const forecast = generateRoyaltyForecast(realFinance.monthlyRoyalties || [], {
       modelType,
       scenario,
       confidenceLevel: 95
     });
+
+    if (!forecast.available) {
+      return res.status(409).json({
+        error: forecast.unavailableReason || 'Forecast Unavailable – Waiting for Verified Historical Data.',
+        available: false
+      });
+    }
 
     const headers = [
       'Month',

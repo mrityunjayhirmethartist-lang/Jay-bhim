@@ -1262,9 +1262,9 @@ export async function dbGetArtistProfileHistory(userId: string): Promise<any[]> 
 export async function dbSaveLedgerEntry(entry: {
   id: string;
   userId: string;
-  entryType: 'ROYALTY_CLEARED' | 'ROYALTY_PENDING' | 'ROYALTY_PROJECTED' | 'PAYOUT_SUCCESS' | 'PAYOUT_PENDING' | 'ADJUSTMENT';
+  entryType: 'ROYALTY_CLEARED' | 'ROYALTY_PENDING' | 'ROYALTY_PROJECTED' | 'PAYOUT_SUCCESS' | 'PAYOUT_SETTLED' | 'PAYOUT_PENDING' | 'PAYOUT_REJECTED' | 'ADJUSTMENT';
   amountINR: number;
-  status: 'CLEARED' | 'PENDING' | 'PROJECTED' | 'COMPLETED' | 'FAILED';
+  status: 'CLEARED' | 'PENDING' | 'PROJECTED' | 'COMPLETED' | 'REJECTED' | 'FAILED';
   referenceId?: string;
   statementMonth?: string;
   description: string;
@@ -1280,7 +1280,7 @@ export async function dbSaveLedgerEntry(entry: {
   await pool.query(
     `INSERT INTO financial_ledger_entries (id, user_id, entry_type, amount_inr, status, reference_id, statement_month, description, source, created_by, created_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-     ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, amount_inr = EXCLUDED.amount_inr, description = EXCLUDED.description, updated_at = NOW()`,
+     ON CONFLICT (id) DO UPDATE SET entry_type = EXCLUDED.entry_type, status = EXCLUDED.status, amount_inr = EXCLUDED.amount_inr, description = EXCLUDED.description, updated_at = NOW()`,
     [
       row.id,
       row.userId,
@@ -1324,7 +1324,7 @@ export async function dbSaveVerifiedRoyaltyStatement(stmt: {
   userId: string;
   month: string;
   monthLabel: string;
-  status: 'Cleared' | 'In Clearance' | 'Processing' | 'Projected';
+  status: 'Cleared' | 'In Clearance' | 'Processing' | 'Pending Verification' | 'Projected';
   grossRoyalty: number;
   netRoyalty: number;
   streams: number;
@@ -1341,7 +1341,7 @@ export async function dbSaveVerifiedRoyaltyStatement(stmt: {
   await pool.query(
     `INSERT INTO verified_royalty_statements (id, user_id, month, month_label, status, gross_royalty, net_royalty, streams, dsp_breakdown, statement_ref, payout_date, verified_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12)
-     ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, gross_royalty = EXCLUDED.gross_royalty, net_royalty = EXCLUDED.net_royalty, streams = EXCLUDED.streams, dsp_breakdown = EXCLUDED.dsp_breakdown`,
+     ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, gross_royalty = EXCLUDED.gross_royalty, net_royalty = EXCLUDED.net_royalty, streams = EXCLUDED.streams, dsp_breakdown = EXCLUDED.dsp_breakdown, payout_date = COALESCE(EXCLUDED.payout_date, verified_royalty_statements.payout_date), verified_by = COALESCE(EXCLUDED.verified_by, verified_royalty_statements.verified_by)`,
     [
       stmt.id,
       stmt.userId,

@@ -3461,5 +3461,522 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     expect(dashAfterExpiry.dashboard.subscription.status).toBe('expired');
     expect(capturedEmails.some((e) => e.purpose === 'subscription_expired')).toBe(true);
   });
+
+  it('enforces 1 single-song limit on One-Time plans, blocks bypasses, deduplicates retries, and grants Unlimited Releases on Monthly/Annual plans', async () => {
+    const saToken = await loginSuperAdmin();
+    const { token: artistToken, user: artistUser } = await registerAndVerifyArtist('limit-artist@example.com');
+
+    await req(workerA, '/api/artist-profile/submit', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        stageName: 'Limit Guard Artist',
+        legalName: 'Limit Guard',
+        bio: 'Testing single-song one-time limits and unlimited monthly upgrades.',
+        primaryGenre: 'Pop',
+        country: 'India',
+        city: 'Delhi',
+        language: 'Hindi',
+        profileImageUrl: '/api/media/limit-artist.png'
+      })
+    });
+    await req(workerB, `/api/super-admin/artist-profiles/${artistUser.id}/review`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve', notes: 'Approved for release limit test' })
+    });
+    await completeStage2Agreement(saToken, artistToken, 'artist');
+
+    // Grant Single Track (₹20 One-Time) via Razorpay checkout
+    const order1Res = await req(workerA, '/api/razorpay/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'single-track', autoRenewConsent: false })
+    });
+    expect(order1Res.status).toBe(200);
+    const order1 = (await order1Res.json()) as any;
+    const sig1 = await hmacSha256Hex(env.RAZORPAY_KEY_SECRET!, `${order1.orderId}|pay_lim_001`);
+    const ver1 = await req(workerB, '/api/razorpay/verify-payment', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderId: order1.orderId, paymentId: 'pay_lim_001', signature: sig1, planId: 'single-track' })
+    });
+    expect(ver1.status).toBe(200);
+
+    // 1. Check initial eligibility shows 1 Release Allowed & maxTracksPerRelease = 1
+    const dashInitial = (await (await req(workerA, '/api/dashboard/data', {
+      headers: { Authorization: `Bearer ${artistToken}` }
+    })).json()) as any;
+    expect(dashInitial.eligibility.releaseLimitLabel).toBe('1 Release Allowed');
+    expect(dashInitial.eligibility.releasesLimit).toBe(1);
+    expect(dashInitial.eligibility.maxTracksPerRelease).toBe(1);
+    expect(dashInitial.eligibility.oneTimeUsed).toBe(false);
+
+    // 2. Submitting an EP or 2 tracks MUST fail (400) and NOT mark plan as used
+    const badEpRes = await req(workerA, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Bypass Attempt EP',
+        artist: 'Limit Guard Artist',
+        type: 'EP',
+        primaryGenre: 'Pop',
+        rightsConfirmed: true,
+        tracks: [
+          { trackNumber: 1, title: 'Song 1', primaryArtist: 'Limit Guard Artist', composer: 'A', lyricist: 'A' },
+          { trackNumber: 2, title: 'Song 2', primaryArtist: 'Limit Guard Artist', composer: 'A', lyricist: 'A' }
+        ]
+      })
+    });
+    expect(badEpRes.status).toBe(400);
+    expect(((await badEpRes.json()) as any).code).toBe('ONE_TIME_SINGLE_TRACK_ONLY');
+
+    // Verify One-Time credit NOT consumed by failed validation
+    const dashAfterFail = (await (await req(workerA, '/api/dashboard/data', {
+      headers: { Authorization: `Bearer ${artistToken}` }
+    })).json()) as any;
+    expect(dashAfterFail.eligibility.oneTimeUsed).toBe(false);
+    expect(dashAfterFail.eligibility.releaseLimitLabel).toBe('1 Release Allowed');
+
+    // 3. Draft save does NOT consume credit, and PUT cannot spoof Approved status or >1 tracks
+    const draftSaveRes = await req(workerA, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ saveAsDraft: true, title: 'First Draft Song', type: 'Single' })
+    });
+    expect(draftSaveRes.status).toBe(200);
+    const savedDraftId = ((await draftSaveRes.json()) as any).release.id;
+
+    const spoofPutRes = await req(workerB, `/api/dashboard/releases/${savedDraftId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'Approved',
+        title: 'Spoofed Approval',
+        artist: 'Limit Guard Artist',
+        type: 'Single',
+        rightsConfirmed: true,
+        tracks: [{ trackNumber: 1, title: 'Only Track', primaryArtist: 'Limit Guard Artist', composer: 'A', lyricist: 'A' }]
+      })
+    });
+    expect(spoofPutRes.status).toBe(403);
+
+    const multiTrackPutRes = await req(workerB, `/api/dashboard/releases/${savedDraftId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'Under Review',
+        title: 'Two Track Bypass',
+        artist: 'Limit Guard Artist',
+        type: 'Single',
+        rightsConfirmed: true,
+        tracks: [
+          { trackNumber: 1, title: 'T1', primaryArtist: 'Limit Guard Artist', composer: 'A', lyricist: 'A' },
+          { trackNumber: 2, title: 'T2', primaryArtist: 'Limit Guard Artist', composer: 'A', lyricist: 'A' }
+        ]
+      })
+    });
+    expect(multiTrackPutRes.status).toBe(400);
+    expect(((await multiTrackPutRes.json()) as any).code).toBe('ONE_TIME_SINGLE_TRACK_ONLY');
+
+    // 4. Valid 1-track Single submission succeeds & marks One-Time plan as 1/1 Release Used
+    const dedupeToken = 'tok_one_time_dedupe_001';
+    const validSubmitRes = await req(workerA, `/api/dashboard/releases/${savedDraftId}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'Under Review',
+        clientSubmissionToken: dedupeToken,
+        title: 'Official Single Song',
+        artist: 'Limit Guard Artist',
+        type: 'Single',
+        primaryGenre: 'Pop',
+        rightsConfirmed: true,
+        tracks: [{ trackNumber: 1, title: 'Official Single Song', primaryArtist: 'Limit Guard Artist', composer: 'Limit Guard', lyricist: 'Limit Guard' }]
+      })
+    });
+    expect(validSubmitRes.status).toBe(200);
+    const validSubmitBody = (await validSubmitRes.json()) as any;
+    expect(validSubmitBody.release.status).toBe('Under Review');
+    expect(validSubmitBody.eligibility.oneTimeUsed).toBe(true);
+    expect(validSubmitBody.eligibility.releaseLimitLabel).toBe('1/1 Release Used');
+
+    // 5. Duplicate submission with same clientSubmissionToken returns 200 duplicatePrevented without duplicating or blocking
+    const retryRes = await req(workerB, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'Under Review',
+        clientSubmissionToken: dedupeToken,
+        title: 'Official Single Song',
+        artist: 'Limit Guard Artist',
+        type: 'Single',
+        primaryGenre: 'Pop',
+        rightsConfirmed: true,
+        tracks: [{ trackNumber: 1, title: 'Official Single Song', primaryArtist: 'Limit Guard Artist', composer: 'Limit Guard', lyricist: 'Limit Guard' }]
+      })
+    });
+    expect(retryRes.status).toBe(200);
+    expect(((await retryRes.json()) as any).duplicatePrevented).toBe(true);
+
+    // 6. Second distinct release attempt MUST fail with 403 RELEASE_LIMIT_REACHED
+    const secondReleaseAttempt = await req(workerA, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'Under Review',
+        clientSubmissionToken: 'tok_second_attempt',
+        title: 'Second Song Blocked',
+        artist: 'Limit Guard Artist',
+        type: 'Single',
+        primaryGenre: 'Pop',
+        rightsConfirmed: true,
+        tracks: [{ trackNumber: 1, title: 'Second Song', primaryArtist: 'Limit Guard Artist', composer: 'A', lyricist: 'A' }]
+      })
+    });
+    expect(secondReleaseAttempt.status).toBe(403);
+    expect(((await secondReleaseAttempt.json()) as any).code).toBe('RELEASE_LIMIT_REACHED');
+
+    // 6b. Admin rejecting the sole release clears One-Time usage cleanly; re-submitting valid single marks 1/1 Used again
+    const rejectRes = await req(workerB, `/api/admin/releases/${savedDraftId}/review`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'Rejected', reason: 'Master clipping detected' })
+    });
+    expect(rejectRes.status).toBe(200);
+    const dashAfterReject = (await (await req(workerA, '/api/dashboard/data', {
+      headers: { Authorization: `Bearer ${artistToken}` }
+    })).json()) as any;
+    expect(dashAfterReject.eligibility.oneTimeUsed).toBe(false);
+    expect(dashAfterReject.eligibility.releaseLimitLabel).toBe('1 Release Allowed');
+
+    const resubmitSingle = await req(workerA, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'Under Review',
+        clientSubmissionToken: 'tok_after_reject_single',
+        title: 'Clean Master Single',
+        artist: 'Limit Guard Artist',
+        type: 'Single',
+        primaryGenre: 'Pop',
+        rightsConfirmed: true,
+        tracks: [{ trackNumber: 1, title: 'Clean Master Single', primaryArtist: 'Limit Guard Artist', composer: 'Limit Guard', lyricist: 'Limit Guard' }]
+      })
+    });
+    expect(resubmitSingle.status).toBe(200);
+    expect(((await resubmitSingle.json()) as any).eligibility.oneTimeUsed).toBe(true);
+
+    // 7. Upgrade to Starter Monthly (₹149) grants Unlimited Releases & allows multiple Albums/Singles
+    await mockSql.query(`DELETE FROM auth_rate_limits WHERE key = $1`, [`rzp_click:${artistUser.id}`]);
+    const order2Res = await req(workerA, '/api/razorpay/create-order', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ planId: 'starter-monthly', autoRenewConsent: true })
+    });
+    expect(order2Res.status).toBe(200);
+    const order2 = (await order2Res.json()) as any;
+    const sig2 = await hmacSha256Hex(env.RAZORPAY_KEY_SECRET!, `${order2.orderId}|pay_lim_002`);
+    const ver2 = await req(workerB, '/api/razorpay/verify-payment', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderId: order2.orderId, paymentId: 'pay_lim_002', signature: sig2, planId: 'starter-monthly' })
+    });
+    expect(ver2.status).toBe(200);
+
+    const dashUpgraded = (await (await req(workerA, '/api/dashboard/data', {
+      headers: { Authorization: `Bearer ${artistToken}` }
+    })).json()) as any;
+    expect(dashUpgraded.eligibility.eligible).toBe(true);
+    expect(dashUpgraded.eligibility.isUnlimited).toBe(true);
+    expect(dashUpgraded.eligibility.releasesLimit).toBeNull();
+    expect(dashUpgraded.eligibility.releaseLimitLabel).toBe('Unlimited Releases');
+
+    // Artist can now submit a multi-track Album AND a second release under Starter Monthly without hitting a limit
+    const albumRes = await req(workerA, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'Under Review',
+        clientSubmissionToken: 'tok_unlimited_album_1',
+        title: 'Unlimited Album Drop',
+        artist: 'Limit Guard Artist',
+        type: 'Album',
+        primaryGenre: 'Pop',
+        rightsConfirmed: true,
+        tracks: [
+          { trackNumber: 1, title: 'Track 1', primaryArtist: 'Limit Guard Artist', composer: 'A', lyricist: 'A' },
+          { trackNumber: 2, title: 'Track 2', primaryArtist: 'Limit Guard Artist', composer: 'A', lyricist: 'A' }
+        ]
+      })
+    });
+    expect(albumRes.status).toBe(200);
+
+    const extraSingleRes = await req(workerB, '/api/dashboard/releases', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'Under Review',
+        clientSubmissionToken: 'tok_unlimited_single_2',
+        title: 'Second Unlimited Single',
+        artist: 'Limit Guard Artist',
+        type: 'Single',
+        primaryGenre: 'Pop',
+        rightsConfirmed: true,
+        tracks: [{ trackNumber: 1, title: 'Single 2', primaryArtist: 'Limit Guard Artist', composer: 'A', lyricist: 'A' }]
+      })
+    });
+    expect(extraSingleRes.status).toBe(200);
+  });
+
+  it('enforces real-world zero-demo accounting, CSV statement import & clearance, payout hold/reject/complete integrity, and >=3-month ML forecast guardrails', async () => {
+    const saToken = await loginSuperAdmin();
+    const { token: artistToken, user: artistUser } = await registerAndVerifyArtist('real-accounting@example.com');
+
+    await req(workerA, '/api/artist-profile/submit', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        stageName: 'Genuine Ledger Artist',
+        legalName: 'Genuine Ledger',
+        bio: 'Testing database-only accounting without demo placeholders.',
+        primaryGenre: 'Classical',
+        country: 'India',
+        city: 'Pune',
+        language: 'Hindi',
+        profileImageUrl: '/api/media/genuine-artist.png'
+      })
+    });
+    await req(workerB, `/api/super-admin/artist-profiles/${artistUser.id}/review`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'approve', notes: 'Approved for accounting test' })
+    });
+    await completeStage2Agreement(saToken, artistToken, 'artist');
+
+    // 1. Empty account returns strictly zeroed balances & empty arrays + unavailable forecast (409 on export)
+    const emptyDashRes = await req(workerA, '/api/dashboard/data', {
+      headers: { Authorization: `Bearer ${artistToken}` }
+    });
+    expect(emptyDashRes.status).toBe(200);
+    const emptyDash = (await emptyDashRes.json()) as any;
+    expect(emptyDash.balance).toBe(0);
+    expect(emptyDash.lastPayout).toBe(0);
+    expect(emptyDash.pendingRoyalties).toBe(0);
+    expect(emptyDash.projectedRoyalties).toBe(0);
+    expect(emptyDash.totalNetRoyalties).toBe(0);
+    expect(emptyDash.verifiedStreams).toBe(0);
+    expect(emptyDash.averageRpm).toBe(0);
+    expect(emptyDash.monthlyRoyalties).toEqual([]);
+    expect(emptyDash.dspBreakdown).toEqual([]);
+    expect(emptyDash.topTracks).toEqual([]);
+    expect(emptyDash.transactions).toEqual([]);
+
+    const emptyForecastRes = await req(workerA, '/api/dashboard/royalties/forecast', {
+      headers: { Authorization: `Bearer ${artistToken}` }
+    });
+    expect(emptyForecastRes.status).toBe(200);
+    const emptyForecastBody = (await emptyForecastRes.json()) as any;
+    expect(emptyForecastBody.available).toBe(false);
+    expect(emptyForecastBody.forecast.available).toBe(false);
+    expect(emptyForecastBody.reason).toBe('Forecast Unavailable – Waiting for Verified Historical Data.');
+
+    const emptyForecastExport = await req(workerB, '/api/dashboard/royalties/forecast/export', {
+      headers: { Authorization: `Bearer ${artistToken}` }
+    });
+    expect(emptyForecastExport.status).toBe(409);
+
+    // 2. Super Admin blocks Projected status and invalid oversized DSP splits
+    const projectedReject = await req(workerA, '/api/super-admin/financial-governance/statements', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: artistUser.id,
+        month: '2026-01',
+        status: 'Projected',
+        netRoyalty: 500,
+        streams: 1000
+      })
+    });
+    expect(projectedReject.status).toBe(400);
+
+    const oversizedDspReject = await req(workerA, '/api/super-admin/financial-governance/statements', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: artistUser.id,
+        month: '2026-01',
+        status: 'Cleared',
+        netRoyalty: 100,
+        streams: 500,
+        dspBreakdown: { spotify: 80, appleMusic: 50 }
+      })
+    });
+    expect(oversizedDspReject.status).toBe(400);
+
+    // 3. Bulk CSV import validation & strict 'In Clearance' staging (does NOT credit Cleared Balance)
+    const badCsvImport = await req(workerB, '/api/super-admin/financial-governance/statements/import', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        csvText: `artistEmail,month,netRoyalty,streams\n${artistUser.email},bad-month,-10,50`
+      })
+    });
+    expect(badCsvImport.status).toBe(400);
+
+    const validCsvImport = await req(workerA, '/api/super-admin/financial-governance/statements/import', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        csvText: [
+          'artistEmail,month,monthLabel,grossRoyalty,netRoyalty,streams,spotify,appleMusic,statementRef',
+          `${artistUser.email},2026-01,Jan 2026,550,500,12000,300,200,STMT-REAL-2026-01`,
+          `${artistUser.email},2026-02,Feb 2026,330,300,8000,,,STMT-REAL-2026-02`
+        ].join('\n')
+      })
+    });
+    expect(validCsvImport.status).toBe(200);
+    const importBody = (await validCsvImport.json()) as any;
+    expect(importBody.importedCount).toBe(2);
+    expect(importBody.status).toBe('In Clearance');
+
+    const dashPendingRes = await req(workerB, '/api/dashboard/data', {
+      headers: { Authorization: `Bearer ${artistToken}` }
+    });
+    const dashPending = (await dashPendingRes.json()) as any;
+    expect(dashPending.balance).toBe(0);
+    expect(dashPending.pendingRoyalties).toBe(800);
+    expect(dashPending.projectedRoyalties).toBe(0);
+    expect(dashPending.monthlyRoyalties.length).toBe(2);
+    // Only Spotify & Apple Music provided in CSV; no other fake DSPs invented
+    expect(dashPending.dspBreakdown.map((d: any) => d.name).sort()).toEqual(['Apple Music', 'Spotify']);
+
+    // Cannot withdraw against un-cleared statements
+    const blockedPayoutRes = await req(workerA, '/api/dashboard/payout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount: 200, method: 'UPI ID', details: 'artist@oksbi' })
+    });
+    expect(blockedPayoutRes.status).toBe(400);
+
+    // 4. Explicit clearance of Jan 2026 credits Cleared Balance (500) & keeps Feb 2026 Pending (300)
+    const clearJanRes = await req(workerB, '/api/super-admin/financial-governance/statements/STMT-REAL-2026-01/clear', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payoutDate: '2026-02-15', notes: 'Bank settlement verified' })
+    });
+    expect(clearJanRes.status).toBe(200);
+    const clearJanBody = (await clearJanRes.json()) as any;
+    expect(clearJanBody.status).toBe('Cleared');
+    expect(clearJanBody.financialSummary.clearedBalance).toBe(500);
+    expect(clearJanBody.financialSummary.pendingRoyalties).toBe(300);
+    expect(clearJanBody.financialSummary.totalNetRoyalties).toBe(500);
+
+    // Duplicate clearance rejected cleanly
+    const reClearRes = await req(workerA, '/api/super-admin/financial-governance/statements/STMT-REAL-2026-01/clear', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    expect(reClearRes.status).toBe(400);
+
+    // 5. Payout integrity: request without details fails, valid hold reduces balance while lastPayout stays 0, reject restores balance, complete sets lastPayout without double deduction
+    const noDetailsPayout = await req(workerA, '/api/dashboard/payout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount: 200, method: 'UPI ID', details: '  ' })
+    });
+    expect(noDetailsPayout.status).toBe(400);
+
+    const reqPayout1 = await req(workerA, '/api/dashboard/payout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount: 200, method: 'UPI ID', details: 'genuine@oksbi' })
+    });
+    expect(reqPayout1.status).toBe(200);
+    const payout1Body = (await reqPayout1.json()) as any;
+    expect(payout1Body.newBalance).toBe(300);
+    expect(payout1Body.lastPayout).toBe(0);
+
+    // Reject payout1 -> restores balance back to 500
+    const rejectPayout1 = await req(workerB, `/api/super-admin/financial-governance/payouts/${payout1Body.transaction.id}/process`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reject', notes: 'IFSC verification failed' })
+    });
+    expect(rejectPayout1.status).toBe(200);
+    const rejectBody = (await rejectPayout1.json()) as any;
+    expect(rejectBody.financialSummary.clearedBalance).toBe(500);
+    expect(rejectBody.financialSummary.lastPayout).toBe(0);
+
+    // Request second payout (350) & complete it -> balance becomes 150, lastPayout becomes 350
+    const reqPayout2 = await req(workerA, '/api/dashboard/payout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${artistToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount: 350, method: 'Bank Transfer (IMPS)', details: 'A/C 50100123456 IFSC HDFC0000123' })
+    });
+    expect(reqPayout2.status).toBe(200);
+    const payout2Body = (await reqPayout2.json()) as any;
+    expect(payout2Body.newBalance).toBe(150);
+
+    const completePayout2 = await req(workerB, `/api/super-admin/financial-governance/payouts/${payout2Body.transaction.id}/process`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'complete', notes: 'UTR 6001234567' })
+    });
+    expect(completePayout2.status).toBe(200);
+    const completeBody = (await completePayout2.json()) as any;
+    expect(completeBody.financialSummary.clearedBalance).toBe(150);
+    expect(completeBody.financialSummary.lastPayout).toBe(350);
+
+    // Cannot re-process already Completed payout
+    const replayPayout2 = await req(workerA, `/api/super-admin/financial-governance/payouts/${payout2Body.transaction.id}/process`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'reject' })
+    });
+    expect(replayPayout2.status).toBe(400);
+
+    // 6. Forecast stays unavailable with only 2 verified months, then activates once 3rd verified month exists
+    const twoMonthForecast = await req(workerA, '/api/dashboard/royalties/forecast', {
+      headers: { Authorization: `Bearer ${artistToken}` }
+    });
+    expect(((await twoMonthForecast.json()) as any).available).toBe(false);
+
+    const thirdStmtRes = await req(workerB, '/api/super-admin/financial-governance/statements', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${saToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: artistUser.id,
+        month: '2026-03',
+        monthLabel: 'Mar 2026',
+        status: 'Cleared',
+        grossRoyalty: 440,
+        netRoyalty: 400,
+        streams: 10000,
+        statementRef: 'STMT-REAL-2026-03'
+      })
+    });
+    expect(thirdStmtRes.status).toBe(200);
+
+    const readyForecastRes = await req(workerA, '/api/dashboard/royalties/forecast', {
+      headers: { Authorization: `Bearer ${artistToken}` }
+    });
+    expect(readyForecastRes.status).toBe(200);
+    const readyForecast = (await readyForecastRes.json()) as any;
+    expect(readyForecast.available).toBe(true);
+    expect(readyForecast.forecast.available).toBe(true);
+    expect(readyForecast.forecast.previousQuarterNetTotal).toBe(1200);
+    expect(readyForecast.forecast.forecastMonths.length).toBe(3);
+
+    const readyForecastExport = await req(workerB, '/api/dashboard/royalties/forecast/export', {
+      headers: { Authorization: `Bearer ${artistToken}` }
+    });
+    expect(readyForecastExport.status).toBe(200);
+    const exportCsv = await readyForecastExport.text();
+    expect(exportCsv).toContain('Month,Cycle Label,Record Type');
+    expect(exportCsv).toContain('Forecast (ML Projections)');
+    expect(exportCsv).toContain('"2026-01","Jan 2026","Historical Actuals"');
+  });
 });
 

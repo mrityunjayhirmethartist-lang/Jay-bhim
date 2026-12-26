@@ -172,7 +172,7 @@ export async function generateRoyaltyPdfBuffer(
         { width: pageWidth - 36 }
       );
       doc.fillColor('#64748b').font('Helvetica').fontSize(7.5).text(
-        `Generated UTC: ${meta.generatedAtIso.replace('T', ' ').slice(0, 19)}   |   100% Artist Keep Accounting`,
+        `Generated UTC: ${meta.generatedAtIso.replace('T', ' ').slice(0, 19)}   |   Verified DSP Royalty Ledger`,
         pageLeft + 18,
         102
       );
@@ -421,7 +421,7 @@ export async function generateRoyaltyPdfBuffer(
         doc.save();
         doc.strokeColor('#e2e8f0').lineWidth(0.5).moveTo(pageLeft, 795).lineTo(pageLeft + pageWidth, 795).stroke();
         doc.fillColor('#64748b').font('Helvetica').fontSize(7.5).text(
-          'Naadferry Music Distribution | Official Royalty Accounting Statement | rudraatmaa@gmail.com',
+          'Naadferry Music Distribution | Official Royalty Accounting Statement | legal@naadferry.online',
           pageLeft,
           802,
           { width: 390 }

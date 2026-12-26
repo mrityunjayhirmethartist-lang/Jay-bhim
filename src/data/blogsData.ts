@@ -88,8 +88,8 @@ export const BLOGS_DATA: BlogArticle[] = [
     author: 'Naadferry Music Distribution Artist Operations Desk',
     content: [
       'Many independent Indian musicians overpay for annual subscriptions when they only plan to drop two or three singles a year. Conversely, prolific producers and labels releasing weekly tracks lose money paying separate per-release fees.',
-      'With Naadferry Music Distribution, occasional artists can select transparent one-time releases (₹20 for a Single Track or ₹50 for an EP/Album up to 15 tracks) with zero ongoing subscription fees and free ISRC and UPC barcode generation.',
-      'For consistent release schedules, monthly plans range from Starter Monthly (₹149/month for 1 release) to Growth Monthly (₹200/month for 5 releases and Smart Links) and Unlimited Monthly (₹300/month under fair-use compliance), with annual plans saving ₹100 per year.',
+      'With Naadferry Music Distribution, occasional artists can select transparent one-time plans (₹20 for a single-song release or ₹50 for an EP/Album up to 15 tracks) with zero ongoing subscription fees and free ISRC and UPC barcode generation.',
+      'For active release schedules, all monthly and annual subscriptions—including Starter Monthly (₹149/month), Growth Monthly (₹200/month with Smart Links & Labels), and Unlimited Monthly (₹300/month with multi-user teams)—include unlimited music releases (singles, EPs, and albums), with annual plans saving ₹100 per year.',
       'Eligible newly registered creators who complete Artist Profile verification can also review availability for our First-10 Approved Artists promotional program granting one month of complimentary access upon Super Admin approval.'
     ]
   },

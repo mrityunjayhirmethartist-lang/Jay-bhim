@@ -16,7 +16,7 @@ export const FAQS_DATA: FAQItem[] = [
     id: 'faq-2',
     category: 'Pricing & Subscriptions',
     question: 'What is the difference between one-time releases and monthly/annual plans?',
-    answer: 'A one-time release (₹20 for a Single Track, ₹50 for an EP/Album) is paid once and keeps your release active without recurring fees. Subscriptions (Starter at ₹149/mo, Growth at ₹200/mo, Unlimited at ₹300/mo, or their discounted annual counterparts) provide recurring release allowances each billing cycle, multi-artist profile management, and expanded dashboard tools. One-time releases are never automatically converted into subscriptions.'
+    answer: 'A one-time plan (₹20 for a Single Track allowing 1 single-song release, or ₹50 for an EP/Album up to 15 tracks) is paid once for a single submission and keeps your release active without recurring fees. Monthly and annual subscriptions (Starter at ₹149/mo, Growth at ₹200/mo, Unlimited at ₹300/mo, or their discounted annual counterparts) grant unlimited music releases (singles, EPs, and albums), expanded artist/label management, and dashboard tools while active. One-time purchases are never automatically converted into subscriptions.'
   },
   {
     id: 'faq-3',

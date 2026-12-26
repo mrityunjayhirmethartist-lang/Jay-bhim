@@ -11,7 +11,8 @@ import {
   ExternalLink,
   CheckCircle2,
   XCircle,
-  FileText
+  FileText,
+  Upload
 } from 'lucide-react';
 import { apiUrl } from '../../utils/api';
 import type { OwnerApprovalProposalInput } from './adminTypes';
@@ -910,14 +911,25 @@ export const FinancialGovernancePanel: React.FC<PanelCommonProps> = ({
   const [gov, setGov] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [batchImporting, setBatchImporting] = useState(false);
+  const [clearingId, setClearingId] = useState<string | null>(null);
+  const [csvImportText, setCsvImportText] = useState('');
   const [form, setForm] = useState({
     userId: '',
     month: new Date().toISOString().slice(0, 7),
     monthLabel: '',
-    status: 'Cleared' as 'Cleared' | 'In Clearance' | 'Processing' | 'Projected',
+    status: 'In Clearance' as 'In Clearance' | 'Processing' | 'Pending Verification' | 'Cleared',
     grossRoyalty: '',
     netRoyalty: '',
-    streams: ''
+    streams: '',
+    payoutDate: '',
+    statementRef: '',
+    spotify: '',
+    appleMusic: '',
+    youtubeMusic: '',
+    jioSaavn: '',
+    amazonMusic: '',
+    otherDSPs: ''
   });
 
   const loadGovernance = useCallback(async () => {
@@ -945,6 +957,14 @@ export const FinancialGovernancePanel: React.FC<PanelCommonProps> = ({
     if (!token || !form.userId) return;
     setImporting(true);
     try {
+      const dspBreakdownInput: Record<string, number> = {};
+      if (form.spotify.trim() !== '') dspBreakdownInput.spotify = Number(form.spotify);
+      if (form.appleMusic.trim() !== '') dspBreakdownInput.appleMusic = Number(form.appleMusic);
+      if (form.youtubeMusic.trim() !== '') dspBreakdownInput.youtubeMusic = Number(form.youtubeMusic);
+      if (form.jioSaavn.trim() !== '') dspBreakdownInput.jioSaavn = Number(form.jioSaavn);
+      if (form.amazonMusic.trim() !== '') dspBreakdownInput.amazonMusic = Number(form.amazonMusic);
+      if (form.otherDSPs.trim() !== '') dspBreakdownInput.otherDSPs = Number(form.otherDSPs);
+
       const res = await fetch(apiUrl('/api/super-admin/financial-governance/statements'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -955,18 +975,110 @@ export const FinancialGovernancePanel: React.FC<PanelCommonProps> = ({
           status: form.status,
           grossRoyalty: Number(form.grossRoyalty || form.netRoyalty || 0),
           netRoyalty: Number(form.netRoyalty || 0),
-          streams: Number(form.streams || 0)
+          streams: Number(form.streams || 0),
+          ...(form.payoutDate.trim() ? { payoutDate: form.payoutDate.trim() } : {}),
+          ...(form.statementRef.trim() ? { statementRef: form.statementRef.trim() } : {}),
+          ...(Object.keys(dspBreakdownInput).length > 0 ? { dspBreakdown: dspBreakdownInput } : {})
         })
       });
       const d = await res.json();
-      if (!res.ok) throw new Error(d.error || 'Failed to record verified statement.');
-      showToast('ok', `Verified DSP statement ${d.statementId} recorded into PostgreSQL ledger.`);
-      setForm(f => ({ ...f, grossRoyalty: '', netRoyalty: '', streams: '', monthLabel: '' }));
+      if (!res.ok) throw new Error(d.error || 'Failed to record DSP statement.');
+      showToast('ok', `DSP statement ${d.statementId} (${form.status}) recorded into ledger.`);
+      setForm(f => ({
+        ...f,
+        grossRoyalty: '',
+        netRoyalty: '',
+        streams: '',
+        monthLabel: '',
+        payoutDate: '',
+        statementRef: '',
+        spotify: '',
+        appleMusic: '',
+        youtubeMusic: '',
+        jioSaavn: '',
+        amazonMusic: '',
+        otherDSPs: ''
+      }));
       loadGovernance();
     } catch (err: any) {
       showToast('err', err.message);
     } finally {
       setImporting(false);
+    }
+  };
+
+  const handleDownloadEmptyTemplate = () => {
+    const header =
+      'artistEmail,month,monthLabel,grossRoyalty,netRoyalty,streams,spotify,appleMusic,youtubeMusic,jioSaavn,amazonMusic,otherDSPs,statementRef,payoutDate\n';
+    const blob = new Blob([header], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', 'naadferry_dsp_statement_import_template.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleCsvFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    setCsvImportText(text);
+    e.target.value = '';
+  };
+
+  const handleBatchImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !csvImportText.trim()) return;
+    setBatchImporting(true);
+    try {
+      const trimmed = csvImportText.trim();
+      const payload = trimmed.startsWith('{') || trimmed.startsWith('[')
+        ? (() => {
+            const parsed = JSON.parse(trimmed);
+            return Array.isArray(parsed) ? { statements: parsed } : parsed;
+          })()
+        : { csvText: trimmed };
+
+      const res = await fetch(apiUrl('/api/super-admin/financial-governance/statements/import'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload)
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'Failed to import DSP statements.');
+      showToast('ok', `Imported ${d.importedCount} DSP statement(s) into In Clearance status.`);
+      setCsvImportText('');
+      loadGovernance();
+    } catch (err: any) {
+      showToast('err', err.message || 'Invalid CSV or JSON statement batch.');
+    } finally {
+      setBatchImporting(false);
+    }
+  };
+
+  const handleClearStatement = async (statementId: string) => {
+    if (!token) return;
+    setClearingId(statementId);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/super-admin/financial-governance/statements/${encodeURIComponent(statementId)}/clear`),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({})
+        }
+      );
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || 'Failed to clear statement.');
+      showToast('ok', `Statement ${statementId} verified and cleared to artist wallet.`);
+      loadGovernance();
+    } catch (err: any) {
+      showToast('err', err.message || 'Statement clearance failed.');
+    } finally {
+      setClearingId(null);
     }
   };
 
@@ -981,10 +1093,10 @@ export const FinancialGovernancePanel: React.FC<PanelCommonProps> = ({
         <div>
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
             <IndianRupee className="w-4 h-4 text-[#d4af37]" />
-            Financial Governance & Royalty Statements
+            Financial Governance &amp; Royalty Statements
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            Verified cleared, in-clearance, and projected royalties separated across artist ledgers
+            Cleared and in-clearance royalties computed strictly from imported DSP statements and verified payouts
           </p>
         </div>
         <button
@@ -997,11 +1109,16 @@ export const FinancialGovernancePanel: React.FC<PanelCommonProps> = ({
         </button>
       </div>
 
-      {/* Record Verified DSP Royalty Statement */}
+      {/* Record Single DSP Royalty Statement */}
       <form onSubmit={handleImportStatement} className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4">
-        <h4 className="text-xs font-semibold text-[#f0cf65] flex items-center gap-1.5">
-          <Plus className="w-3.5 h-3.5" /> Record Verified DSP Royalty Statement
-        </h4>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-xs font-semibold text-[#f0cf65] flex items-center gap-1.5">
+            <Plus className="w-3.5 h-3.5" /> Record Verified DSP Royalty Statement
+          </h4>
+          <span className="text-[11px] text-slate-400">
+            New imports default to In Clearance until explicitly cleared to artist wallet
+          </span>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-6 gap-3 text-xs">
           <select
             required
@@ -1028,17 +1145,17 @@ export const FinancialGovernancePanel: React.FC<PanelCommonProps> = ({
             onChange={e => setForm({ ...form, status: e.target.value as any })}
             className="h-10 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white"
           >
-            <option value="Cleared">Cleared</option>
             <option value="In Clearance">In Clearance</option>
             <option value="Processing">Processing</option>
-            <option value="Projected">Projected</option>
+            <option value="Pending Verification">Pending Verification</option>
+            <option value="Cleared">Cleared</option>
           </select>
           <input
             type="number"
-            min="0"
+            min="0.01"
             step="0.01"
             required
-            placeholder="Net INR"
+            placeholder="Net INR *"
             value={form.netRoyalty}
             onChange={e => setForm({ ...form, netRoyalty: e.target.value })}
             className="h-10 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white tabular-nums"
@@ -1046,22 +1163,221 @@ export const FinancialGovernancePanel: React.FC<PanelCommonProps> = ({
           <input
             type="number"
             min="0"
-            placeholder="Streams"
+            placeholder="Verified Streams"
             value={form.streams}
             onChange={e => setForm({ ...form, streams: e.target.value })}
             className="h-10 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white tabular-nums"
+          />
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-6 gap-3 text-xs">
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="Gross INR (optional)"
+            value={form.grossRoyalty}
+            onChange={e => setForm({ ...form, grossRoyalty: e.target.value })}
+            className="h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white tabular-nums"
+          />
+          <input
+            type="date"
+            placeholder="Settlement Date"
+            value={form.payoutDate}
+            onChange={e => setForm({ ...form, payoutDate: e.target.value })}
+            className="h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white tabular-nums"
+          />
+          <input
+            type="text"
+            placeholder="Statement Ref (optional)"
+            value={form.statementRef}
+            onChange={e => setForm({ ...form, statementRef: e.target.value })}
+            className="sm:col-span-2 h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white"
+          />
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="Spotify INR"
+            value={form.spotify}
+            onChange={e => setForm({ ...form, spotify: e.target.value })}
+            className="h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white tabular-nums"
+          />
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="Apple Music INR"
+            value={form.appleMusic}
+            onChange={e => setForm({ ...form, appleMusic: e.target.value })}
+            className="h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white tabular-nums"
+          />
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="YouTube INR"
+            value={form.youtubeMusic}
+            onChange={e => setForm({ ...form, youtubeMusic: e.target.value })}
+            className="h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white tabular-nums"
+          />
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="JioSaavn INR"
+            value={form.jioSaavn}
+            onChange={e => setForm({ ...form, jioSaavn: e.target.value })}
+            className="h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white tabular-nums"
+          />
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="Amazon INR"
+            value={form.amazonMusic}
+            onChange={e => setForm({ ...form, amazonMusic: e.target.value })}
+            className="h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white tabular-nums"
+          />
+          <input
+            type="number"
+            min="0"
+            step="0.01"
+            placeholder="Other DSPs INR"
+            value={form.otherDSPs}
+            onChange={e => setForm({ ...form, otherDSPs: e.target.value })}
+            className="h-9 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white tabular-nums"
           />
         </div>
         <div className="flex justify-end">
           <button
             type="submit"
             disabled={importing}
-            className="h-10 px-4 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] text-xs font-semibold whitespace-nowrap"
+            className="h-10 px-4 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] text-xs font-semibold whitespace-nowrap disabled:opacity-50"
           >
-            {importing ? 'Recording...' : 'Record Verified DSP Statement'}
+            {importing ? 'Recording...' : 'Record DSP Statement'}
           </button>
         </div>
       </form>
+
+      {/* Bulk DSP Statement Import (CSV / JSON) */}
+      <form onSubmit={handleBatchImport} className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-semibold text-white flex items-center gap-1.5">
+              <Upload className="w-3.5 h-3.5 text-cyan-400" /> Bulk DSP Statement Import (CSV / JSON)
+            </h4>
+            <p className="text-[11px] text-slate-400 mt-0.5">
+              Imported batches are strictly saved as In Clearance and do not credit Cleared Available Balance until verified below.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadEmptyTemplate}
+              className="h-8 px-3 rounded-lg bg-[#090a0e] border border-white/[0.08] text-[11px] text-slate-300 hover:text-white inline-flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Download Empty CSV Template
+            </button>
+            <label className="h-8 px-3 rounded-lg bg-[#090a0e] border border-white/[0.08] text-[11px] text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1.5 cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />
+              Load .CSV / .JSON
+              <input type="file" accept=".csv,.json,text/csv,application/json" onChange={handleCsvFileUpload} className="hidden" />
+            </label>
+          </div>
+        </div>
+        <textarea
+          rows={3}
+          value={csvImportText}
+          onChange={e => setCsvImportText(e.target.value)}
+          placeholder="Paste CSV (with header row) or JSON array of verified DSP royalty statements..."
+          className="w-full p-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs font-mono text-white placeholder-slate-500"
+        />
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={batchImporting || !csvImportText.trim()}
+            className="h-9 px-4 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold disabled:opacity-50"
+          >
+            {batchImporting ? 'Importing...' : 'Import as In Clearance'}
+          </button>
+        </div>
+      </form>
+
+      {/* Recorded & Clearance Statements Table */}
+      <div className="rounded-2xl bg-[#111319] border border-white/[0.08] overflow-x-auto">
+        <div className="p-4 border-b border-white/[0.07] flex items-center justify-between">
+          <h4 className="text-sm font-semibold text-white">
+            DSP Royalty Statements ({statements.length})
+          </h4>
+          <span className="text-xs text-slate-400">Only Cleared statements credit artist available balance</span>
+        </div>
+        <table className="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr className="border-b border-white/[0.07] bg-[#0d0f14] text-slate-400">
+              <th className="py-3 px-4 font-medium">Statement ID</th>
+              <th className="py-3 px-4 font-medium">Artist User ID</th>
+              <th className="py-3 px-4 font-medium">Period</th>
+              <th className="py-3 px-4 font-medium">Streams</th>
+              <th className="py-3 px-4 font-medium">Gross / Net (₹)</th>
+              <th className="py-3 px-4 font-medium">Status</th>
+              <th className="py-3 px-4 font-medium text-right">Verification</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/[0.06]">
+            {statements.map(s => (
+              <tr key={s.statementId}>
+                <td className="py-3 px-4 font-mono text-[11px] text-blue-300">{s.statementId}</td>
+                <td className="py-3 px-4 text-slate-300 font-mono text-[11px]">{s.userId}</td>
+                <td className="py-3 px-4 text-white">{s.monthLabel || s.month}</td>
+                <td className="py-3 px-4 text-slate-300 tabular-nums">{Number(s.streams || 0).toLocaleString('en-IN')}</td>
+                <td className="py-3 px-4 tabular-nums">
+                  <span className="text-slate-400">₹{Number(s.grossRoyalty || 0).toFixed(2)}</span>
+                  <span className="text-slate-600 mx-1">/</span>
+                  <span className="text-emerald-300 font-semibold">₹{Number(s.netRoyalty || 0).toFixed(2)}</span>
+                </td>
+                <td className="py-3 px-4">
+                  <span
+                    className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                      s.status === 'Cleared'
+                        ? 'bg-emerald-950/70 text-emerald-300 border border-emerald-500/30'
+                        : 'bg-amber-950/70 text-amber-300 border border-amber-500/30'
+                    }`}
+                  >
+                    {s.status}
+                  </span>
+                </td>
+                <td className="py-3 px-4 text-right whitespace-nowrap">
+                  {s.status !== 'Cleared' ? (
+                    <button
+                      type="button"
+                      disabled={clearingId === s.statementId}
+                      onClick={() => handleClearStatement(s.statementId)}
+                      className="h-8 px-3 rounded-lg bg-emerald-950/70 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/70 font-medium inline-flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {clearingId === s.statementId ? 'Clearing...' : 'Verify & Clear'}
+                    </button>
+                  ) : (
+                    <span className="text-[11px] text-slate-400 font-mono">
+                      {s.payoutDate || 'Cleared'}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {statements.length === 0 && (
+              <tr>
+                <td colSpan={7} className="py-8 text-center text-slate-500">
+                  No verified royalty data available yet.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
 
       {/* Pending Settlements */}
       <div className="rounded-2xl bg-[#111319] border border-white/[0.08] overflow-x-auto">
@@ -1090,7 +1406,7 @@ export const FinancialGovernancePanel: React.FC<PanelCommonProps> = ({
                 <td className="py-3 px-4 font-semibold text-[#f0cf65] tabular-nums">₹{Number(p.amountINR).toFixed(2)}</td>
                 <td className="py-3 px-4 font-medium text-amber-300">{p.status}</td>
                 <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
-                  {p.status === 'Pending' && (
+                  {(p.status === 'Pending' || p.status === 'Processing') && (
                     <>
                       <button
                         type="button"
@@ -1100,7 +1416,7 @@ export const FinancialGovernancePanel: React.FC<PanelCommonProps> = ({
                             targetType: 'payout',
                             targetId: p.id,
                             title: `Complete Payout ${p.reference} (₹${Number(p.amountINR).toFixed(2)})`,
-                            explanation: `Finalizes pending payout ${p.reference} and updates Artist Last Successful Payout.`,
+                            explanation: `Finalizes pending payout ${p.reference} and updates Artist Last Completed Payout.`,
                             consequences: 'Marks ledger payout as Completed.',
                             proposedChanges: { payoutId: p.id, status: 'Completed' },
                             payload: {}
@@ -1159,7 +1475,7 @@ export const FinancialGovernancePanel: React.FC<PanelCommonProps> = ({
               <th className="py-3 px-4 font-medium">Artist</th>
               <th className="py-3 px-4 font-medium">Cleared Balance</th>
               <th className="py-3 px-4 font-medium">In Clearance</th>
-              <th className="py-3 px-4 font-medium">Projected</th>
+              <th className="py-3 px-4 font-medium">Verified Streams</th>
               <th className="py-3 px-4 font-medium">Paid Out</th>
             </tr>
           </thead>
@@ -1176,8 +1492,8 @@ export const FinancialGovernancePanel: React.FC<PanelCommonProps> = ({
                 <td className="py-3 px-4 font-medium text-amber-300 tabular-nums">
                   ₹{Number(b.pendingRoyalties || 0).toFixed(2)}
                 </td>
-                <td className="py-3 px-4 text-slate-400 tabular-nums">
-                  ₹{Number(b.projectedRoyalties || 0).toFixed(2)}
+                <td className="py-3 px-4 text-slate-300 tabular-nums">
+                  {Number(b.verifiedStreams || 0).toLocaleString('en-IN')}
                 </td>
                 <td className="py-3 px-4 font-medium text-white tabular-nums">
                   ₹{Number(b.completedPayouts || 0).toFixed(2)}

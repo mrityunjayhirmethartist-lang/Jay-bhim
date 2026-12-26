@@ -1547,6 +1547,20 @@ export function registerSuperAdminRoutes(app: express.Express, deps: SuperAdminD
     } else if (action === 'reject') {
       foundRelease.status = 'Rejected';
       foundRelease.adminRejectReason = String(reason).trim();
+      if (ownerDash.subscription && ownerDash.subscription.consumedReleaseId === foundRelease.id) {
+        const otherActive = (ownerDash.releases || []).some(
+          (r: any) =>
+            r.id !== foundRelease.id &&
+            r.status !== 'Draft' &&
+            r.status !== 'Rejected' &&
+            (!r.subscriptionOrderId || r.subscriptionOrderId === ownerDash.subscription?.orderId)
+        );
+        if (!otherActive) {
+          ownerDash.subscription.oneTimeUsed = false;
+          ownerDash.subscription.oneTimeUsedAt = undefined;
+          ownerDash.subscription.consumedReleaseId = undefined;
+        }
+      }
       notifType = 'rejected';
       notifTitle = 'Release Rejected';
       notifMessage = `Your release "${foundRelease.title}" was rejected: ${foundRelease.adminRejectReason}`;

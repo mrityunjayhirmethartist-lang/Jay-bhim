@@ -26,6 +26,7 @@ import {
   computeArtistProfileCompletion,
   evaluateArtistAccessState,
   evaluateReleaseUploadEligibility,
+  getPlanReleaseLimit,
   isIndiaCountry,
   normalizeArtistProfileStatus,
   resolveArtistPricingContext,
@@ -95,6 +96,7 @@ dashboardRoutes.get('/api/dashboard/data', async (c) => {
     dashboard.lastPayout = realFinance.lastPayout;
     dashboard.monthlyRoyalties = realFinance.monthlyRoyalties;
     dashboard.dspBreakdown = realFinance.dspBreakdown;
+    dashboard.topTracks = realFinance.topTracks || [];
     dashboard.transactions = realFinance.transactions;
   }
 
@@ -150,6 +152,9 @@ dashboardRoutes.get('/api/dashboard/data', async (c) => {
 
   const uploadEligibility = evaluateReleaseUploadEligibility(user, dashboard, hasPaidOrder, submission);
   const pricingContext = resolveArtistPricingContext(user, submission);
+  const exposedDash = access.isApproved
+    ? dashboard
+    : { ...dashboard, balance: 0, lastPayout: 0, releases: [], smartLinks: [], labels: [], transactions: [], monthlyRoyalties: [], dspBreakdown: [], topTracks: [] };
 
   return c.json({
     success: true,
@@ -157,9 +162,45 @@ dashboardRoutes.get('/api/dashboard/data', async (c) => {
     artistAccess: access,
     accessState: access.state,
     pricingContext,
-    dashboard: access.isApproved ? dashboard : { ...dashboard, balance: 0, lastPayout: 0, releases: [], smartLinks: [], labels: [], transactions: [], monthlyRoyalties: [], dspBreakdown: [], topTracks: [] },
+    dashboard: exposedDash,
+    planId: exposedDash.planId,
+    subscription: exposedDash.subscription || null,
+    releases: exposedDash.releases || [],
+    balance: exposedDash.balance || 0,
+    lastPayout: exposedDash.lastPayout || 0,
+    pendingRoyalties: access.isApproved ? realFinance.pendingRoyalties : 0,
+    projectedRoyalties: 0,
+    totalNetRoyalties: access.isApproved ? realFinance.totalNetRoyalties : 0,
+    verifiedStreams: access.isApproved ? realFinance.verifiedStreams : 0,
+    averageRpm: access.isApproved ? realFinance.averageRpm : 0,
+    lastPayoutDate: access.isApproved ? realFinance.lastPayoutDate : null,
+    hasFinancialRecords: access.isApproved ? realFinance.hasFinancialRecords : false,
+    monthlyRoyalties: exposedDash.monthlyRoyalties || [],
+    dspBreakdown: exposedDash.dspBreakdown || [],
+    topTracks: exposedDash.topTracks || [],
+    transactions: exposedDash.transactions || [],
+    payouts: access.isApproved ? realFinance.payouts || [] : [],
     uploadEligibility,
-    financialSummary: access.isApproved ? realFinance : { dataUnavailable: false, clearedBalance: 0, lastPayout: 0, monthlyRoyalties: [], dspBreakdown: [], transactions: [] }
+    eligibility: uploadEligibility,
+    financialSummary: access.isApproved
+      ? realFinance
+      : {
+          dataUnavailable: false,
+          clearedBalance: 0,
+          pendingRoyalties: 0,
+          pendingRoyaltyHold: 0,
+          projectedRoyalties: 0,
+          totalNetRoyalties: 0,
+          verifiedStreams: 0,
+          averageRpm: 0,
+          lastPayout: 0,
+          lastPayoutDate: null,
+          monthlyRoyalties: [],
+          dspBreakdown: [],
+          topTracks: [],
+          transactions: [],
+          hasFinancialRecords: false
+        }
   });
 });
 
@@ -478,13 +519,68 @@ dashboardRoutes.get('/api/dashboard/releases/:id', async (c) => {
   return c.json({ success: true, release: rel });
 });
 
+function resolveValidatedReleaseType(rawType: unknown, tracks: ReleaseTrack[]): 'Single' | 'EP' | 'Album' {
+  if (rawType === 'Single' || rawType === 'EP' || rawType === 'Album') return rawType;
+  if (tracks.length > 6) return 'Album';
+  if (tracks.length > 1) return 'EP';
+  return 'Single';
+}
+
+function validatePlanReleaseConstraints(
+  userRole: string | undefined,
+  planId: string | undefined,
+  releaseType: 'Single' | 'EP' | 'Album',
+  tracks: ReleaseTrack[]
+): { error: string; code: string; upgradeRequired?: boolean } | null {
+  if (userRole === 'SUPER_ADMIN' || userRole === 'admin') return null;
+  if (!planId) return null;
+  const planRule = getPlanReleaseLimit(planId);
+  if (planRule.maxTracksPerRelease === 1 && (tracks.length !== 1 || releaseType !== 'Single')) {
+    return {
+      error:
+        'Your One-Time plan covers only 1 single song release (1 track maximum). Upgrade to a Monthly or Yearly plan for unlimited singles, EPs, and albums.',
+      code: 'ONE_TIME_SINGLE_TRACK_ONLY',
+      upgradeRequired: true
+    };
+  }
+  if (planRule.maxTracksPerRelease !== null && planRule.maxTracksPerRelease > 0 && tracks.length > planRule.maxTracksPerRelease) {
+    return {
+      error: `Your current plan allows up to ${planRule.maxTracksPerRelease} tracks per release. Upgrade to a Monthly or Yearly plan for unlimited releases.`,
+      code: 'PLAN_TRACK_LIMIT_EXCEEDED',
+      upgradeRequired: true
+    };
+  }
+  return null;
+}
+
+function markOneTimePlanUsedIfApplicable(
+  dashboard: Awaited<ReturnType<typeof dbGetDashboard>>,
+  userRole: string | undefined,
+  releaseId: string,
+  nowIso: string
+) {
+  if (userRole === 'SUPER_ADMIN' || userRole === 'admin') return;
+  if (!dashboard.subscription) return;
+  const rule = getPlanReleaseLimit(dashboard.subscription.planId);
+  if (rule.isOneTime) {
+    dashboard.subscription.oneTimeUsed = true;
+    dashboard.subscription.oneTimeUsedAt = nowIso;
+    dashboard.subscription.consumedReleaseId = releaseId;
+  }
+}
+
 dashboardRoutes.post('/api/dashboard/releases', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
   const sql = c.get('sql');
   const body = await parseJsonBody<Record<string, any>>(c);
-  const statusInput = body.saveAsDraft ? 'Draft' : body.status || 'Under Review';
+  const rawReqStatus = String(body.status || '').trim();
+  const forbiddenStatuses = ['Approved', 'Distributed', 'Delivered', 'Live', 'Rejected'];
+  if (rawReqStatus && forbiddenStatuses.includes(rawReqStatus) && user.role !== 'SUPER_ADMIN' && user.role !== 'admin') {
+    return c.json({ error: `Status "${rawReqStatus}" cannot be set directly by an artist.`, code: 'FORBIDDEN_STATUS' }, 403);
+  }
+  const statusInput = body.saveAsDraft || body.status === 'Draft' ? 'Draft' : 'Under Review';
   const isDraft = statusInput === 'Draft';
 
   const [dashboard, orders, submission] = await Promise.all([
@@ -493,30 +589,77 @@ dashboardRoutes.post('/api/dashboard/releases', requireApprovedArtist, async (c)
     dbGetArtistProfileSubmission(sql, user.id)
   ]);
 
-  // Idempotent submission deduplication
+  // Idempotent submission deduplication (clientSubmissionToken + rapid identical retry protection)
   if (body.clientSubmissionToken) {
     const existingDup = dashboard.releases.find((r) => r.clientSubmissionToken === body.clientSubmissionToken);
     if (existingDup) {
       return c.json({ success: true, release: existingDup, duplicatePrevented: true });
     }
   }
+  if (!isDraft && !body.clientSubmissionToken && body.title && body.artist) {
+    const normTitle = String(body.title).trim().toLowerCase();
+    const normArtist = String(body.artist).trim().toLowerCase();
+    const curOrderId = dashboard.subscription?.orderId;
+    const rapidDup = dashboard.releases.find((r) => {
+      if (r.status !== 'Under Review') return false;
+      if (curOrderId && r.subscriptionOrderId && r.subscriptionOrderId !== curOrderId) return false;
+      const ageMs = Date.now() - new Date(r.submittedAt || 0).getTime();
+      return (
+        ageMs >= 0 &&
+        ageMs < 30_000 &&
+        String(r.title || '').trim().toLowerCase() === normTitle &&
+        String(r.artist || '').trim().toLowerCase() === normArtist
+      );
+    });
+    if (rapidDup) {
+      return c.json({ success: true, release: rapidDup, duplicatePrevented: true });
+    }
+  }
+
+  const normalizedTracks: ReleaseTrack[] = (Array.isArray(body.tracks) ? body.tracks : []).map((t: ReleaseTrack, i: number) => ({
+    ...t,
+    trackNumber: t.trackNumber || i + 1,
+    isrc: t.isrc?.trim() || `INRDR${String(new Date().getFullYear()).slice(-2)}${String((Date.now() + i) % 100000).padStart(5, '0')}`
+  }));
+  const resolvedType = resolveValidatedReleaseType(body.type, normalizedTracks);
 
   if (!isDraft) {
     const hasPaidOrder = orders.some((o) => o.status === 'paid');
     const eligibility = evaluateReleaseUploadEligibility(user, dashboard, hasPaidOrder, submission);
     if (!eligibility.eligible) {
-      return c.json({ error: eligibility.reason || 'Active plan required to submit releases.', code: eligibility.code }, 403);
+      return c.json(
+        {
+          error: eligibility.reason || 'Active plan required to submit releases.',
+          code: eligibility.code,
+          upgradeRequired: eligibility.upgradeRequired,
+          eligibility
+        },
+        403
+      );
     }
-    if (!body.title || !body.artist || !body.primaryGenre) {
+    const cleanTitle = String(body.title || '').trim();
+    const cleanArtist = String(body.artist || '').trim();
+    const cleanGenre = String(body.primaryGenre || '').trim();
+    if (!cleanTitle || cleanTitle === 'Untitled Draft' || !cleanArtist || !cleanGenre) {
       return c.json({ error: 'Release title, primary artist, and primary genre are required.' }, 400);
     }
-    if (!Array.isArray(body.tracks) || body.tracks.length === 0) {
+    if (normalizedTracks.length === 0) {
       return c.json({ error: 'At least one track is required before submitting.' }, 400);
+    }
+    const planConstraintError = validatePlanReleaseConstraints(
+      user.role,
+      dashboard.subscription?.planId,
+      resolvedType,
+      normalizedTracks
+    );
+    if (planConstraintError) {
+      return c.json(planConstraintError, 400);
     }
   }
 
   const nowIso = new Date().toISOString();
   const relNum = dashboard.releases.length + 101;
+  const isPrivileged = user.role === 'SUPER_ADMIN' || user.role === 'admin';
   const newRelease: StoredRelease = {
     id: `rel-${Date.now().toString().slice(-6)}-${randomHex(2)}`,
     userId: user.id,
@@ -529,7 +672,7 @@ dashboardRoutes.post('/api/dashboard/releases', requireApprovedArtist, async (c)
     label: String(body.label || 'Naadferry Independent').trim(),
     upc: body.upc?.trim() || generateValidUpc(Date.now() + relNum),
     catalogNumber: body.catalogNumber || `RAD-${relNum}`,
-    type: body.type || (Array.isArray(body.tracks) && body.tracks.length > 6 ? 'Album' : Array.isArray(body.tracks) && body.tracks.length > 1 ? 'EP' : 'Single'),
+    type: resolvedType,
     status: isDraft ? 'Draft' : 'Under Review',
     language: body.language || 'Hindi',
     primaryGenre: body.primaryGenre || 'Pop',
@@ -544,11 +687,7 @@ dashboardRoutes.post('/api/dashboard/releases', requireApprovedArtist, async (c)
     pLine: body.pLine,
     cLine: body.cLine,
     artistDetails: body.artistDetails,
-    tracks: (Array.isArray(body.tracks) ? body.tracks : []).map((t: ReleaseTrack, i: number) => ({
-      ...t,
-      trackNumber: t.trackNumber || i + 1,
-      isrc: t.isrc?.trim() || `INRDR${String(new Date().getFullYear()).slice(-2)}${String((Date.now() + i) % 100000).padStart(5, '0')}`
-    })),
+    tracks: normalizedTracks,
     artworkUrl: body.artworkUrl,
     lyrics: body.lyrics,
     lyricsFileUrl: body.lyricsFileUrl,
@@ -560,10 +699,15 @@ dashboardRoutes.post('/api/dashboard/releases', requireApprovedArtist, async (c)
     rightsConfirmed: Boolean(body.rightsConfirmed),
     submittedAt: nowIso,
     updatedAt: nowIso,
-    clientSubmissionToken: body.clientSubmissionToken
+    clientSubmissionToken: body.clientSubmissionToken,
+    subscriptionOrderId: !isDraft && !isPrivileged ? dashboard.subscription?.orderId : undefined,
+    subscriptionPlanId: !isDraft && !isPrivileged ? dashboard.subscription?.planId : undefined
   };
 
   dashboard.releases.unshift(newRelease);
+  if (!isDraft) {
+    markOneTimePlanUsedIfApplicable(dashboard, user.role, newRelease.id, nowIso);
+  }
   await dbSaveDashboard(sql, user.id, dashboard);
 
   const matchedLabel = (dashboard.labels || []).find(
@@ -598,7 +742,13 @@ dashboardRoutes.post('/api/dashboard/releases', requireApprovedArtist, async (c)
     );
   }
 
-  return c.json({ success: true, release: newRelease });
+  const updatedEligibility = evaluateReleaseUploadEligibility(
+    user,
+    dashboard,
+    orders.some((o) => o.status === 'paid'),
+    submission
+  );
+  return c.json({ success: true, release: newRelease, eligibility: updatedEligibility });
 });
 
 dashboardRoutes.put('/api/dashboard/releases/:id', requireApprovedArtist, async (c) => {
@@ -606,8 +756,9 @@ dashboardRoutes.put('/api/dashboard/releases/:id', requireApprovedArtist, async 
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
   const sql = c.get('sql');
-  const [dashboard, submission] = await Promise.all([
+  const [dashboard, orders, submission] = await Promise.all([
     dbGetDashboard(sql, user),
+    dbListOrders(sql, user.id),
     dbGetArtistProfileSubmission(sql, user.id)
   ]);
   const idx = dashboard.releases.findIndex((r) => r.id === c.req.param('id'));
@@ -615,31 +766,166 @@ dashboardRoutes.put('/api/dashboard/releases/:id', requireApprovedArtist, async 
 
   const existing = dashboard.releases[idx];
   const body = await parseJsonBody<Record<string, any>>(c);
-  const wantsSubmit = body.saveAsDraft === false || body.status === 'Submitted' || body.status === 'Under Review';
+  const rawReqStatus = String(body.status || '').trim();
+  const forbiddenStatuses = ['Approved', 'Distributed', 'Delivered', 'Live', 'Rejected'];
+  if (rawReqStatus && forbiddenStatuses.includes(rawReqStatus) && user.role !== 'SUPER_ADMIN' && user.role !== 'admin') {
+    return c.json({ error: `Status "${rawReqStatus}" cannot be set directly by an artist.`, code: 'FORBIDDEN_STATUS' }, 403);
+  }
+  const wantsSubmit =
+    body.saveAsDraft === false ||
+    body.status === 'Submitted' ||
+    body.status === 'Under Review' ||
+    body.status === 'Pending Review';
 
-  if (wantsSubmit && existing.status === 'Draft') {
-    const orders = await dbListOrders(sql, user.id);
-    const eligibility = evaluateReleaseUploadEligibility(
-      user,
-      dashboard,
-      orders.some((o) => o.status === 'paid'),
-      submission
+  if (
+    wantsSubmit &&
+    existing.status === 'Under Review' &&
+    body.clientSubmissionToken &&
+    existing.clientSubmissionToken === body.clientSubmissionToken
+  ) {
+    return c.json({ success: true, release: existing, duplicatePrevented: true });
+  }
+
+  if (existing.status !== 'Draft' && existing.status !== 'Changes Requested' && existing.status !== 'Action Required') {
+    return c.json(
+      {
+        error: `Release "${existing.title}" is currently ${existing.status} and locked from artist edits.`,
+        code: 'RELEASE_LOCKED'
+      },
+      409
     );
-    if (!eligibility.eligible) {
-      return c.json({ error: eligibility.reason || 'Active plan required to submit releases.', code: eligibility.code }, 403);
+  }
+
+  const nextStatus: StoredRelease['status'] = wantsSubmit
+    ? 'Under Review'
+    : body.saveAsDraft === true && existing.status === 'Draft'
+      ? 'Draft'
+      : existing.status;
+  const nowIso = new Date().toISOString();
+  const hasPaidOrder = orders.some((o) => o.status === 'paid');
+  const isPrivileged = user.role === 'SUPER_ADMIN' || user.role === 'admin';
+
+  const nextTracks: ReleaseTrack[] = Array.isArray(body.tracks)
+    ? body.tracks.map((t: ReleaseTrack, i: number) => ({
+        ...t,
+        trackNumber: t.trackNumber || i + 1,
+        isrc: t.isrc?.trim() || `INRDR${String(new Date().getFullYear()).slice(-2)}${String((Date.now() + i) % 100000).padStart(5, '0')}`
+      }))
+    : existing.tracks || [];
+  const nextTitle = body.title !== undefined ? String(body.title).trim() : existing.title;
+  const nextArtist = body.artist !== undefined ? String(body.artist).trim() : existing.artist;
+  const nextPrimaryGenre = body.primaryGenre !== undefined ? String(body.primaryGenre).trim() : existing.primaryGenre;
+  const resolvedType = resolveValidatedReleaseType(body.type ?? existing.type, nextTracks);
+
+  if (nextStatus === 'Under Review') {
+    const eligibility = evaluateReleaseUploadEligibility(user, dashboard, hasPaidOrder, submission);
+    if (existing.status === 'Draft') {
+      if (!eligibility.eligible) {
+        return c.json(
+          {
+            error: eligibility.reason || 'Active plan required to submit releases.',
+            code: eligibility.code,
+            upgradeRequired: eligibility.upgradeRequired,
+            eligibility
+          },
+          403
+        );
+      }
+    } else if (!isPrivileged) {
+      // Resubmitting Changes Requested / Action Required still requires an approved, active subscription
+      const subOk = dashboard.subscription && dashboard.subscription.status === 'active';
+      const expMs = dashboard.subscription?.expiresAt ? new Date(dashboard.subscription.expiresAt).getTime() : 0;
+      if (!subOk || (expMs && expMs <= Date.now())) {
+        return c.json(
+          {
+            error: eligibility.reason || 'An active plan is required to resubmit this release.',
+            code: eligibility.code || 'PLAN_INACTIVE',
+            upgradeRequired: true,
+            eligibility
+          },
+          403
+        );
+      }
+    }
+
+    if (!nextTitle || nextTitle === 'Untitled Draft' || !nextArtist || !nextPrimaryGenre) {
+      return c.json({ error: 'Release title, primary artist, and primary genre are required.' }, 400);
+    }
+    if (nextTracks.length === 0) {
+      return c.json({ error: 'At least one track is required before submitting.' }, 400);
+    }
+
+    const activePlanForConstraint =
+      dashboard.subscription?.status === 'active'
+        ? dashboard.subscription.planId
+        : existing.subscriptionPlanId || dashboard.subscription?.planId;
+    const planConstraintError = validatePlanReleaseConstraints(
+      user.role,
+      activePlanForConstraint,
+      resolvedType,
+      nextTracks
+    );
+    if (planConstraintError) {
+      return c.json(planConstraintError, 400);
     }
   }
 
   const updated: StoredRelease = {
     ...existing,
-    ...body,
+    title: nextTitle || 'Untitled Draft',
+    version: body.version !== undefined ? body.version : existing.version,
+    aiContentDeclaration: body.aiContentDeclaration !== undefined ? body.aiContentDeclaration : existing.aiContentDeclaration,
+    artist: nextArtist || user.fullName,
+    featuredArtists: body.featuredArtists !== undefined ? body.featuredArtists : existing.featuredArtists,
+    isVariousArtists: body.isVariousArtists !== undefined ? Boolean(body.isVariousArtists) : existing.isVariousArtists,
+    label: body.label !== undefined ? String(body.label).trim() : existing.label,
+    upc: body.upc !== undefined ? String(body.upc).trim() || existing.upc : existing.upc,
+    catalogNumber: body.catalogNumber !== undefined ? body.catalogNumber : existing.catalogNumber,
+    type: resolvedType,
+    language: body.language !== undefined ? body.language : existing.language,
+    primaryGenre: nextPrimaryGenre || existing.primaryGenre,
+    secondaryGenre: body.secondaryGenre !== undefined ? body.secondaryGenre : existing.secondaryGenre,
+    releaseDate: body.releaseDate !== undefined ? body.releaseDate : existing.releaseDate,
+    originalReleaseDate: body.originalReleaseDate !== undefined ? body.originalReleaseDate : existing.originalReleaseDate,
+    digitalReleaseDate: body.digitalReleaseDate !== undefined ? body.digitalReleaseDate : existing.digitalReleaseDate,
+    preOrderDate: body.preOrderDate !== undefined ? body.preOrderDate : existing.preOrderDate,
+    timeZone: body.timeZone !== undefined ? body.timeZone : existing.timeZone,
+    distributionPlatforms: Array.isArray(body.distributionPlatforms) ? body.distributionPlatforms : existing.distributionPlatforms,
+    productionYear: body.productionYear !== undefined ? Number(body.productionYear) || existing.productionYear : existing.productionYear,
+    pLine: body.pLine !== undefined ? body.pLine : existing.pLine,
+    cLine: body.cLine !== undefined ? body.cLine : existing.cLine,
+    artistDetails: body.artistDetails !== undefined ? body.artistDetails : existing.artistDetails,
+    tracks: nextTracks,
+    artworkUrl: body.artworkUrl !== undefined ? body.artworkUrl : existing.artworkUrl,
+    lyrics: body.lyrics !== undefined ? body.lyrics : existing.lyrics,
+    lyricsFileUrl: body.lyricsFileUrl !== undefined ? body.lyricsFileUrl : existing.lyricsFileUrl,
+    rightsDeclarations: body.rightsDeclarations !== undefined ? body.rightsDeclarations : existing.rightsDeclarations,
+    copyrightOwner: body.copyrightOwner !== undefined ? body.copyrightOwner : existing.copyrightOwner,
+    copyrightYear: body.copyrightYear !== undefined ? Number(body.copyrightYear) || existing.copyrightYear : existing.copyrightYear,
+    recordingOwner: body.recordingOwner !== undefined ? body.recordingOwner : existing.recordingOwner,
+    territories: body.territories !== undefined ? body.territories : existing.territories,
+    rightsConfirmed: body.rightsConfirmed !== undefined ? Boolean(body.rightsConfirmed) : existing.rightsConfirmed,
+    clientSubmissionToken: body.clientSubmissionToken || existing.clientSubmissionToken,
     id: existing.id,
     userId: user.id,
-    status: wantsSubmit ? 'Under Review' : body.saveAsDraft ? 'Draft' : existing.status,
-    updatedAt: new Date().toISOString()
+    status: nextStatus,
+    adminChangesRequired: nextStatus === 'Under Review' ? undefined : existing.adminChangesRequired,
+    submittedAt: nextStatus === 'Under Review' && existing.status === 'Draft' ? nowIso : existing.submittedAt,
+    updatedAt: nowIso,
+    subscriptionOrderId:
+      nextStatus === 'Under Review' && existing.status === 'Draft' && !isPrivileged
+        ? dashboard.subscription?.orderId
+        : existing.subscriptionOrderId,
+    subscriptionPlanId:
+      nextStatus === 'Under Review' && existing.status === 'Draft' && !isPrivileged
+        ? dashboard.subscription?.planId
+        : existing.subscriptionPlanId
   };
 
   dashboard.releases[idx] = updated;
+  if (nextStatus === 'Under Review' && existing.status === 'Draft') {
+    markOneTimePlanUsedIfApplicable(dashboard, user.role, updated.id, nowIso);
+  }
   await dbSaveDashboard(sql, user.id, dashboard);
 
   const matchedLabelUpd = (dashboard.labels || []).find(
@@ -664,7 +950,13 @@ dashboardRoutes.put('/api/dashboard/releases/:id', requireApprovedArtist, async 
     );
   }
 
-  return c.json({ success: true, release: updated });
+  const updatedEligibility = evaluateReleaseUploadEligibility(
+    user,
+    dashboard,
+    hasPaidOrder,
+    submission
+  );
+  return c.json({ success: true, release: updated, eligibility: updatedEligibility });
 });
 
 dashboardRoutes.delete('/api/dashboard/releases/:id', requireApprovedArtist, async (c) => {
@@ -886,11 +1178,15 @@ dashboardRoutes.post('/api/dashboard/payout', requireApprovedArtist, async (c) =
   }
 
   const { amount, method, details } = await parseJsonBody<{ amount?: number; method?: string; details?: string }>(c);
-  const payoutAmount = Number(amount);
+  const payoutAmount = Math.round(Number(amount) * 100) / 100;
+  const cleanDetails = String(details || '').trim();
   if (!Number.isFinite(payoutAmount) || payoutAmount < 100) {
     return c.json({ error: 'Minimum payout threshold is ₹100.00.' }, 400);
   }
-  if (payoutAmount > summary.clearedBalance) {
+  if (!cleanDetails) {
+    return c.json({ error: 'Valid destination payout details (bank account/IFSC or UPI/PayPal) are required.' }, 400);
+  }
+  if (Math.round(payoutAmount * 100) > Math.round(summary.clearedBalance * 100)) {
     return c.json({ error: 'Requested payout exceeds cleared available balance.' }, 400);
   }
 
@@ -902,21 +1198,21 @@ dashboardRoutes.post('/api/dashboard/payout', requireApprovedArtist, async (c) =
     id: payoutId,
     userId: user.id,
     amountINR: payoutAmount,
-    method: String(method || 'Bank Transfer (IMPS)'),
-    details: String(details || '').trim(),
+    method: String(method || 'Bank Transfer (IMPS)').trim(),
+    details: cleanDetails,
     reference: refCode,
     status: 'Pending',
     createdAt: nowIso
   });
 
   await dbSaveLedgerEntry(sql, {
-    id: 'led_po_' + Date.now().toString().slice(-6),
+    id: `led_po_${payoutId}`,
     userId: user.id,
     entryType: 'PAYOUT_PENDING',
     amountINR: payoutAmount,
     status: 'PENDING',
     referenceId: refCode,
-    description: `Payout Request (${method || 'Bank Transfer'}) - ${details || 'Pending Settlement'}`,
+    description: `Payout Request (${method || 'Bank Transfer'}) - ${cleanDetails}`,
     source: 'artist_payout_request',
     createdBy: user.email,
     createdAt: nowIso
@@ -935,7 +1231,7 @@ dashboardRoutes.post('/api/dashboard/payout', requireApprovedArtist, async (c) =
       id: payoutId,
       type: 'Payout' as const,
       amount: payoutAmount,
-      description: `Payout Request (${method || 'Bank Transfer'}) - ${details || 'Pending Settlement'}`,
+      description: `Payout Request (${method || 'Bank Transfer'}) - ${cleanDetails}`,
       status: 'Processing' as const,
       reference: refCode,
       date: nowIso.split('T')[0]
@@ -1032,7 +1328,12 @@ dashboardRoutes.get('/api/dashboard/royalties/forecast', requireApprovedArtist, 
     plannedReleases,
     playlistTraction
   });
-  return c.json({ success: true, forecast });
+  return c.json({
+    success: true,
+    available: forecast.available,
+    reason: forecast.unavailableReason,
+    forecast
+  });
 });
 
 dashboardRoutes.get('/api/dashboard/royalties/forecast/export', requireApprovedArtist, async (c) => {
@@ -1040,6 +1341,9 @@ dashboardRoutes.get('/api/dashboard/royalties/forecast/export', requireApprovedA
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
   const realFinance = await computeRealFinancialSummary(c.get('sql'), user.id);
+  if (realFinance.dataUnavailable) {
+    return c.json({ error: 'Data Unavailable: Unable to query verified royalty statements.', dataUnavailable: true }, 503);
+  }
   const rawModel = c.req.query('model') || '';
   const modelType: ForecastModelType =
     rawModel === 'holt_winters' || rawModel === 'linear_regression' || rawModel === 'polynomial' ? rawModel : 'ensemble';
@@ -1047,6 +1351,15 @@ dashboardRoutes.get('/api/dashboard/royalties/forecast/export', requireApprovedA
   const scenario: ForecastScenario = rawScenario === 'conservative' || rawScenario === 'optimistic' ? rawScenario : 'baseline';
 
   const forecast = generateRoyaltyForecast(realFinance.monthlyRoyalties || [], { modelType, scenario, confidenceLevel: 95 });
+  if (!forecast.available) {
+    return c.json(
+      {
+        error: forecast.unavailableReason || 'Forecast Unavailable – Waiting for Verified Historical Data.',
+        available: false
+      },
+      409
+    );
+  }
   const headers = [
     'Month',
     'Cycle Label',

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from '../../context/RouterContext';
 import { useAuth } from '../../context/AuthContext';
 import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
-import { LabelItem, ArtistProfile, SupportTicket, SmartLink, SmartLinkStores, Release, OtherRequest, TransactionItem, MonthlyRoyalty } from '../../types';
+import { LabelItem, ArtistProfile, SupportTicket, SmartLink, SmartLinkStores, Release, OtherRequest, TransactionItem, MonthlyRoyalty, UploadEligibilityReport } from '../../types';
 import {
   PRICING_PLANS,
   INTERNATIONAL_PRICING_PLANS,
@@ -1278,7 +1278,7 @@ export const ReportsPage: React.FC = () => {
             <div className="text-xl font-bold text-white font-mono mt-1">
               ₹{summary.gross.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
-            <div className="text-[11px] text-slate-400 mt-1">100% Artist Keep Accounting</div>
+            <div className="text-[11px] text-slate-400 mt-1">Verified DSP Statement Totals</div>
           </div>
 
           <div className="p-4 rounded-2xl bg-[#090e1a] border border-slate-800">
@@ -1854,6 +1854,7 @@ export const SubscriptionPlanPage: React.FC = () => {
   const { token, user } = useAuth();
   const [activePlanId, setActivePlanId] = useState<string | null>(null);
   const [subscription, setSubscription] = useState<any>(null);
+  const [eligibility, setEligibility] = useState<UploadEligibilityReport | null>(null);
   const [promoSummary, setPromoSummary] = useState<any>(null);
   const [pricingContext, setPricingContext] = useState<any>(null);
   const [paymentHistory, setPaymentHistory] = useState<any[]>([]);
@@ -1875,8 +1876,10 @@ export const SubscriptionPlanPage: React.FC = () => {
           setDataUnavailable(true);
           return;
         }
-        setActivePlanId(dashRes.data.planId || null);
-        setSubscription(dashRes.data.subscription || null);
+        const dashPayload = dashRes.data.dashboard || dashRes.data;
+        setActivePlanId(dashPayload.planId || dashRes.data.planId || null);
+        setSubscription(dashPayload.subscription || dashRes.data.subscription || null);
+        setEligibility(dashRes.data.eligibility || dashRes.data.uploadEligibility || null);
         setPromoSummary(dashRes.data.promotionalProgram || null);
         if (ctxRes.ok && ctxRes.data.pricingContext) {
           setPricingContext({
@@ -1949,7 +1952,7 @@ export const SubscriptionPlanPage: React.FC = () => {
             '1-month complimentary access (First 10 Approved Artists)',
             'Up to 5 release submissions during complimentary window',
             'Zero automatic charges or recurring renewal',
-            '100% artist royalty retention on verified DSP statements'
+            'Verified DSP statement accounting with downloadable reports'
           ]
         : currentPlan?.features || [];
 
@@ -1957,6 +1960,26 @@ export const SubscriptionPlanPage: React.FC = () => {
   const isPlanExpired = subscription?.status === 'expired';
   const isPlanRevoked = subscription?.status === 'revoked';
   const isManualRenewal = Boolean(subscription?.manualRenewalRequired || subGateway === 'PAYPAL');
+  const releaseAllowanceLabel =
+    eligibility?.releaseLimitLabel ||
+    (!subscription
+      ? 'No Active Plan'
+      : subscription.billingFrequency === 'one-time'
+        ? subscription.oneTimeUsed
+          ? '1/1 Release Used'
+          : '1 Release Allowed'
+        : isPlanActive
+          ? isPromo
+            ? `${eligibility?.releasesUsedInCycle ?? 0}/5 Releases Used`
+            : 'Unlimited Releases'
+          : isPlanExpired
+            ? 'Plan Expired'
+            : 'Inactive');
+  const isOneTimeUsed = Boolean(
+    eligibility?.oneTimeUsed ||
+      subscription?.oneTimeUsed ||
+      releaseAllowanceLabel === '1/1 Release Used'
+  );
   const renewalLabel = isPromo
     ? 'No Auto-Renewal'
     : isPlanExpired
@@ -1965,7 +1988,11 @@ export const SubscriptionPlanPage: React.FC = () => {
         ? 'Manual Renewal Required'
         : subscription?.autoRenew
           ? 'Auto-Renew Enabled'
-          : 'Manual Renewal';
+          : currentPlan?.type === 'one-time'
+            ? isOneTimeUsed
+              ? 'One-Time Credit Used'
+              : 'One-Time Purchase'
+            : 'Manual Renewal';
 
   return (
     <DashboardLayout title="Subscription Plan">
@@ -2008,22 +2035,38 @@ export const SubscriptionPlanPage: React.FC = () => {
               <div className="flex flex-wrap items-center gap-3 text-xs">
                 <span
                   className={`font-semibold ${
-                    isPlanActive
+                    isPlanActive && !isOneTimeUsed
                       ? 'text-emerald-400'
-                      : isPlanExpired || isPlanRevoked
-                        ? 'text-rose-400'
-                        : 'text-slate-400'
+                      : isOneTimeUsed
+                        ? 'text-amber-300'
+                        : isPlanExpired || isPlanRevoked
+                          ? 'text-rose-400'
+                          : 'text-slate-400'
                   }`}
                 >
-                  {isPlanActive
-                    ? 'Active Entitlement'
-                    : isPlanExpired
-                      ? 'Expired'
-                      : isPlanRevoked
-                        ? 'Revoked by Admin'
-                        : subscription
-                          ? 'Pending Payment'
-                          : 'No Active Subscription'}
+                  {isOneTimeUsed
+                    ? '1/1 Release Used'
+                    : isPlanActive
+                      ? 'Active Entitlement'
+                      : isPlanExpired
+                        ? 'Expired'
+                        : isPlanRevoked
+                          ? 'Revoked by Admin'
+                          : subscription
+                            ? 'Pending Payment'
+                            : 'No Active Subscription'}
+                </span>
+                <span className="text-slate-600">·</span>
+                <span
+                  className={`font-mono font-semibold ${
+                    isOneTimeUsed
+                      ? 'text-amber-300'
+                      : releaseAllowanceLabel === 'Unlimited Releases'
+                        ? 'text-emerald-400'
+                        : 'text-cyan-300'
+                  }`}
+                >
+                  {releaseAllowanceLabel}
                 </span>
                 <span className="text-slate-600">·</span>
                 <span className="font-mono text-cyan-300">
@@ -2054,12 +2097,14 @@ export const SubscriptionPlanPage: React.FC = () => {
               </h2>
 
               <p className="text-xs text-slate-300 max-w-xl">
-                {isPromo
-                  ? 'Awarded automatically upon Super Admin approval of your Artist Profile. Zero payment charged and zero auto-renewal after 1 month.'
-                  : currentPlan?.description ||
-                    (promoSummary && promoSummary.slotsRemaining > 0
-                      ? `Complete and get your Artist Profile approved to qualify for 1 month free (${promoSummary.slotsRemaining}/10 slots left), or choose any distribution package below.`
-                      : 'Select any distribution plan below after your Artist Profile is approved.')}
+                {isOneTimeUsed
+                  ? 'Your One-Time plan has already been used for 1 single song release (1/1 Release Used). Choose any Monthly or Yearly plan below to unlock Unlimited Music Releases.'
+                  : isPromo
+                    ? 'Awarded automatically upon Super Admin approval of your Artist Profile. Zero payment charged and zero auto-renewal after 1 month.'
+                    : currentPlan?.description ||
+                      (promoSummary && promoSummary.slotsRemaining > 0
+                        ? `Complete and get your Artist Profile approved to qualify for 1 month free (${promoSummary.slotsRemaining}/10 slots left), or choose any distribution package below.`
+                        : 'Select any distribution plan below after your Artist Profile is approved.')}
               </p>
             </div>
 
@@ -2067,7 +2112,7 @@ export const SubscriptionPlanPage: React.FC = () => {
               <button
                 onClick={() =>
                   navigate(
-                    subscription?.planId && !isPromo && currentPlan?.type !== 'one-time'
+                    subscription?.planId && !isPromo && currentPlan?.type !== 'one-time' && !isOneTimeUsed
                       ? `/checkout?planId=${subscription.planId}`
                       : '/pricing'
                   )
@@ -2075,7 +2120,15 @@ export const SubscriptionPlanPage: React.FC = () => {
                 className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>{subscription ? (isPlanExpired ? 'Renew Plan' : 'Upgrade / Renew Plan') : 'Choose a Plan'}</span>
+                <span>
+                  {isOneTimeUsed
+                    ? 'Upgrade Plan (Unlock Unlimited)'
+                    : subscription
+                      ? isPlanExpired
+                        ? 'Renew Plan'
+                        : 'Upgrade / Renew Plan'
+                      : 'Choose a Plan'}
+                </span>
               </button>
 
               {currentPlan?.type !== 'one-time' && subscription?.autoRenew && !isPromo && !isManualRenewal && (
@@ -2112,6 +2165,21 @@ export const SubscriptionPlanPage: React.FC = () => {
                 </div>
 
                 <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80">
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">Release Allowance</span>
+                  <div
+                    className={`text-sm font-bold font-mono mt-2 ${
+                      isOneTimeUsed
+                        ? 'text-amber-300'
+                        : releaseAllowanceLabel === 'Unlimited Releases'
+                          ? 'text-emerald-400'
+                          : 'text-cyan-300'
+                    }`}
+                  >
+                    {releaseAllowanceLabel}
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80">
                   <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">Activated Date</span>
                   <div className="text-sm font-semibold font-mono text-slate-200 mt-2 tabular-nums">
                     {subscription.startedAt ? String(subscription.startedAt).split('T')[0] : '—'}
@@ -2125,20 +2193,11 @@ export const SubscriptionPlanPage: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80">
-                  <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">Days Remaining</span>
-                  <div className="text-xl font-bold font-mono mt-1 tabular-nums">
-                    <span className={isPlanExpired || isPlanRevoked ? 'text-rose-400' : 'text-emerald-400'}>
-                      {isPlanExpired || isPlanRevoked ? 0 : subscription.daysRemaining ?? 0}
-                    </span>
-                    <span className="text-xs text-slate-400 font-normal ml-1">days</span>
-                  </div>
-                </div>
-
                 <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80 col-span-2 md:col-span-1">
-                  <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">Reference</span>
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">Days / Reference</span>
                   <div className="text-xs font-mono text-cyan-300 mt-2 truncate font-semibold">
-                    {isPromo ? `PROMO-SLOT-${subscription.promoSlotNumber || '10'}` : subscription.paymentId || subscription.orderId || 'Unpaid'}
+                    {isPlanExpired || isPlanRevoked ? 0 : subscription.daysRemaining ?? 0}d ·{' '}
+                    {isPromo ? `PROMO-${subscription.promoSlotNumber || '10'}` : subscription.paymentId || subscription.orderId || 'Unpaid'}
                   </div>
                 </div>
               </div>
@@ -2219,16 +2278,20 @@ export const SubscriptionPlanPage: React.FC = () => {
                   </div>
 
                   <div className="mt-5 pt-3 border-t border-slate-800">
-                    {isCurrent ? (
+                    {isCurrent && isOneTimeUsed ? (
+                      <div className="py-2 text-center text-xs font-semibold text-amber-300 bg-amber-950/40 border border-amber-800/40 rounded-lg">
+                        1/1 Release Used — Upgrade Plan Below
+                      </div>
+                    ) : isCurrent ? (
                       <div className="py-2 text-center text-xs font-semibold text-emerald-400 bg-emerald-950/40 border border-emerald-800/40 rounded-lg">
-                        Currently Active
+                        Currently Active · {p.type === 'one-time' ? '1 Release Allowed' : 'Unlimited Releases'}
                       </div>
                     ) : (
                       <button
                         onClick={() => navigate(`/checkout?planId=${p.id}`)}
                         className="w-full py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors"
                       >
-                        {p.type === 'one-time' ? `Purchase for ${priceText}` : `Choose ${p.name}`}
+                        {p.type === 'one-time' ? `Purchase for ${priceText}` : `Upgrade to ${p.name}`}
                       </button>
                     )}
                   </div>
@@ -2466,7 +2529,7 @@ export const WalletTransactionsPage: React.FC = () => {
                           {formatCurrencyAmount(Number(tx.amount || 0), cur)}
                         </td>
                         <td className="py-3 font-mono text-[11px] text-slate-400">{cur}</td>
-                        <td className={`py-3 font-mono text-[11px] capitalize ${tx.status === 'paid' || tx.status === 'Completed' ? 'text-emerald-400' : tx.status === 'refunded' ? 'text-sky-400' : 'text-amber-300'}`}>
+                        <td className={`py-3 font-mono text-[11px] capitalize ${tx.status === 'paid' || tx.status === 'Completed' ? 'text-emerald-400' : tx.status === 'Rejected' ? 'text-rose-400' : tx.status === 'refunded' ? 'text-sky-400' : 'text-amber-300'}`}>
                           {tx.status}
                         </td>
                         <td className="py-3 font-mono text-[11px] text-slate-400">{tx.date}</td>
@@ -2757,23 +2820,6 @@ export const SmartLinksPage: React.FC = () => {
       }
       showToast(`Auto-filled metadata for "${rel.title}"`, 'info');
     }
-  };
-
-  // Helper to populate sample demo URLs across stores
-  const handleFillDemoUrls = () => {
-    const safeSlug = slug || 'new-master';
-    setStores({
-      spotify: `https://open.spotify.com/album/${safeSlug}-track`,
-      apple: `https://music.apple.com/in/album/${safeSlug}/1609823`,
-      youtube: `https://music.youtube.com/playlist?list=${safeSlug}`,
-      amazon: `https://music.amazon.in/albums/${safeSlug}`,
-      jiosaavn: `https://www.jiosaavn.com/album/${safeSlug}/saavn901`,
-      wynk: `https://wynk.in/music/album/${safeSlug}/wnk_4401`,
-      gaana: `https://gaana.com/album/${safeSlug}-special`,
-      tidal: `https://tidal.com/browse/album/${safeSlug}-master`,
-      instagram: `https://instagram.com/reels/audio/${safeSlug}`
-    });
-    showToast('Populated streaming store URLs with demo tracks', 'info');
   };
 
   // Preset cover artworks
@@ -3263,18 +3309,9 @@ export const SmartLinksPage: React.FC = () => {
                           </span>
                         </h3>
                         <p className="text-[11px] text-slate-500 mt-0.5">
-                          Paste the exact link for each store where your release is available.
+                          Paste the exact verified store URL where your release is live.
                         </p>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={handleFillDemoUrls}
-                        className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 hover:text-cyan-200 rounded-xl text-[11px] font-medium flex items-center gap-1.5 self-start sm:self-auto transition-colors"
-                      >
-                        <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-                        <span>Auto-Fill Demo DSP Links</span>
-                      </button>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

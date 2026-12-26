@@ -1240,7 +1240,7 @@ export async function dbSaveLedgerEntry(sql: SqlDriver, entry: any): Promise<voi
   await sql.query(
     `INSERT INTO financial_ledger_entries (id, user_id, entry_type, amount_inr, status, reference_id, statement_month, description, source, created_by, created_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-     ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, amount_inr = EXCLUDED.amount_inr, description = EXCLUDED.description, updated_at = NOW()`,
+     ON CONFLICT (id) DO UPDATE SET entry_type = EXCLUDED.entry_type, status = EXCLUDED.status, amount_inr = EXCLUDED.amount_inr, description = EXCLUDED.description, updated_at = NOW()`,
     [
       entry.id,
       entry.userId,
@@ -1280,7 +1280,7 @@ export async function dbSaveVerifiedRoyaltyStatement(sql: SqlDriver, stmt: any):
   await sql.query(
     `INSERT INTO verified_royalty_statements (id, user_id, month, month_label, status, gross_royalty, net_royalty, streams, dsp_breakdown, statement_ref, payout_date, verified_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12)
-     ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, gross_royalty = EXCLUDED.gross_royalty, net_royalty = EXCLUDED.net_royalty, streams = EXCLUDED.streams, dsp_breakdown = EXCLUDED.dsp_breakdown`,
+     ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, gross_royalty = EXCLUDED.gross_royalty, net_royalty = EXCLUDED.net_royalty, streams = EXCLUDED.streams, dsp_breakdown = EXCLUDED.dsp_breakdown, payout_date = COALESCE(EXCLUDED.payout_date, verified_royalty_statements.payout_date), verified_by = COALESCE(EXCLUDED.verified_by, verified_royalty_statements.verified_by)`,
     [
       stmt.id,
       stmt.userId,
@@ -1369,34 +1369,53 @@ export async function computeRealFinancialSummary(sql: SqlDriver, userId: string
 
     let clearedCredits = 0;
     let pendingRoyaltyHold = 0;
-    let settledPayouts = 0;
-    let pendingPayouts = 0;
+    let adjustmentDebits = 0;
+    let orphanSettledPayouts = 0;
+
+    const payoutRefs = new Set(payouts.map((p) => String(p.reference || '')).filter(Boolean));
 
     for (const e of entries) {
       const amt = Number(e.amountINR || 0);
       const t = String(e.entryType || '').toUpperCase();
       const s = String(e.status || '').toUpperCase();
+      if (t === 'ROYALTY_PROJECTED' || s === 'PROJECTED' || s === 'REJECTED' || s === 'FAILED') {
+        continue;
+      }
       if ((t === 'ROYALTY_CREDIT' || t === 'ROYALTY_CLEARED') && (s === 'CLEARED' || s === 'COMPLETED' || !s)) {
         clearedCredits += amt;
-      } else if ((t === 'ROYALTY_CREDIT' && s === 'PENDING') || t === 'ROYALTY_PENDING' || t === 'ROYALTY_PROJECTED') {
+      } else if ((t === 'ROYALTY_CREDIT' && s === 'PENDING') || t === 'ROYALTY_PENDING') {
         pendingRoyaltyHold += amt;
-      } else if ((t === 'ADJUSTMENT_CREDIT' || t === 'ADJUSTMENT') && (s === 'CLEARED' || !s)) {
+      } else if ((t === 'ADJUSTMENT_CREDIT' || t === 'ADJUSTMENT') && (s === 'CLEARED' || s === 'COMPLETED' || !s)) {
         if (amt >= 0) clearedCredits += amt;
-        else settledPayouts += Math.abs(amt);
-      } else if (t === 'ADJUSTMENT_DEBIT' && (s === 'CLEARED' || !s)) {
-        settledPayouts += Math.abs(amt);
+        else adjustmentDebits += Math.abs(amt);
+      } else if (t === 'ADJUSTMENT_DEBIT' && (s === 'CLEARED' || s === 'COMPLETED' || !s)) {
+        adjustmentDebits += Math.abs(amt);
       } else if (t === 'PAYOUT_SETTLED' || t === 'PAYOUT_SUCCESS') {
-        settledPayouts += Math.abs(amt);
-      } else if (t === 'PAYOUT_PENDING') {
-        pendingPayouts += Math.abs(amt);
+        if (!e.referenceId || !payoutRefs.has(String(e.referenceId))) {
+          orphanSettledPayouts += Math.abs(amt);
+        }
       }
     }
 
-    const clearedBalance = Math.max(0, Math.round((clearedCredits - settledPayouts - pendingPayouts) * 100) / 100);
-    const completedPayouts = payouts.filter((p) => p.status === 'Completed');
-    const lastPayout = completedPayouts.length > 0 ? Number(completedPayouts[0].amountINR || 0) : 0;
+    const completedPayouts = payouts
+      .filter((p) => p.status === 'Completed')
+      .sort((a, b) => new Date(b.processedAt || b.createdAt).getTime() - new Date(a.processedAt || a.createdAt).getTime());
+    const activePendingPayouts = payouts.filter((p) => p.status === 'Pending' || p.status === 'Processing');
 
-    const monthlyRoyalties = statements.map((s) => {
+    const completedPayoutTotal = completedPayouts.reduce((s, p) => s + Number(p.amountINR || 0), 0);
+    const settledPayouts = Math.round((completedPayoutTotal + adjustmentDebits + orphanSettledPayouts) * 100) / 100;
+    const pendingPayouts = Math.round(activePendingPayouts.reduce((s, p) => s + Number(p.amountINR || 0), 0) * 100) / 100;
+
+    const clearedBalance = Math.max(0, Math.round((clearedCredits - settledPayouts - pendingPayouts) * 100) / 100);
+    const lastPayout = completedPayouts.length > 0 ? Number(completedPayouts[0].amountINR || 0) : 0;
+    const lastPayoutDate = completedPayouts.length > 0 ? (completedPayouts[0].processedAt || completedPayouts[0].createdAt) : null;
+
+    const verifiedStatements = statements
+      .filter((s) => String(s.status || '') !== 'Projected')
+      .slice()
+      .sort((a, b) => String(a.month).localeCompare(String(b.month)));
+
+    const monthlyRoyalties = verifiedStatements.map((s) => {
       const dsp = s.dspBreakdown || {};
       return {
         month: s.month,
@@ -1404,20 +1423,31 @@ export async function computeRealFinancialSummary(sql: SqlDriver, userId: string
         grossRoyalty: Number(s.grossRoyalty || 0),
         netRoyalty: Number(s.netRoyalty || 0),
         streams: Number(s.streams || 0),
-        spotify: Number(dsp.spotify || 0),
-        appleMusic: Number(dsp.appleMusic || 0),
-        youtubeMusic: Number(dsp.youtubeMusic || 0),
-        jioSaavn: Number(dsp.jioSaavn || 0),
-        amazonMusic: Number(dsp.amazonMusic || 0),
-        otherDSPs: Number(dsp.otherDSPs || 0),
-        status: (s.status || 'Cleared') as 'Cleared' | 'In Clearance' | 'Processing',
+        spotify: Number(dsp.spotify || dsp.Spotify || 0),
+        appleMusic: Number(dsp.appleMusic || dsp['Apple Music'] || 0),
+        youtubeMusic: Number(dsp.youtubeMusic || dsp['YouTube Music'] || 0),
+        jioSaavn: Number(dsp.jioSaavn || dsp.JioSaavn || 0),
+        amazonMusic: Number(dsp.amazonMusic || dsp['Amazon Music'] || 0),
+        otherDSPs: Number(dsp.otherDSPs || dsp['Other DSPs'] || 0),
+        status: (s.status || 'In Clearance') as 'Cleared' | 'In Clearance' | 'Processing',
         statementId: s.statementId || s.id,
         payoutDate: s.payoutDate
       };
     });
 
-    const totalNet = monthlyRoyalties.reduce((s, r) => s + r.netRoyalty, 0);
-    const totalStreams = monthlyRoyalties.reduce((s, r) => s + r.streams, 0);
+    const clearedStatements = monthlyRoyalties.filter((r) => r.status === 'Cleared');
+    const pendingStatements = monthlyRoyalties.filter((r) => r.status !== 'Cleared');
+    const totalNetRoyalties = Math.round(clearedStatements.reduce((s, r) => s + r.netRoyalty, 0) * 100) / 100;
+    const pendingFromStatements = Math.round(pendingStatements.reduce((s, r) => s + r.netRoyalty, 0) * 100) / 100;
+    const pendingRoyalties = monthlyRoyalties.length > 0 ? pendingFromStatements : Math.round(pendingRoyaltyHold * 100) / 100;
+
+    const verifiedStreams = monthlyRoyalties.reduce((s, r) => s + r.streams, 0);
+    const totalVerifiedNet = monthlyRoyalties.reduce((s, r) => s + r.netRoyalty, 0);
+    const averageRpm =
+      verifiedStreams > 0
+        ? Math.round((((totalNetRoyalties > 0 ? totalNetRoyalties : totalVerifiedNet) / verifiedStreams) * 1000) * 100) / 100
+        : 0;
+
     const dspTotals = {
       Spotify: monthlyRoyalties.reduce((s, r) => s + r.spotify, 0),
       'Apple Music': monthlyRoyalties.reduce((s, r) => s + r.appleMusic, 0),
@@ -1426,6 +1456,7 @@ export async function computeRealFinancialSummary(sql: SqlDriver, userId: string
       'Amazon Music': monthlyRoyalties.reduce((s, r) => s + r.amazonMusic, 0),
       'Other DSPs': monthlyRoyalties.reduce((s, r) => s + r.otherDSPs, 0)
     };
+    const totalDspRev = Object.values(dspTotals).reduce((a, b) => a + b, 0);
     const colors: Record<string, string> = {
       Spotify: '#1DB954',
       'Apple Music': '#FA243C',
@@ -1435,14 +1466,14 @@ export async function computeRealFinancialSummary(sql: SqlDriver, userId: string
       'Other DSPs': '#8B5CF6'
     };
     const dspBreakdown =
-      totalNet > 0
+      totalDspRev > 0
         ? Object.entries(dspTotals)
             .filter(([, v]) => v > 0)
             .map(([name, royalties]) => ({
               name,
               royalties: Math.round(royalties * 100) / 100,
-              streams: Math.round((royalties / totalNet) * totalStreams),
-              percentage: Math.round((royalties / totalNet) * 1000) / 10,
+              streams: verifiedStreams > 0 ? Math.round((royalties / totalDspRev) * verifiedStreams) : 0,
+              percentage: Math.round((royalties / totalDspRev) * 1000) / 10,
               color: colors[name] || '#64748b'
             }))
         : [];
@@ -1453,13 +1484,18 @@ export async function computeRealFinancialSummary(sql: SqlDriver, userId: string
         type: 'Payout' as const,
         amount: Number(p.amountINR || 0),
         description: `Payout (${p.method}) - ${p.details || p.reference}`,
-        status: (p.status === 'Completed' ? 'Completed' : 'Processing') as 'Completed' | 'Processing',
+        status: (p.status === 'Completed' ? 'Completed' : p.status === 'Rejected' ? 'Rejected' : 'Processing') as
+          | 'Completed'
+          | 'Processing'
+          | 'Rejected',
         reference: p.reference,
         date: String(p.createdAt || '').split('T')[0]
       })),
       ...entries
         .filter((e) => {
           const t = String(e.entryType || '').toUpperCase();
+          const s = String(e.status || '').toUpperCase();
+          if (t === 'ROYALTY_PROJECTED' || s === 'PROJECTED' || s === 'REJECTED' || s === 'FAILED') return false;
           return t === 'ROYALTY_CREDIT' || t === 'ROYALTY_CLEARED' || t === 'ROYALTY_PENDING' || t.startsWith('ADJUSTMENT');
         })
         .map((e) => {
@@ -1471,7 +1507,9 @@ export async function computeRealFinancialSummary(sql: SqlDriver, userId: string
             type: (t === 'ADJUSTMENT_DEBIT' || amt < 0 ? 'Debit' : 'Credit') as 'Credit' | 'Debit',
             amount: Math.abs(amt),
             description: e.description,
-            status: (s === 'CLEARED' || s === 'COMPLETED' || t === 'ROYALTY_CLEARED' ? 'Completed' : 'Processing') as 'Completed' | 'Processing',
+            status: (s === 'CLEARED' || s === 'COMPLETED' || t === 'ROYALTY_CLEARED' ? 'Completed' : 'Processing') as
+              | 'Completed'
+              | 'Processing',
             reference: e.referenceId || e.statementMonth || e.id,
             date: String(e.createdAt || '').split('T')[0]
           };
@@ -1480,29 +1518,45 @@ export async function computeRealFinancialSummary(sql: SqlDriver, userId: string
 
     return {
       clearedBalance,
-      pendingRoyaltyHold: Math.round(pendingRoyaltyHold * 100) / 100,
-      pendingPayouts: Math.round(pendingPayouts * 100) / 100,
-      settledPayouts: Math.round(settledPayouts * 100) / 100,
+      pendingRoyalties,
+      pendingRoyaltyHold: pendingRoyalties,
+      projectedRoyalties: 0,
+      totalNetRoyalties,
+      verifiedStreams,
+      averageRpm,
+      pendingPayouts,
+      settledPayouts,
       lastPayout,
+      lastPayoutDate,
       monthlyRoyalties,
       dspBreakdown,
+      topTracks: [] as any[],
       payouts,
       ledgerEntries: entries,
       transactions,
+      hasFinancialRecords: entries.length > 0 || verifiedStatements.length > 0 || payouts.length > 0,
       dataUnavailable: false
     };
   } catch {
     return {
       clearedBalance: 0,
+      pendingRoyalties: 0,
       pendingRoyaltyHold: 0,
+      projectedRoyalties: 0,
+      totalNetRoyalties: 0,
+      verifiedStreams: 0,
+      averageRpm: 0,
       pendingPayouts: 0,
       settledPayouts: 0,
       lastPayout: 0,
+      lastPayoutDate: null as string | null,
       monthlyRoyalties: [],
       dspBreakdown: [],
+      topTracks: [],
       payouts: [],
       ledgerEntries: [],
       transactions: [],
+      hasFinancialRecords: false,
       dataUnavailable: true
     };
   }

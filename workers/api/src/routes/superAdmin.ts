@@ -3065,6 +3065,17 @@ superAdminRoutes.post('/api/super-admin/approvals/:id/execute', requireSuperAdmi
       } else if (actionType === 'RELEASE_REJECT') {
         rel.status = 'Rejected';
         rel.adminRejectReason = reason;
+        const sub = foundRow.data.subscription;
+        if (sub && sub.consumedReleaseId === rel.id) {
+          const otherActive = (foundRow.data.releases || []).some(
+            (r) => r.id !== rel.id && r.status !== 'Draft' && r.status !== 'Rejected' && (!r.subscriptionOrderId || r.subscriptionOrderId === sub.orderId)
+          );
+          if (!otherActive) {
+            sub.oneTimeUsed = false;
+            sub.oneTimeUsedAt = undefined;
+            sub.consumedReleaseId = undefined;
+          }
+        }
       } else {
         rel.status = 'Changes Requested';
         rel.adminChangesRequired = reason;
@@ -3169,7 +3180,10 @@ superAdminRoutes.post('/api/super-admin/approvals/:id/execute', requireSuperAdmi
           amount: 0,
           autoRenew: false,
           paymentStatus: 'Owner Approved Grant',
-          daysRemaining: days
+          daysRemaining: days,
+          oneTimeUsed: false,
+          oneTimeUsedAt: undefined,
+          consumedReleaseId: undefined
         };
         await dbUpsertUser(sql, target);
         await dbSaveDashboard(sql, target.id, dash);
@@ -3215,23 +3229,46 @@ superAdminRoutes.post('/api/super-admin/approvals/:id/execute', requireSuperAdmi
       const payouts = await dbGetPayoutRequests(sql);
       const payout = payouts.find((p) => p.id === targetId);
       if (!payout) throw new Error('Payout request not found.');
-      payout.status = actionType === 'PAYOUT_COMPLETE' ? 'Completed' : 'Rejected';
+      if (payout.status !== 'Pending' && payout.status !== 'Processing') {
+        throw new Error(`Payout already finalized as ${payout.status}.`);
+      }
+      const isComplete = actionType === 'PAYOUT_COMPLETE';
+      payout.status = isComplete ? 'Completed' : 'Rejected';
       payout.processedBy = admin.email;
       payout.processedAt = new Date().toISOString();
-      payout.notes = payload.reason || payout.notes;
+      if (payload.reason) payout.notes = String(payload.reason).trim();
       await dbSavePayoutRequest(sql, payout);
-      if (actionType === 'PAYOUT_COMPLETE') {
-        await dbSaveLedgerEntry(sql, {
-          id: `led_pout_${payout.id}`,
-          userId: payout.userId,
-          entryType: 'PAYOUT_SETTLED',
-          amountINR: payout.amountINR,
-          status: 'CLEARED',
-          referenceId: payout.reference,
-          description: `Settled payout ${payout.reference}`,
-          source: 'payout_settlement',
-          createdBy: admin.email
-        });
+
+      const userLedger = await dbGetLedgerEntries(sql, payout.userId);
+      const pendingEntry = userLedger.find(
+        (e) =>
+          e.id === `led_po_${payout.id}` ||
+          (e.referenceId === payout.reference && String(e.entryType || '').toUpperCase() === 'PAYOUT_PENDING')
+      );
+      await dbSaveLedgerEntry(sql, {
+        id: pendingEntry?.id || `led_po_${payout.id}`,
+        userId: payout.userId,
+        entryType: isComplete ? 'PAYOUT_SETTLED' : 'PAYOUT_REJECTED',
+        amountINR: payout.amountINR,
+        status: isComplete ? 'CLEARED' : 'REJECTED',
+        referenceId: payout.reference,
+        description: isComplete
+          ? `Settled payout ${payout.reference}`
+          : `Rejected payout ${payout.reference}${payout.notes ? ` - ${payout.notes}` : ''}`,
+        source: 'payout_settlement',
+        createdBy: admin.email
+      });
+
+      const artist = await dbGetUserById(sql, payout.userId);
+      if (artist) {
+        const updatedSummary = await computeRealFinancialSummary(sql, payout.userId);
+        if (!updatedSummary.dataUnavailable) {
+          const dash = await dbGetDashboard(sql, artist);
+          dash.balance = updatedSummary.clearedBalance;
+          dash.lastPayout = updatedSummary.lastPayout;
+          dash.transactions = updatedSummary.transactions;
+          await dbSaveDashboard(sql, artist.id, dash);
+        }
       }
       executionResult = { payoutId: payout.id, status: payout.status };
     } else if (actionType === 'SETTINGS_UPDATE') {
@@ -4153,11 +4190,10 @@ superAdminRoutes.post('/api/super-admin/promotions/:userId/revoke', requireSuper
 
 superAdminRoutes.get('/api/super-admin/financial-governance', requireSuperAdmin, async (c) => {
   const sql = c.get('sql');
-  const [users, statements, payouts, ledger] = await Promise.all([
+  const [users, statements, payouts] = await Promise.all([
     dbListUsers(sql),
     dbGetVerifiedRoyaltyStatements(sql),
-    dbGetPayoutRequests(sql),
-    dbGetLedgerEntries(sql)
+    dbGetPayoutRequests(sql)
   ]);
 
   const artistBalances = await Promise.all(
@@ -4165,17 +4201,17 @@ superAdminRoutes.get('/api/super-admin/financial-governance', requireSuperAdmin,
       .filter((u) => u.role !== 'SUPER_ADMIN' && !isTestOrDemoUser(u))
       .map(async (u) => {
         const fin = await computeRealFinancialSummary(sql, u.id);
-        const projected = ledger
-          .filter((e) => e.userId === u.id && String(e.entryType).toUpperCase() === 'ROYALTY_PROJECTED')
-          .reduce((s, e) => s + Number(e.amountINR || 0), 0);
         return {
           userId: u.id,
           displayName: (u.artistProfile as any)?.stageName || u.fullName,
           email: u.email,
           clearedBalance: fin.clearedBalance,
-          pendingRoyalties: fin.pendingRoyaltyHold,
-          projectedRoyalties: Math.round(projected * 100) / 100,
-          completedPayouts: fin.settledPayouts
+          pendingRoyalties: fin.pendingRoyalties,
+          projectedRoyalties: 0,
+          verifiedStreams: fin.verifiedStreams,
+          totalNetRoyalties: fin.totalNetRoyalties,
+          completedPayouts: fin.settledPayouts,
+          pendingPayouts: fin.pendingPayouts
         };
       })
   );
@@ -4184,9 +4220,95 @@ superAdminRoutes.get('/api/super-admin/financial-governance', requireSuperAdmin,
     artistBalances,
     pendingSettlements: payouts.filter((p) => p.status === 'Pending' || p.status === 'Processing'),
     successfulPayouts: payouts.filter((p) => p.status === 'Completed'),
-    verifiedStatements: statements
+    rejectedPayouts: payouts.filter((p) => p.status === 'Rejected'),
+    verifiedStatements: statements.filter((s) => String(s.status || '') !== 'Projected')
   });
 });
+
+function sanitizeDspBreakdownInput(
+  raw: Record<string, any> | undefined,
+  netRoyalty: number
+): { ok: true; value: Record<string, number> } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object') return { ok: true, value: {} };
+  const keyMap: Array<[string, string[]]> = [
+    ['spotify', ['spotify', 'Spotify']],
+    ['appleMusic', ['appleMusic', 'Apple Music']],
+    ['youtubeMusic', ['youtubeMusic', 'YouTube Music']],
+    ['jioSaavn', ['jioSaavn', 'JioSaavn']],
+    ['amazonMusic', ['amazonMusic', 'Amazon Music']],
+    ['otherDSPs', ['otherDSPs', 'Other DSPs']]
+  ];
+  const out: Record<string, number> = {};
+  let sum = 0;
+  for (const [canon, aliases] of keyMap) {
+    let matched: any = undefined;
+    for (const alias of aliases) {
+      if (raw[alias] !== undefined && raw[alias] !== '') {
+        matched = raw[alias];
+        break;
+      }
+    }
+    if (matched === undefined) continue;
+    const val = Number(matched);
+    if (!Number.isFinite(val) || val < 0) {
+      return { ok: false, error: `Invalid negative or non-numeric amount for DSP "${canon}".` };
+    }
+    if (val > 0) {
+      out[canon] = Math.round(val * 100) / 100;
+      sum += out[canon];
+    }
+  }
+  if (sum > netRoyalty + 0.01) {
+    return { ok: false, error: `Sum of DSP splits (${sum.toFixed(2)}) exceeds netRoyalty (${netRoyalty.toFixed(2)}).` };
+  }
+  return { ok: true, value: out };
+}
+
+function parseStatementCsvLine(line: string): string[] {
+  const cells: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function parseCsvTextToObjects(csvText: string): Record<string, any>[] {
+  const lines = csvText
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  if (lines.length < 2) return [];
+  const headers = parseStatementCsvLine(lines[0]).map((h) => h.replace(/^\uFEFF/, '').trim());
+  const rows: Record<string, any>[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const vals = parseStatementCsvLine(lines[i]);
+    if (vals.every((v) => v === '')) continue;
+    const obj: Record<string, any> = {};
+    headers.forEach((h, idx) => {
+      if (h) obj[h] = vals[idx] ?? '';
+    });
+    rows.push(obj);
+  }
+  return rows;
+}
 
 superAdminRoutes.post('/api/super-admin/financial-governance/statements', requireSuperAdmin, async (c) => {
   const admin = (await getAuthenticatedUser(c))!;
@@ -4195,54 +4317,384 @@ superAdminRoutes.post('/api/super-admin/financial-governance/statements', requir
     userId?: string;
     month?: string;
     monthLabel?: string;
-    status?: 'Cleared' | 'In Clearance' | 'Processing' | 'Projected';
+    status?: string;
     grossRoyalty?: number;
     netRoyalty?: number;
     streams?: number;
     dspBreakdown?: Record<string, number>;
+    statementRef?: string;
+    payoutDate?: string;
   }>(c);
   if (!body.userId || !body.month || body.netRoyalty === undefined) {
     return c.json({ error: 'userId, month, and netRoyalty are required.' }, 400);
   }
-  const artist = await dbGetUserById(sql, body.userId);
+  if (!/^\d{4}-\d{2}$/.test(String(body.month).trim())) {
+    return c.json({ error: 'Reporting month must follow YYYY-MM format.' }, 400);
+  }
+  if (body.status === 'Projected') {
+    return c.json({ error: 'Projected or simulated royalty statements are not permitted in live accounting.' }, 400);
+  }
+  const allowedStatuses = ['Cleared', 'In Clearance', 'Processing', 'Pending Verification'];
+  const status = body.status ? String(body.status).trim() : 'In Clearance';
+  if (!allowedStatuses.includes(status)) {
+    return c.json({ error: `Invalid statement status. Allowed: ${allowedStatuses.join(', ')}.` }, 400);
+  }
+
+  const netRoyalty = Math.round(Number(body.netRoyalty) * 100) / 100;
+  const grossRoyalty = body.grossRoyalty !== undefined ? Math.round(Number(body.grossRoyalty) * 100) / 100 : netRoyalty;
+  const streams = body.streams !== undefined ? Number(body.streams) : 0;
+  if (!Number.isFinite(netRoyalty) || netRoyalty <= 0) {
+    return c.json({ error: 'netRoyalty must be a positive finite amount.' }, 400);
+  }
+  if (!Number.isFinite(grossRoyalty) || grossRoyalty < netRoyalty) {
+    return c.json({ error: 'grossRoyalty must be a finite number greater than or equal to netRoyalty.' }, 400);
+  }
+  if (!Number.isFinite(streams) || streams < 0 || !Number.isInteger(streams)) {
+    return c.json({ error: 'streams must be a non-negative integer.' }, 400);
+  }
+  const payoutDate = body.payoutDate ? String(body.payoutDate).trim() : '';
+  if (payoutDate && !/^\d{4}-\d{2}-\d{2}$/.test(payoutDate)) {
+    return c.json({ error: 'payoutDate must follow YYYY-MM-DD format when provided.' }, 400);
+  }
+
+  const dspCheck = sanitizeDspBreakdownInput(body.dspBreakdown, netRoyalty);
+  if (!dspCheck.ok) {
+    return c.json({ error: dspCheck.error }, 400);
+  }
+
+  const artist = (await dbGetUserById(sql, body.userId)) || (await dbGetUserByEmail(sql, String(body.userId).toLowerCase()));
   if (!artist) return c.json({ error: 'Artist user not found.' }, 404);
 
-  const statementId = `STMT-${body.month}-${randomHex(3).toUpperCase()}`;
-  const status = body.status || 'Cleared';
-  const netRoyalty = Number(body.netRoyalty || 0);
-  const grossRoyalty = Number(body.grossRoyalty || netRoyalty);
-  const streams = Number(body.streams || 0);
+  const month = String(body.month).trim();
+  const statementId = String(body.statementRef || `STMT-${month}-${randomHex(3).toUpperCase()}`).trim();
 
   await dbSaveVerifiedRoyaltyStatement(sql, {
     id: statementId,
     userId: artist.id,
-    month: body.month,
-    monthLabel: body.monthLabel || body.month,
+    month,
+    monthLabel: String(body.monthLabel || month).trim(),
     status,
     grossRoyalty,
     netRoyalty,
     streams,
-    dspBreakdown: body.dspBreakdown || {},
+    dspBreakdown: dspCheck.value,
     statementRef: statementId,
+    payoutDate: payoutDate || undefined,
     verifiedBy: admin.email
   });
 
-  if (netRoyalty > 0) {
-    await dbSaveLedgerEntry(sql, {
-      id: `led_stmt_${statementId}`,
-      userId: artist.id,
-      entryType: status === 'Projected' ? 'ROYALTY_PROJECTED' : 'ROYALTY_CREDIT',
-      amountINR: netRoyalty,
-      status: status === 'Cleared' ? 'CLEARED' : 'PENDING',
-      referenceId: statementId,
-      statementMonth: body.month,
-      description: `DSP Royalty Statement (${body.monthLabel || body.month})`,
-      source: 'dsp_statement',
-      createdBy: admin.email
+  await dbSaveLedgerEntry(sql, {
+    id: `led_stmt_${statementId}`,
+    userId: artist.id,
+    entryType: status === 'Cleared' ? 'ROYALTY_CLEARED' : 'ROYALTY_PENDING',
+    amountINR: netRoyalty,
+    status: status === 'Cleared' ? 'CLEARED' : 'PENDING',
+    referenceId: statementId,
+    statementMonth: month,
+    description: `DSP Royalty Statement (${String(body.monthLabel || month).trim()} · ${status})`,
+    source: 'dsp_statement',
+    createdBy: admin.email
+  });
+
+  const updatedSummary = await computeRealFinancialSummary(sql, artist.id);
+  if (!updatedSummary.dataUnavailable) {
+    const dash = await dbGetDashboard(sql, artist);
+    dash.balance = updatedSummary.clearedBalance;
+    dash.lastPayout = updatedSummary.lastPayout;
+    dash.monthlyRoyalties = updatedSummary.monthlyRoyalties;
+    dash.dspBreakdown = updatedSummary.dspBreakdown;
+    dash.transactions = updatedSummary.transactions;
+    await dbSaveDashboard(sql, artist.id, dash);
+  }
+
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now() + '_' + randomHex(2),
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: 'VERIFIED_ROYALTY_STATEMENT_RECORDED',
+    entityType: 'RoyaltyStatement',
+    entityId: statementId,
+    details: `Recorded ${status} statement ${statementId} for ${artist.email} (₹${netRoyalty.toFixed(2)}, ${streams} streams)`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({ success: true, statementId, status, financialSummary: updatedSummary });
+});
+
+superAdminRoutes.post('/api/super-admin/financial-governance/statements/import', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const body = await parseJsonBody<{ csvText?: string; rows?: Array<Record<string, any>> }>(c);
+
+  const rawRows =
+    Array.isArray(body.rows) && body.rows.length > 0
+      ? body.rows
+      : typeof body.csvText === 'string' && body.csvText.trim()
+        ? parseCsvTextToObjects(body.csvText)
+        : [];
+
+  if (rawRows.length === 0) {
+    return c.json({ error: 'Provide either non-empty rows array or csvText with a header row and data rows.' }, 400);
+  }
+  if (rawRows.length > 200) {
+    return c.json({ error: 'Maximum 200 statement rows allowed per import batch.' }, 400);
+  }
+
+  const users = await dbListUsers(sql);
+  const errors: string[] = [];
+  const validated: Array<{
+    statementId: string;
+    artist: StoredUser;
+    month: string;
+    monthLabel: string;
+    status: 'In Clearance' | 'Processing' | 'Pending Verification';
+    grossRoyalty: number;
+    netRoyalty: number;
+    streams: number;
+    dspBreakdown: Record<string, number>;
+    payoutDate?: string;
+  }> = [];
+
+  for (let i = 0; i < rawRows.length; i++) {
+    const r = rawRows[i] || {};
+    const rowNum = i + 1;
+    const rawUserKey = String(r.userId || r.userid || r.artistId || r.email || r.artistEmail || r.userEmail || '').trim();
+    const artist = users.find(
+      (u) =>
+        u.role !== 'SUPER_ADMIN' &&
+        (u.id === rawUserKey || u.email.toLowerCase() === rawUserKey.toLowerCase())
+    );
+    if (!artist) {
+      errors.push(`Row ${rowNum}: Artist account "${rawUserKey || '(missing)'}" not found.`);
+      continue;
+    }
+
+    const month = String(r.month || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(month)) {
+      errors.push(`Row ${rowNum}: Invalid month "${month}". Expected YYYY-MM.`);
+      continue;
+    }
+
+    const rawStatus = String(r.status || '').trim();
+    if (rawStatus === 'Projected') {
+      errors.push(`Row ${rowNum}: Projected status is prohibited in verified statement imports.`);
+      continue;
+    }
+    const status: 'In Clearance' | 'Processing' | 'Pending Verification' =
+      rawStatus === 'Processing' || rawStatus === 'Pending Verification' ? rawStatus : 'In Clearance';
+
+    const netRoyalty = Math.round(Number(r.netRoyalty ?? r.net ?? 0) * 100) / 100;
+    const rawGross = r.grossRoyalty ?? r.gross;
+    const grossRoyalty =
+      rawGross !== undefined && rawGross !== '' ? Math.round(Number(rawGross) * 100) / 100 : netRoyalty;
+    const streams = r.streams !== undefined && r.streams !== '' ? Number(r.streams) : 0;
+
+    if (!Number.isFinite(netRoyalty) || netRoyalty <= 0) {
+      errors.push(`Row ${rowNum}: netRoyalty must be a positive number.`);
+      continue;
+    }
+    if (!Number.isFinite(grossRoyalty) || grossRoyalty < netRoyalty) {
+      errors.push(`Row ${rowNum}: grossRoyalty must be >= netRoyalty.`);
+      continue;
+    }
+    if (!Number.isFinite(streams) || streams < 0 || !Number.isInteger(streams)) {
+      errors.push(`Row ${rowNum}: streams must be a non-negative integer.`);
+      continue;
+    }
+
+    const payoutDate = String(r.payoutDate || '').trim();
+    if (payoutDate && !/^\d{4}-\d{2}-\d{2}$/.test(payoutDate)) {
+      errors.push(`Row ${rowNum}: payoutDate "${payoutDate}" must be YYYY-MM-DD.`);
+      continue;
+    }
+
+    const dspSource =
+      r.dspBreakdown && typeof r.dspBreakdown === 'object'
+        ? r.dspBreakdown
+        : {
+            spotify: r.spotify,
+            appleMusic: r.appleMusic,
+            youtubeMusic: r.youtubeMusic,
+            jioSaavn: r.jioSaavn,
+            amazonMusic: r.amazonMusic,
+            otherDSPs: r.otherDSPs
+          };
+    const dspCheck = sanitizeDspBreakdownInput(dspSource, netRoyalty);
+    if (!dspCheck.ok) {
+      errors.push(`Row ${rowNum}: ${dspCheck.error}`);
+      continue;
+    }
+
+    const statementId = String(r.statementRef || r.statementId || r.reference || `STMT-${month}-${randomHex(3).toUpperCase()}`).trim();
+    validated.push({
+      statementId,
+      artist,
+      month,
+      monthLabel: String(r.monthLabel || r.cycle || month).trim(),
+      status,
+      grossRoyalty,
+      netRoyalty,
+      streams,
+      dspBreakdown: dspCheck.value,
+      payoutDate: payoutDate || undefined
     });
   }
 
-  return c.json({ success: true, statementId });
+  if (errors.length > 0) {
+    return c.json({ error: errors[0], validationErrors: errors }, 400);
+  }
+
+  const touchedArtists = new Map<string, StoredUser>();
+  for (const item of validated) {
+    await dbSaveVerifiedRoyaltyStatement(sql, {
+      id: item.statementId,
+      userId: item.artist.id,
+      month: item.month,
+      monthLabel: item.monthLabel,
+      status: item.status,
+      grossRoyalty: item.grossRoyalty,
+      netRoyalty: item.netRoyalty,
+      streams: item.streams,
+      dspBreakdown: item.dspBreakdown,
+      statementRef: item.statementId,
+      payoutDate: item.payoutDate,
+      verifiedBy: admin.email
+    });
+
+    await dbSaveLedgerEntry(sql, {
+      id: `led_stmt_${item.statementId}`,
+      userId: item.artist.id,
+      entryType: 'ROYALTY_PENDING',
+      amountINR: item.netRoyalty,
+      status: 'PENDING',
+      referenceId: item.statementId,
+      statementMonth: item.month,
+      description: `Imported DSP Statement (${item.monthLabel} · ${item.status} - Awaiting Verification)`,
+      source: 'dsp_statement_import',
+      createdBy: admin.email
+    });
+
+    touchedArtists.set(item.artist.id, item.artist);
+  }
+
+  for (const artist of touchedArtists.values()) {
+    const updatedSummary = await computeRealFinancialSummary(sql, artist.id);
+    if (!updatedSummary.dataUnavailable) {
+      const dash = await dbGetDashboard(sql, artist);
+      dash.balance = updatedSummary.clearedBalance;
+      dash.lastPayout = updatedSummary.lastPayout;
+      dash.monthlyRoyalties = updatedSummary.monthlyRoyalties;
+      dash.dspBreakdown = updatedSummary.dspBreakdown;
+      dash.transactions = updatedSummary.transactions;
+      await dbSaveDashboard(sql, artist.id, dash);
+    }
+  }
+
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now() + '_' + randomHex(2),
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: 'DSP_STATEMENTS_BULK_IMPORTED',
+    entityType: 'RoyaltyStatement',
+    entityId: validated.map((v) => v.statementId).slice(0, 5).join(','),
+    details: `Imported ${validated.length} DSP statement(s) as In Clearance (awaiting verification).`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({
+    success: true,
+    importedCount: validated.length,
+    status: 'In Clearance',
+    statementIds: validated.map((v) => v.statementId)
+  });
+});
+
+superAdminRoutes.post('/api/super-admin/financial-governance/statements/:statementId/clear', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const stmtParam = c.req.param('statementId');
+  const body = await parseJsonBody<{ payoutDate?: string; notes?: string }>(c);
+  const payoutDate = body.payoutDate ? String(body.payoutDate).trim() : '';
+  if (payoutDate && !/^\d{4}-\d{2}-\d{2}$/.test(payoutDate)) {
+    return c.json({ error: 'payoutDate must follow YYYY-MM-DD format.' }, 400);
+  }
+
+  const statements = await dbGetVerifiedRoyaltyStatements(sql);
+  const stmt = statements.find((s) => s.id === stmtParam || s.statementId === stmtParam);
+  if (!stmt) {
+    return c.json({ error: 'Royalty statement not found.' }, 404);
+  }
+  if (stmt.status === 'Projected') {
+    return c.json({ error: 'Projected statements cannot be verified or cleared.' }, 400);
+  }
+  if (stmt.status === 'Cleared') {
+    return c.json({ error: 'Statement is already verified and cleared.' }, 400);
+  }
+
+  await dbSaveVerifiedRoyaltyStatement(sql, {
+    id: stmt.id,
+    userId: stmt.userId,
+    month: stmt.month,
+    monthLabel: stmt.monthLabel,
+    status: 'Cleared',
+    grossRoyalty: stmt.grossRoyalty,
+    netRoyalty: stmt.netRoyalty,
+    streams: stmt.streams,
+    dspBreakdown: stmt.dspBreakdown || {},
+    statementRef: stmt.statementId || stmt.id,
+    payoutDate: payoutDate || stmt.payoutDate || undefined,
+    verifiedBy: admin.email
+  });
+
+  const userLedger = await dbGetLedgerEntries(sql, stmt.userId);
+  const existingEntry = userLedger.find(
+    (e) =>
+      e.id === `led_stmt_${stmt.id}` ||
+      e.referenceId === stmt.id ||
+      (stmt.statementId && e.referenceId === stmt.statementId)
+  );
+  await dbSaveLedgerEntry(sql, {
+    id: existingEntry?.id || `led_stmt_${stmt.id}`,
+    userId: stmt.userId,
+    entryType: 'ROYALTY_CLEARED',
+    amountINR: stmt.netRoyalty,
+    status: 'CLEARED',
+    referenceId: stmt.statementId || stmt.id,
+    statementMonth: stmt.month,
+    description: `Verified & Cleared DSP Statement (${stmt.monthLabel || stmt.month})${body.notes ? ` - ${body.notes.trim()}` : ''}`,
+    source: 'dsp_statement_clearance',
+    createdBy: admin.email
+  });
+
+  const updatedSummary = await computeRealFinancialSummary(sql, stmt.userId);
+  const artist = await dbGetUserById(sql, stmt.userId);
+  if (artist && !updatedSummary.dataUnavailable) {
+    const dash = await dbGetDashboard(sql, artist);
+    dash.balance = updatedSummary.clearedBalance;
+    dash.lastPayout = updatedSummary.lastPayout;
+    dash.monthlyRoyalties = updatedSummary.monthlyRoyalties;
+    dash.dspBreakdown = updatedSummary.dspBreakdown;
+    dash.transactions = updatedSummary.transactions;
+    await dbSaveDashboard(sql, artist.id, dash);
+  }
+
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now() + '_' + randomHex(2),
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: 'DSP_STATEMENT_CLEARED',
+    entityType: 'RoyaltyStatement',
+    entityId: stmt.id,
+    details: `Verified and cleared statement ${stmt.statementId || stmt.id} (₹${Number(stmt.netRoyalty || 0).toFixed(2)}) for user ${stmt.userId}`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({
+    success: true,
+    statementId: stmt.id,
+    status: 'Cleared',
+    financialSummary: updatedSummary
+  });
 });
 
 superAdminRoutes.post('/api/super-admin/financial-governance/payouts/:payoutId/process', requireSuperAdmin, async (c) => {
@@ -4251,33 +4703,64 @@ superAdminRoutes.post('/api/super-admin/financial-governance/payouts/:payoutId/p
   const payouts = await dbGetPayoutRequests(sql);
   const payout = payouts.find((p) => p.id === c.req.param('payoutId'));
   if (!payout) return c.json({ error: 'Payout request not found.' }, 404);
+  if (payout.status !== 'Pending' && payout.status !== 'Processing') {
+    return c.json({ error: `Payout already finalized as ${payout.status}.` }, 400);
+  }
 
   const { action, notes } = await parseJsonBody<{ action?: 'complete' | 'reject'; notes?: string }>(c);
   if (!action || !['complete', 'reject'].includes(action)) {
     return c.json({ error: 'Action must be complete or reject.' }, 400);
   }
 
-  payout.status = action === 'complete' ? 'Completed' : 'Rejected';
+  const isComplete = action === 'complete';
+  payout.status = isComplete ? 'Completed' : 'Rejected';
   payout.processedBy = admin.email;
   payout.processedAt = new Date().toISOString();
   if (notes?.trim()) payout.notes = notes.trim();
   await dbSavePayoutRequest(sql, payout);
 
-  if (action === 'complete') {
-    await dbSaveLedgerEntry(sql, {
-      id: `led_pout_${payout.id}`,
-      userId: payout.userId,
-      entryType: 'PAYOUT_SETTLED',
-      amountINR: payout.amountINR,
-      status: 'CLEARED',
-      referenceId: payout.reference,
-      description: `Payout settled (${payout.method}) - ${payout.reference}`,
-      source: 'payout_settlement',
-      createdBy: admin.email
-    });
+  const userLedger = await dbGetLedgerEntries(sql, payout.userId);
+  const pendingEntry = userLedger.find(
+    (e) =>
+      e.id === `led_po_${payout.id}` ||
+      (e.referenceId === payout.reference && String(e.entryType || '').toUpperCase() === 'PAYOUT_PENDING')
+  );
+  await dbSaveLedgerEntry(sql, {
+    id: pendingEntry?.id || `led_po_${payout.id}`,
+    userId: payout.userId,
+    entryType: isComplete ? 'PAYOUT_SETTLED' : 'PAYOUT_REJECTED',
+    amountINR: payout.amountINR,
+    status: isComplete ? 'CLEARED' : 'REJECTED',
+    referenceId: payout.reference,
+    description: isComplete
+      ? `Payout settled (${payout.method}) - ${payout.reference}`
+      : `Payout rejected (${payout.method}) - ${payout.reference}${payout.notes ? ` - ${payout.notes}` : ''}`,
+    source: 'payout_settlement',
+    createdBy: admin.email
+  });
+
+  const updatedSummary = await computeRealFinancialSummary(sql, payout.userId);
+  const artist = await dbGetUserById(sql, payout.userId);
+  if (artist && !updatedSummary.dataUnavailable) {
+    const dash = await dbGetDashboard(sql, artist);
+    dash.balance = updatedSummary.clearedBalance;
+    dash.lastPayout = updatedSummary.lastPayout;
+    dash.transactions = updatedSummary.transactions;
+    await dbSaveDashboard(sql, artist.id, dash);
   }
 
-  return c.json({ success: true, payout });
+  await dbSaveAuditLog(sql, {
+    id: 'aud_' + Date.now() + '_' + randomHex(2),
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: isComplete ? 'PAYOUT_COMPLETED' : 'PAYOUT_REJECTED',
+    entityType: 'Payout',
+    entityId: payout.id,
+    details: `${payout.status} payout ${payout.reference} of ₹${Number(payout.amountINR || 0).toFixed(2)} for user ${payout.userId}`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({ success: true, payout, financialSummary: updatedSummary });
 });
 
 superAdminRoutes.get('/api/super-admin/infrastructure', requireSuperAdmin, async (c) => {

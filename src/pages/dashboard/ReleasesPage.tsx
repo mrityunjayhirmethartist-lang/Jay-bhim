@@ -313,8 +313,9 @@ export const ReleasesPage: React.FC = () => {
         return;
       }
       if (res.ok) {
-        setReleases(d.releases || []);
-        setEligibility(d.eligibility || null);
+        const dash = d.dashboard || d;
+        setReleases(Array.isArray(dash.releases) ? dash.releases : Array.isArray(d.releases) ? d.releases : []);
+        setEligibility(d.eligibility || d.uploadEligibility || null);
       }
     } catch {
       setDataUnavailable(true);
@@ -546,6 +547,57 @@ export const ReleasesPage: React.FC = () => {
   }, [checklistItems]);
 
   const allChecklistReady = checklistItems.every(c => c.ok);
+
+  const isProfileApproved = useMemo(() => {
+    if (!eligibility) return true;
+    const rawProfileStatus = String(eligibility.profileStatus || '');
+    return (
+      rawProfileStatus === 'Approved' ||
+      rawProfileStatus === 'Fully Approved' ||
+      rawProfileStatus === 'APPROVED' ||
+      eligibility.accessState === 'APPROVED'
+    );
+  }, [eligibility]);
+
+  const maxTracksAllowed = eligibility?.maxTracksPerRelease ?? null;
+  const isSingleSongOnlyPlan = Boolean(
+    maxTracksAllowed === 1 ||
+      (Array.isArray(eligibility?.allowedReleaseTypes) &&
+        eligibility.allowedReleaseTypes.length === 1 &&
+        eligibility.allowedReleaseTypes[0] === 'Single')
+  );
+  const isOneTimeUsed = Boolean(
+    eligibility?.oneTimeUsed ||
+      eligibility?.code === 'RELEASE_LIMIT_REACHED' ||
+      eligibility?.releaseLimitLabel === '1/1 Release Used'
+  );
+  const needsPlanUpgrade = Boolean(isOneTimeUsed || eligibility?.upgradeRequired);
+  const eligibilityMessage = eligibility?.blockingMessage || eligibility?.reason || '';
+  const allowanceBadgeLabel =
+    eligibility?.releaseLimitLabel ||
+    (eligibility?.isUnlimited
+      ? 'Unlimited Releases'
+      : eligibility?.isOneTimePlan
+        ? isOneTimeUsed
+          ? '1/1 Release Used'
+          : '1 Release Allowed'
+        : eligibility?.releasesLimit === null
+          ? 'Unlimited Releases'
+          : eligibility?.releasesLimit === 1
+            ? (eligibility?.releasesUsedInCycle ?? 0) >= 1
+              ? '1/1 Release Used'
+              : '1 Release Allowed'
+            : typeof eligibility?.releasesLimit === 'number'
+              ? `${eligibility.releasesUsedInCycle ?? 0}/${eligibility.releasesLimit} Releases Used`
+              : eligibility?.planActive
+                ? 'Active Plan'
+                : 'No Active Plan');
+
+  useEffect(() => {
+    if (isSingleSongOnlyPlan && releaseType !== 'Single') {
+      setReleaseType('Single');
+    }
+  }, [isSingleSongOnlyPlan, releaseType]);
 
   // Sync primary artist convenience helper when moving Step 1 -> Step 2 / Step 3
   const syncArtistToDependentSteps = () => {
@@ -1041,6 +1093,9 @@ export const ReleasesPage: React.FC = () => {
         fetchReleasesAndEligibility();
       } else {
         setSubmitError(data.error || 'Submission failed. Please verify all required fields.');
+        if (data.code === 'RELEASE_LIMIT_REACHED' || data.code === 'ONE_TIME_SINGLE_TRACK_ONLY') {
+          fetchReleasesAndEligibility();
+        }
       }
     } catch {
       setSubmitError('Network error while submitting release. Please retry.');
@@ -1189,18 +1244,29 @@ export const ReleasesPage: React.FC = () => {
               <div className="flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <div>
-                  <div className="font-semibold text-amber-200">Account Eligibility Notice</div>
-                  <p className="text-amber-200/80 mt-0.5">{eligibility.blockingMessage}</p>
+                  <div className="font-semibold text-amber-200 flex flex-wrap items-center gap-2">
+                    <span>{isOneTimeUsed ? 'One-Time Release Limit Reached (1/1 Release Used)' : 'Account Eligibility Notice'}</span>
+                    {eligibility.planName && (
+                      <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-[10px] font-semibold text-amber-200">
+                        {eligibility.planName} · {allowanceBadgeLabel}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-amber-200/80 mt-0.5">{eligibilityMessage}</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() =>
-                  navigate(eligibility.profileStatus !== 'Approved' ? '/dashboard/profile' : '/dashboard/subscription')
+                  navigate(!isProfileApproved ? '/dashboard/profile' : '/dashboard/subscription')
                 }
                 className="px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold rounded-xl shrink-0"
               >
-                {eligibility.profileStatus !== 'Approved' ? 'Complete Profile' : 'Activate Plan'}
+                {!isProfileApproved
+                  ? 'Complete Profile'
+                  : needsPlanUpgrade
+                    ? 'Upgrade Plan'
+                    : 'Activate Plan'}
               </button>
             </div>
           )}
@@ -1261,9 +1327,21 @@ export const ReleasesPage: React.FC = () => {
           </div>
 
           {submitError && (
-            <div className="p-4 rounded-2xl bg-rose-950/60 border border-rose-700/60 text-rose-200 text-xs flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              <span>{submitError}</span>
+            <div className="p-4 rounded-2xl bg-rose-950/60 border border-rose-700/60 text-rose-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <span>{submitError}</span>
+              </div>
+              {(needsPlanUpgrade ||
+                /one-time|limit|upgrade|subscription|plan/i.test(submitError)) && (
+                <button
+                  type="button"
+                  onClick={() => navigate('/dashboard/subscription')}
+                  className="px-3.5 py-2 bg-lime-500 hover:bg-lime-400 text-slate-950 font-bold rounded-xl shrink-0"
+                >
+                  Upgrade Plan
+                </button>
+              )}
             </div>
           )}
 
@@ -1346,21 +1424,46 @@ export const ReleasesPage: React.FC = () => {
                   <div>
                     <label className="block text-slate-300 font-medium mb-1.5">Format *</label>
                     <div className="grid grid-cols-3 gap-2">
-                      {(['Single', 'EP', 'Album'] as const).map(fmt => (
-                        <button
-                          key={fmt}
-                          type="button"
-                          onClick={() => setReleaseType(fmt)}
-                          className={`h-10 rounded-xl border font-semibold transition-colors ${
-                            releaseType === fmt
-                              ? 'bg-lime-500/15 border-lime-500 text-lime-300'
-                              : 'bg-[#070b14] border-slate-800 text-slate-400 hover:text-white'
-                          }`}
-                        >
-                          {fmt}
-                        </button>
-                      ))}
+                      {(['Single', 'EP', 'Album'] as const).map(fmt => {
+                        const fmtBlocked = isSingleSongOnlyPlan && fmt !== 'Single';
+                        return (
+                          <button
+                            key={fmt}
+                            type="button"
+                            disabled={fmtBlocked}
+                            onClick={() => {
+                              if (!fmtBlocked) setReleaseType(fmt);
+                            }}
+                            title={
+                              fmtBlocked
+                                ? 'Your One-Time Plan allows 1 single song only. Upgrade to unlock EPs & Albums.'
+                                : undefined
+                            }
+                            className={`h-10 rounded-xl border font-semibold transition-colors ${
+                              releaseType === fmt
+                                ? 'bg-lime-500/15 border-lime-500 text-lime-300'
+                                : fmtBlocked
+                                  ? 'bg-[#050811] border-slate-800/60 text-slate-600 cursor-not-allowed'
+                                  : 'bg-[#070b14] border-slate-800 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {fmt}
+                          </button>
+                        );
+                      })}
                     </div>
+                    {isSingleSongOnlyPlan && (
+                      <p className="text-[11px] text-amber-300/90 mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <span>One-Time Plan covers 1 single song release only.</span>
+                        <button
+                          type="button"
+                          onClick={() => navigate('/dashboard/subscription')}
+                          className="text-lime-400 hover:text-lime-300 font-semibold underline"
+                        >
+                          Upgrade for Unlimited EPs & Albums
+                        </button>
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -1770,20 +1873,47 @@ export const ReleasesPage: React.FC = () => {
                 <div>
                   <h2 className="text-lg font-bold text-white font-display">Step 3 — Audio Masters & Tracklist</h2>
                   <p className="text-xs text-slate-400 mt-1">
-                    Upload lossless WAV / FLAC or 320kbps MP3 audio masters per track and complete per-track credits.
+                    {isSingleSongOnlyPlan
+                      ? 'Your One-Time Plan supports 1 single track (1 song) per release.'
+                      : 'Upload lossless WAV / FLAC or 320kbps MP3 audio masters per track and complete per-track credits.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setTracks(prev => [...prev, createEmptyTrack(prev.length + 1, primaryArtistsInput, language)])
-                  }
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-white shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5 text-lime-400" />
-                  <span>Add Track</span>
-                </button>
+                {maxTracksAllowed !== null && tracks.length >= maxTracksAllowed ? (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/dashboard/subscription')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-xs font-semibold text-amber-300 shrink-0"
+                  >
+                    <span>{maxTracksAllowed === 1 ? '1 Track Max · Upgrade for Multi-Track' : `${maxTracksAllowed} Tracks Max · Upgrade`}</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTracks(prev => [...prev, createEmptyTrack(prev.length + 1, primaryArtistsInput, language)])
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-white shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-lime-400" />
+                    <span>Add Track</span>
+                  </button>
+                )}
               </div>
+
+              {maxTracksAllowed !== null && tracks.length > maxTracksAllowed && (
+                <div className="p-3.5 rounded-xl bg-rose-950/40 border border-rose-700/60 text-xs text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span>
+                    Your current plan allows a maximum of {maxTracksAllowed} track{maxTracksAllowed === 1 ? '' : 's'} per release. Remove extra tracks or upgrade for unlimited tracks.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setTracks(prev => prev.slice(0, maxTracksAllowed).map((t, n) => ({ ...t, trackNumber: n + 1 })))}
+                    className="px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-white font-semibold shrink-0"
+                  >
+                    Keep First {maxTracksAllowed === 1 ? 'Track' : `${maxTracksAllowed} Tracks`}
+                  </button>
+                </div>
+              )}
 
               <div className="space-y-5">
                 {tracks.map((track, idx) => (
@@ -2754,17 +2884,77 @@ export const ReleasesPage: React.FC = () => {
             </p>
           </div>
 
-          <button
-            onClick={() => {
-              resetWizardState();
-              navigate('/dashboard/releases/new');
-            }}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-lime-500 hover:bg-lime-400 text-slate-950 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shadow-lg shadow-lime-500/10"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Submit New Release</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {needsPlanUpgrade ? (
+              <button
+                onClick={() => navigate('/dashboard/subscription')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shadow-lg shadow-amber-500/10"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Upgrade Plan</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => {
+                  resetWizardState();
+                  navigate('/dashboard/releases/new');
+                }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 bg-lime-500 hover:bg-lime-400 text-slate-950 rounded-xl text-xs font-bold transition-colors whitespace-nowrap shadow-lg shadow-lime-500/10"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Submit New Release</span>
+              </button>
+            )}
+          </div>
         </div>
+
+        {/* Plan & Release Allowance Status Bar */}
+        {eligibility && (
+          <div
+            className={`p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
+              isOneTimeUsed
+                ? 'bg-amber-950/25 border-amber-700/50'
+                : eligibility.eligible
+                  ? 'bg-[#090e1a] border-slate-800'
+                  : 'bg-amber-950/20 border-amber-800/40'
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-slate-400">Current Plan:</span>
+              <span className="font-bold text-white">{eligibility.planName || 'No Active Plan'}</span>
+              <span
+                className={`px-2.5 py-0.5 rounded-lg text-[11px] font-bold ${
+                  isOneTimeUsed
+                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                    : eligibility.isUnlimited || allowanceBadgeLabel === 'Unlimited Releases'
+                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                      : eligibility.planActive
+                        ? 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
+                        : 'bg-slate-800 text-slate-300 border border-slate-700'
+                }`}
+              >
+                {allowanceBadgeLabel}
+              </span>
+              {isSingleSongOnlyPlan && !isOneTimeUsed && eligibility.planActive && (
+                <span className="text-slate-400">· Single song (1 track max)</span>
+              )}
+              {isOneTimeUsed && (
+                <span className="text-amber-200/90">
+                  · Your One-Time release has been used. Purchase a monthly or annual plan for unlimited releases.
+                </span>
+              )}
+            </div>
+            {(needsPlanUpgrade || !eligibility.planActive) && (
+              <button
+                type="button"
+                onClick={() => navigate('/dashboard/subscription')}
+                className="px-3.5 py-1.5 rounded-xl bg-lime-500 hover:bg-lime-400 text-slate-950 font-bold shrink-0"
+              >
+                {needsPlanUpgrade ? 'Upgrade Plan' : 'View Plans'}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Search & Status Filters */}
         <div className="p-4 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-3">

@@ -166,24 +166,69 @@ export function isValidOptionalUrl(raw?: string): boolean {
   }
 }
 
-export function getPlanSubmissionQuota(planId: string): { limit: number | null; windowDays: number | null } {
+export function getPlanSubmissionQuota(planId: string): {
+  limit: number | null;
+  windowDays: number | null;
+  isOneTime: boolean;
+  isUnlimited: boolean;
+  maxTracksPerRelease: number | null;
+  allowedReleaseTypes: Array<'Single' | 'EP' | 'Album'>;
+} {
   switch (planId) {
     case 'single-track':
-      return { limit: 1, windowDays: null };
+    case 'intl-one-time':
+      return {
+        limit: 1,
+        windowDays: null,
+        isOneTime: true,
+        isUnlimited: false,
+        maxTracksPerRelease: 1,
+        allowedReleaseTypes: ['Single']
+      };
     case 'ep-album':
-      return { limit: 1, windowDays: null };
-    case 'starter-monthly':
-    case 'starter-annual':
-      return { limit: 1, windowDays: 30 };
-    case 'growth-monthly':
-    case 'growth-annual':
+      return {
+        limit: 1,
+        windowDays: null,
+        isOneTime: true,
+        isUnlimited: false,
+        maxTracksPerRelease: 15,
+        allowedReleaseTypes: ['Single', 'EP', 'Album']
+      };
     case 'promo-first-10-monthly':
-      return { limit: 5, windowDays: 30 };
+      return {
+        limit: 5,
+        windowDays: 30,
+        isOneTime: false,
+        isUnlimited: false,
+        maxTracksPerRelease: null,
+        allowedReleaseTypes: ['Single', 'EP', 'Album']
+      };
+    case 'starter-monthly':
+    case 'growth-monthly':
     case 'unlimited-monthly':
+    case 'starter-annual':
+    case 'growth-annual':
     case 'unlimited-annual':
-      return { limit: null, windowDays: 30 };
+    case 'intl-basic-monthly':
+    case 'intl-premium-monthly':
+    case 'intl-premium-yearly':
+      return {
+        limit: null,
+        windowDays: null,
+        isOneTime: false,
+        isUnlimited: true,
+        maxTracksPerRelease: null,
+        allowedReleaseTypes: ['Single', 'EP', 'Album']
+      };
     default:
-      return { limit: 0, windowDays: null };
+      return {
+        limit: 0,
+        windowDays: null,
+        isOneTime: false,
+        isUnlimited: false,
+        maxTracksPerRelease: 0,
+        allowedReleaseTypes: []
+      };
   }
 }
 
@@ -212,6 +257,13 @@ export interface UploadEligibilityReport {
   promoSlotNumber?: number;
   daysRemaining: number;
   expiresAt?: string;
+  isOneTimePlan?: boolean;
+  oneTimeUsed?: boolean;
+  isUnlimited?: boolean;
+  maxTracksPerRelease?: number | null;
+  allowedReleaseTypes?: Array<'Single' | 'EP' | 'Album'>;
+  releaseLimitLabel?: string;
+  upgradeRequired?: boolean;
   quota: {
     limit: number | null;
     used: number;
@@ -266,7 +318,11 @@ export function evaluateReleaseUploadEligibility(
 
   const activePlanId = sub?.planId || dashboard?.planId || null;
   const planDef = activePlanId ? PLAN_CATALOG[activePlanId] : null;
-  const quotaSpec = activePlanId ? getPlanSubmissionQuota(activePlanId) : { limit: 0, windowDays: null };
+  const quotaSpec = isPrivileged
+    ? { limit: null, windowDays: null, isOneTime: false, isUnlimited: true, maxTracksPerRelease: null, allowedReleaseTypes: ['Single', 'EP', 'Album'] as Array<'Single' | 'EP' | 'Album'> }
+    : activePlanId
+      ? getPlanSubmissionQuota(activePlanId)
+      : { limit: 0, windowDays: null, isOneTime: false, isUnlimited: false, maxTracksPerRelease: 0, allowedReleaseTypes: [] as Array<'Single' | 'EP' | 'Album'> };
 
   const releases = Array.isArray(dashboard?.releases) ? dashboard.releases : [];
   const subStartedMs = sub?.startedAt ? new Date(sub.startedAt).getTime() : 0;
@@ -274,17 +330,43 @@ export function evaluateReleaseUploadEligibility(
     ? Math.max(subStartedMs, Date.now() - quotaSpec.windowDays * 86400000)
     : subStartedMs;
 
-  const submittedInWindow = releases.filter((r: any) => {
-    if (r.status === 'Draft') return false;
+  const activeInOrder = releases.filter((r: any) => {
+    if (r.status === 'Draft' || r.status === 'Rejected') return false;
+    if (r.subscriptionOrderId && sub?.orderId) {
+      return r.subscriptionOrderId === sub.orderId;
+    }
     const t = r.submittedAt ? new Date(r.submittedAt).getTime() : 0;
     return t >= windowCutoffMs;
-  }).length;
+  });
+
+  const usedFromReleases = activeInOrder.length;
+  const oneTimeMarkedUsed =
+    quotaSpec.isOneTime &&
+    Boolean(sub?.oneTimeUsed) &&
+    (!sub?.consumedReleaseId || activeInOrder.some((r: any) => r.id === sub.consumedReleaseId));
+  const submittedInWindow = quotaSpec.isOneTime
+    ? Math.max(usedFromReleases, oneTimeMarkedUsed ? 1 : 0)
+    : usedFromReleases;
 
   const withinPlanQuota =
     isPrivileged ||
     !subscriptionActive ||
     quotaSpec.limit === null ||
     submittedInWindow < quotaSpec.limit;
+
+  const releaseLimitLabel = isPrivileged
+    ? 'Unlimited Releases'
+    : !subscriptionActive
+      ? subStatus === 'expired'
+        ? 'Plan Expired'
+        : 'No Active Plan'
+      : quotaSpec.isOneTime
+        ? submittedInWindow >= 1
+          ? '1/1 Release Used'
+          : '1 Release Allowed'
+        : quotaSpec.limit === null
+          ? 'Unlimited Releases'
+          : `${submittedInWindow}/${quotaSpec.limit} Releases Used`;
 
   let blockingCode: UploadEligibilityReport['blockingCode'] = null;
   let blockingMessage: string | null = null;
@@ -322,7 +404,9 @@ export function evaluateReleaseUploadEligibility(
     }
   } else if (!withinPlanQuota) {
     blockingCode = 'PLAN_LIMIT_REACHED';
-    blockingMessage = `You have used ${submittedInWindow}/${quotaSpec.limit} release submissions in your current plan cycle. Upgrade your plan for additional slots.`;
+    blockingMessage = quotaSpec.isOneTime
+      ? `Your One-Time plan (${sub?.planName || planDef?.name || 'Single Track'}) has been used for 1 release (1/1 Release Used). Upgrade to a Monthly or Yearly plan for unlimited music releases.`
+      : `You have used ${submittedInWindow}/${quotaSpec.limit} release submissions in your current plan cycle. Upgrade your plan for additional slots.`;
   }
 
   const eligible =
@@ -348,6 +432,13 @@ export function evaluateReleaseUploadEligibility(
     promoSlotNumber: sub?.promoSlotNumber,
     daysRemaining,
     expiresAt: sub?.expiresAt || sub?.renewsAt,
+    isOneTimePlan: quotaSpec.isOneTime,
+    oneTimeUsed: quotaSpec.isOneTime && submittedInWindow >= 1,
+    isUnlimited: quotaSpec.isUnlimited,
+    maxTracksPerRelease: quotaSpec.maxTracksPerRelease,
+    allowedReleaseTypes: quotaSpec.allowedReleaseTypes,
+    releaseLimitLabel,
+    upgradeRequired: !isPrivileged && ((quotaSpec.isOneTime && submittedInWindow >= 1) || !subscriptionActive),
     quota: {
       limit: quotaSpec.limit,
       used: submittedInWindow,
@@ -371,7 +462,10 @@ export interface RealFinancialSummary {
   pendingRoyalties: number;
   projectedRoyalties: number;
   totalNetRoyalties: number;
+  verifiedStreams: number;
+  averageRpm: number;
   lastPayout: number;
+  lastPayoutDate: string | null;
   totalSuccessfulPayouts: number;
   totalPendingPayouts: number;
   hasFinancialRecords: boolean;
@@ -401,37 +495,53 @@ export async function computeRealFinancialSummary(userId: string): Promise<RealF
     ]);
 
     const clearedLedgerCredits = ledgerEntries
-      .filter(e => (e.entryType === 'ROYALTY_CLEARED' || e.entryType === 'ADJUSTMENT') && e.status === 'CLEARED')
+      .filter(e => {
+        const t = String(e.entryType || '').toUpperCase();
+        const s = String(e.status || '').toUpperCase();
+        return (t === 'ROYALTY_CLEARED' || t === 'ROYALTY_CREDIT' || t === 'ADJUSTMENT' || t === 'ADJUSTMENT_CREDIT') &&
+          (s === 'CLEARED' || s === 'COMPLETED');
+      })
       .reduce((acc, e) => acc + Number(e.amountINR || 0), 0);
 
-    const completedPayouts = payouts.filter(p => p.status === 'Completed');
+    const adjustmentDebits = ledgerEntries
+      .filter(e => {
+        const t = String(e.entryType || '').toUpperCase();
+        const s = String(e.status || '').toUpperCase();
+        return (t === 'ADJUSTMENT_DEBIT' || (t === 'ADJUSTMENT' && Number(e.amountINR || 0) < 0)) &&
+          (s === 'CLEARED' || s === 'COMPLETED');
+      })
+      .reduce((acc, e) => acc + Math.abs(Number(e.amountINR || 0)), 0);
+
+    const completedPayouts = payouts
+      .filter(p => p.status === 'Completed')
+      .sort((a, b) => new Date(b.processedAt || b.createdAt).getTime() - new Date(a.processedAt || a.createdAt).getTime());
     const pendingPayouts = payouts.filter(p => p.status === 'Pending' || p.status === 'Processing');
 
-    const totalSuccessfulPayouts = completedPayouts.reduce((acc, p) => acc + Number(p.amountINR || 0), 0);
+    const totalSuccessfulPayouts = completedPayouts.reduce((acc, p) => acc + Number(p.amountINR || 0), 0) + adjustmentDebits;
     const totalPendingPayouts = pendingPayouts.reduce((acc, p) => acc + Number(p.amountINR || 0), 0);
 
     // Real cleared available balance: verified cleared credits minus successful payouts and pending payout holds
     const clearedBalance = Math.max(0, Math.round((clearedLedgerCredits - totalSuccessfulPayouts - totalPendingPayouts) * 100) / 100);
 
-    const pendingRoyalties = statements
-      .filter(s => s.status === 'In Clearance' || s.status === 'Processing')
+    const verifiedStatements = statements.filter(s => String(s.status || '') !== 'Projected');
+    const pendingRoyalties = verifiedStatements
+      .filter(s => s.status !== 'Cleared')
       .reduce((acc, s) => acc + Number(s.netRoyalty || 0), 0);
 
-    const projectedRoyalties = statements
-      .filter(s => s.status === 'Projected')
-      .reduce((acc, s) => acc + Number(s.netRoyalty || 0), 0);
-
-    // Strictly count ONLY Cleared royalties in totalNetRoyalties (never count In Clearance or Projected as cleared earnings)
-    const clearedStatements = statements.filter(s => s.status === 'Cleared');
-    const verifiedStatements = statements.filter(s => s.status !== 'Projected');
+    // Strictly count ONLY Cleared royalties in totalNetRoyalties (never count In Clearance or Processing as cleared earnings)
+    const clearedStatements = verifiedStatements.filter(s => s.status === 'Cleared');
     const totalNetRoyalties = clearedStatements.reduce((acc, s) => acc + Number(s.netRoyalty || 0), 0);
+    const verifiedStreams = verifiedStatements.reduce((acc, s) => acc + Number(s.streams || 0), 0);
+    const totalVerifiedNet = verifiedStatements.reduce((acc, s) => acc + Number(s.netRoyalty || 0), 0);
+    const averageRpm =
+      verifiedStreams > 0
+        ? Math.round((((totalNetRoyalties > 0 ? totalNetRoyalties : totalVerifiedNet) / verifiedStreams) * 1000) * 100) / 100
+        : 0;
 
-    const sortedCompletedPayouts = [...completedPayouts].sort(
-      (a, b) => new Date(b.processedAt || b.createdAt).getTime() - new Date(a.processedAt || a.createdAt).getTime()
-    );
-    const lastPayout = sortedCompletedPayouts.length > 0 ? Number(sortedCompletedPayouts[0].amountINR || 0) : 0;
+    const lastPayout = completedPayouts.length > 0 ? Number(completedPayouts[0].amountINR || 0) : 0;
+    const lastPayoutDate = completedPayouts.length > 0 ? (completedPayouts[0].processedAt || completedPayouts[0].createdAt) : null;
 
-    // Build monthlyRoyalties & dspBreakdown strictly from verified statements
+    // Build monthlyRoyalties & dspBreakdown strictly from reported DSP splits (never fabricate defaults)
     const dspTotals: Record<string, number> = {
       Spotify: 0,
       'Apple Music': 0,
@@ -440,7 +550,6 @@ export async function computeRealFinancialSummary(userId: string): Promise<RealF
       'Amazon Music': 0,
       'Other DSPs': 0
     };
-    let totalStreamsAll = 0;
 
     const monthlyRoyalties = verifiedStatements
       .slice()
@@ -452,8 +561,7 @@ export async function computeRealFinancialSummary(userId: string): Promise<RealF
         const youtubeMusic = Number(dsp.youtubeMusic || dsp['YouTube Music'] || 0);
         const jioSaavn = Number(dsp.jioSaavn || dsp.JioSaavn || 0);
         const amazonMusic = Number(dsp.amazonMusic || dsp['Amazon Music'] || 0);
-        const sumKnown = spotify + appleMusic + youtubeMusic + jioSaavn + amazonMusic;
-        const otherDSPs = Number(dsp.otherDSPs ?? Math.max(0, Number(s.netRoyalty || 0) - sumKnown));
+        const otherDSPs = Number(dsp.otherDSPs || dsp['Other DSPs'] || 0);
 
         dspTotals.Spotify += spotify;
         dspTotals['Apple Music'] += appleMusic;
@@ -461,7 +569,6 @@ export async function computeRealFinancialSummary(userId: string): Promise<RealF
         dspTotals.JioSaavn += jioSaavn;
         dspTotals['Amazon Music'] += amazonMusic;
         dspTotals['Other DSPs'] += otherDSPs;
-        totalStreamsAll += Number(s.streams || 0);
 
         return {
           month: s.month,
@@ -489,23 +596,42 @@ export async function computeRealFinancialSummary(userId: string): Promise<RealF
             .map(([name, royalties]) => ({
               name,
               royalties: Math.round(royalties * 100) / 100,
-              streams: Math.round((royalties / totalDspRev) * totalStreamsAll),
+              streams: verifiedStreams > 0 ? Math.round((royalties / totalDspRev) * verifiedStreams) : 0,
               percentage: Math.round((royalties / totalDspRev) * 1000) / 10,
               color: DSP_COLOR_MAP[name] || '#3b82f6'
             }))
         : [];
 
     const transactions = [
-      ...ledgerEntries.map(e => ({
-        id: e.id,
-        type: e.entryType === 'PAYOUT_SUCCESS' || e.entryType === 'PAYOUT_PENDING' ? 'Payout' : 'Credit',
-        amount: Number(e.amountINR || 0),
-        description: e.description,
-        status: e.status === 'CLEARED' || e.status === 'COMPLETED' ? 'Completed' : 'Processing',
-        reference: e.referenceId || e.id,
-        date: String(e.createdAt).split('T')[0],
-        entryType: e.entryType
-      })),
+      ...ledgerEntries
+        .filter(e => {
+          const t = String(e.entryType || '').toUpperCase();
+          const s = String(e.status || '').toUpperCase();
+          return t !== 'ROYALTY_PROJECTED' && s !== 'PROJECTED';
+        })
+        .map(e => ({
+          id: e.id,
+          type:
+            e.entryType === 'PAYOUT_SETTLED' ||
+            e.entryType === 'PAYOUT_SUCCESS' ||
+            e.entryType === 'PAYOUT_PENDING' ||
+            e.entryType === 'PAYOUT_REJECTED'
+              ? 'Payout'
+              : e.entryType === 'ADJUSTMENT_DEBIT' || Number(e.amountINR || 0) < 0
+                ? 'Debit'
+                : 'Credit',
+          amount: Math.abs(Number(e.amountINR || 0)),
+          description: e.description,
+          status:
+            e.status === 'CLEARED' || e.status === 'COMPLETED'
+              ? 'Completed'
+              : e.status === 'REJECTED' || e.status === 'FAILED'
+                ? 'Rejected'
+                : 'Processing',
+          reference: e.referenceId || e.id,
+          date: String(e.createdAt).split('T')[0],
+          entryType: e.entryType
+        })),
       ...payouts
         .filter(p => !ledgerEntries.some(e => e.referenceId === p.reference))
         .map(p => ({
@@ -513,22 +639,25 @@ export async function computeRealFinancialSummary(userId: string): Promise<RealF
           type: 'Payout' as const,
           amount: Number(p.amountINR || 0),
           description: `Payout (${p.method}) - ${p.details}`,
-          status: p.status === 'Completed' ? 'Completed' : 'Processing',
+          status: p.status === 'Completed' ? 'Completed' : p.status === 'Rejected' ? 'Rejected' : 'Processing',
           reference: p.reference,
           date: String(p.createdAt).split('T')[0]
         }))
     ];
 
     const hasFinancialRecords =
-      ledgerEntries.length > 0 || statements.length > 0 || payouts.length > 0;
+      ledgerEntries.length > 0 || verifiedStatements.length > 0 || payouts.length > 0;
 
     return {
       dataSource: dbEnabled ? 'postgresql-live' : 'in-memory-fallback',
       clearedBalance,
       pendingRoyalties: Math.round(pendingRoyalties * 100) / 100,
-      projectedRoyalties: Math.round(projectedRoyalties * 100) / 100,
+      projectedRoyalties: 0,
       totalNetRoyalties: Math.round(totalNetRoyalties * 100) / 100,
+      verifiedStreams,
+      averageRpm,
       lastPayout: Math.round(lastPayout * 100) / 100,
+      lastPayoutDate,
       totalSuccessfulPayouts: Math.round(totalSuccessfulPayouts * 100) / 100,
       totalPendingPayouts: Math.round(totalPendingPayouts * 100) / 100,
       hasFinancialRecords,
@@ -547,7 +676,10 @@ export async function computeRealFinancialSummary(userId: string): Promise<RealF
       pendingRoyalties: 0,
       projectedRoyalties: 0,
       totalNetRoyalties: 0,
+      verifiedStreams: 0,
+      averageRpm: 0,
       lastPayout: 0,
+      lastPayoutDate: null,
       totalSuccessfulPayouts: 0,
       totalPendingPayouts: 0,
       hasFinancialRecords: false,
@@ -1217,10 +1349,10 @@ export function registerArtistOnboardingAndFinanceRoutes(
         .filter(u => u.role !== 'SUPER_ADMIN' && !u.isTestUser)
         .map(u => {
           const userLedger = ledgerEntries.filter(e => e.userId === u.id);
-          const userStmts = statements.filter(s => s.userId === u.id);
+          const userStmts = statements.filter(s => s.userId === u.id && String(s.status || '') !== 'Projected');
           const userPayouts = payouts.filter(p => p.userId === u.id);
           const clearedCredits = userLedger
-            .filter(e => (e.entryType === 'ROYALTY_CLEARED' || e.entryType === 'ADJUSTMENT') && e.status === 'CLEARED')
+            .filter(e => (e.entryType === 'ROYALTY_CLEARED' || e.entryType === 'ROYALTY_CREDIT' || e.entryType === 'ADJUSTMENT' || e.entryType === 'ADJUSTMENT_CREDIT') && (e.status === 'CLEARED' || e.status === 'COMPLETED'))
             .reduce((acc, e) => acc + Number(e.amountINR || 0), 0);
           const completedPayouts = userPayouts
             .filter(p => p.status === 'Completed')
@@ -1230,18 +1362,19 @@ export function registerArtistOnboardingAndFinanceRoutes(
             .reduce((acc, p) => acc + Number(p.amountINR || 0), 0);
           const clearedBalance = Math.max(0, Math.round((clearedCredits - completedPayouts - pendingPayouts) * 100) / 100);
           const pendingRoyalties = userStmts
-            .filter(s => s.status === 'In Clearance' || s.status === 'Processing')
+            .filter(s => s.status !== 'Cleared')
             .reduce((acc, s) => acc + Number(s.netRoyalty || 0), 0);
-          const projectedRoyalties = userStmts
-            .filter(s => s.status === 'Projected')
-            .reduce((acc, s) => acc + Number(s.netRoyalty || 0), 0);
+          const verifiedStreams = userStmts.reduce((acc, s) => acc + Number(s.streams || 0), 0);
+          const totalNetRoyalties = userStmts.filter(s => s.status === 'Cleared').reduce((acc, s) => acc + Number(s.netRoyalty || 0), 0);
           return {
             userId: u.id,
             email: u.email,
             displayName: u.artistProfile?.displayName || u.fullName,
             clearedBalance,
-            pendingRoyalties,
-            projectedRoyalties,
+            pendingRoyalties: Math.round(pendingRoyalties * 100) / 100,
+            projectedRoyalties: 0,
+            verifiedStreams,
+            totalNetRoyalties: Math.round(totalNetRoyalties * 100) / 100,
             completedPayouts,
             pendingPayouts
           };
@@ -1250,9 +1383,10 @@ export function registerArtistOnboardingAndFinanceRoutes(
       return res.json({
         dataSource: isDatabaseEnabled() ? 'postgresql-live' : 'in-memory-fallback',
         ledgerEntries,
-        verifiedStatements: statements,
+        verifiedStatements: statements.filter(s => String(s.status || '') !== 'Projected'),
         successfulPayouts: payouts.filter(p => p.status === 'Completed'),
-        pendingSettlements: payouts.filter(p => p.status !== 'Completed'),
+        pendingSettlements: payouts.filter(p => p.status === 'Pending' || p.status === 'Processing'),
+        rejectedPayouts: payouts.filter(p => p.status === 'Rejected'),
         artistBalances
       });
     } catch (err: any) {
@@ -1263,77 +1397,149 @@ export function registerArtistOnboardingAndFinanceRoutes(
     }
   });
 
+  function sanitizeExpressDspBreakdown(
+    raw: Record<string, any> | undefined,
+    netRoyalty: number
+  ): { ok: true; value: Record<string, number> } | { ok: false; error: string } {
+    if (!raw || typeof raw !== 'object') return { ok: true, value: {} };
+    const keyMap: Array<[string, string[]]> = [
+      ['spotify', ['spotify', 'Spotify']],
+      ['appleMusic', ['appleMusic', 'Apple Music']],
+      ['youtubeMusic', ['youtubeMusic', 'YouTube Music']],
+      ['jioSaavn', ['jioSaavn', 'JioSaavn']],
+      ['amazonMusic', ['amazonMusic', 'Amazon Music']],
+      ['otherDSPs', ['otherDSPs', 'Other DSPs']]
+    ];
+    const out: Record<string, number> = {};
+    let sum = 0;
+    for (const [canon, aliases] of keyMap) {
+      let matched: any = undefined;
+      for (const alias of aliases) {
+        if (raw[alias] !== undefined && raw[alias] !== '') {
+          matched = raw[alias];
+          break;
+        }
+      }
+      if (matched === undefined) continue;
+      const val = Number(matched);
+      if (!Number.isFinite(val) || val < 0) {
+        return { ok: false, error: `Invalid negative or non-numeric amount for DSP "${canon}".` };
+      }
+      if (val > 0) {
+        out[canon] = Math.round(val * 100) / 100;
+        sum += out[canon];
+      }
+    }
+    if (sum > netRoyalty + 0.01) {
+      return { ok: false, error: `Sum of DSP splits (${sum.toFixed(2)}) exceeds netRoyalty (${netRoyalty.toFixed(2)}).` };
+    }
+    return { ok: true, value: out };
+  }
+
+  function parseExpressCsvLine(line: string): string[] {
+    const cells: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        cells.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    cells.push(cur.trim());
+    return cells;
+  }
+
   app.post('/api/super-admin/financial-governance/statements', requireSuperAdmin, async (req, res) => {
     const admin = (req as any).superAdmin;
     const {
       userId,
       month,
       monthLabel,
-      status,
+      status: rawStatus,
       grossRoyalty,
       netRoyalty,
       streams,
       dspBreakdown,
+      statementRef,
       payoutDate
     } = req.body || {};
 
-    const targetUser = Array.from(deps.users.values()).find(u => u.id === userId || u.email === userId);
+    const targetUser = Array.from(deps.users.values()).find(
+      u => u.id === userId || u.email.toLowerCase() === String(userId || '').toLowerCase()
+    );
     if (!targetUser) {
       return res.status(404).json({ error: 'Target artist account not found.' });
     }
-    if (!month || !/^\d{4}-\d{2}$/.test(String(month))) {
+    const cleanMonth = String(month || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(cleanMonth)) {
       return res.status(400).json({ error: 'Valid reporting month (YYYY-MM) is required.' });
     }
-    const allowedStatuses = ['Cleared', 'In Clearance', 'Processing', 'Projected'];
+    if (rawStatus === 'Projected') {
+      return res.status(400).json({ error: 'Projected or simulated royalty statements are not permitted in live accounting.' });
+    }
+    const allowedStatuses = ['Cleared', 'In Clearance', 'Processing', 'Pending Verification'];
+    const status = rawStatus ? String(rawStatus).trim() : 'In Clearance';
     if (!allowedStatuses.includes(status)) {
       return res.status(400).json({ error: 'Invalid statement status.' });
     }
 
-    const netAmt = Number(netRoyalty || 0);
-    const grossAmt = Number(grossRoyalty || netAmt);
-    const streamCount = Number(streams || 0);
-    if (!Number.isFinite(netAmt) || netAmt < 0 || !Number.isFinite(grossAmt) || grossAmt < 0) {
-      return res.status(400).json({ error: 'Royalty amounts must be non-negative numbers.' });
+    const netAmt = Math.round(Number(netRoyalty) * 100) / 100;
+    const grossAmt = grossRoyalty !== undefined ? Math.round(Number(grossRoyalty) * 100) / 100 : netAmt;
+    const streamCount = streams !== undefined ? Number(streams) : 0;
+    if (!Number.isFinite(netAmt) || netAmt <= 0) {
+      return res.status(400).json({ error: 'netRoyalty must be a positive finite number.' });
+    }
+    if (!Number.isFinite(grossAmt) || grossAmt < netAmt) {
+      return res.status(400).json({ error: 'grossRoyalty must be >= netRoyalty.' });
+    }
+    if (!Number.isFinite(streamCount) || streamCount < 0 || !Number.isInteger(streamCount)) {
+      return res.status(400).json({ error: 'streams must be a non-negative integer.' });
+    }
+    const cleanPayoutDate = payoutDate ? String(payoutDate).trim() : '';
+    if (cleanPayoutDate && !/^\d{4}-\d{2}-\d{2}$/.test(cleanPayoutDate)) {
+      return res.status(400).json({ error: 'payoutDate must follow YYYY-MM-DD format.' });
+    }
+    const dspCheck = sanitizeExpressDspBreakdown(dspBreakdown, netAmt);
+    if (!dspCheck.ok) {
+      return res.status(400).json({ error: dspCheck.error });
     }
 
-    const stmtId = `STMT-${month}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const stmtId = String(statementRef || `STMT-${cleanMonth}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`).trim();
     await dbSaveVerifiedRoyaltyStatement({
       id: stmtId,
       userId: targetUser.id,
-      month: String(month),
-      monthLabel: String(monthLabel || month),
-      status,
+      month: cleanMonth,
+      monthLabel: String(monthLabel || cleanMonth).trim(),
+      status: status as any,
       grossRoyalty: grossAmt,
       netRoyalty: netAmt,
       streams: streamCount,
-      dspBreakdown: dspBreakdown || { spotify: netAmt },
+      dspBreakdown: dspCheck.value,
       statementRef: stmtId,
-      payoutDate: payoutDate || (status === 'Cleared' ? `${month}-20` : undefined),
+      payoutDate: cleanPayoutDate || undefined,
       verifiedBy: admin.email
     });
 
-    const entryType =
-      status === 'Cleared'
-        ? 'ROYALTY_CLEARED'
-        : status === 'Projected'
-          ? 'ROYALTY_PROJECTED'
-          : 'ROYALTY_PENDING';
-    const ledgerStatus =
-      status === 'Cleared'
-        ? 'CLEARED'
-        : status === 'Projected'
-          ? 'PROJECTED'
-          : 'PENDING';
-
     await dbSaveLedgerEntry({
-      id: `led_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      id: `led_stmt_${stmtId}`,
       userId: targetUser.id,
-      entryType,
+      entryType: status === 'Cleared' ? 'ROYALTY_CLEARED' : 'ROYALTY_PENDING',
       amountINR: netAmt,
-      status: ledgerStatus,
+      status: status === 'Cleared' ? 'CLEARED' : 'PENDING',
       referenceId: stmtId,
-      statementMonth: String(month),
-      description: `Verified DSP Statement ${stmtId} (${monthLabel || month} · ${status})`,
+      statementMonth: cleanMonth,
+      description: `Verified DSP Statement ${stmtId} (${monthLabel || cleanMonth} · ${status})`,
       source: 'super_admin_verified_statement',
       createdBy: admin.email
     });
@@ -1356,7 +1562,275 @@ export function registerArtistOnboardingAndFinanceRoutes(
       `Recorded ${status} statement ${stmtId} for ${targetUser.email} (₹${netAmt.toFixed(2)}, ${streamCount} streams)`
     );
 
-    return res.json({ success: true, statementId: stmtId, financialSummary: summary });
+    return res.json({ success: true, statementId: stmtId, status, financialSummary: summary });
+  });
+
+  app.post('/api/super-admin/financial-governance/statements/import', requireSuperAdmin, async (req, res) => {
+    const admin = (req as any).superAdmin;
+    const { csvText, rows } = req.body || {};
+
+    let rawRows: Record<string, any>[] = [];
+    if (Array.isArray(rows) && rows.length > 0) {
+      rawRows = rows;
+    } else if (typeof csvText === 'string' && csvText.trim()) {
+      const lines = csvText
+        .replace(/\r\n/g, '\n')
+        .replace(/\r/g, '\n')
+        .split('\n')
+        .map(l => l.trim())
+        .filter(l => l.length > 0);
+      if (lines.length >= 2) {
+        const headers = parseExpressCsvLine(lines[0]).map(h => h.replace(/^\uFEFF/, '').trim());
+        for (let i = 1; i < lines.length; i++) {
+          const vals = parseExpressCsvLine(lines[i]);
+          if (vals.every(v => v === '')) continue;
+          const obj: Record<string, any> = {};
+          headers.forEach((h, idx) => {
+            if (h) obj[h] = vals[idx] ?? '';
+          });
+          rawRows.push(obj);
+        }
+      }
+    }
+
+    if (rawRows.length === 0) {
+      return res.status(400).json({ error: 'Provide either non-empty rows array or csvText with a header row and data rows.' });
+    }
+    if (rawRows.length > 200) {
+      return res.status(400).json({ error: 'Maximum 200 statement rows allowed per import batch.' });
+    }
+
+    const errors: string[] = [];
+    const validated: Array<{
+      statementId: string;
+      artist: any;
+      month: string;
+      monthLabel: string;
+      status: 'In Clearance' | 'Processing' | 'Pending Verification';
+      grossRoyalty: number;
+      netRoyalty: number;
+      streams: number;
+      dspBreakdown: Record<string, number>;
+      payoutDate?: string;
+    }> = [];
+
+    for (let i = 0; i < rawRows.length; i++) {
+      const r = rawRows[i] || {};
+      const rowNum = i + 1;
+      const userKey = String(r.userId || r.userid || r.artistId || r.email || r.artistEmail || r.userEmail || '').trim();
+      const artist = Array.from(deps.users.values()).find(
+        u => u.role !== 'SUPER_ADMIN' && (u.id === userKey || u.email.toLowerCase() === userKey.toLowerCase())
+      );
+      if (!artist) {
+        errors.push(`Row ${rowNum}: Artist account "${userKey || '(missing)'}" not found.`);
+        continue;
+      }
+      const cleanMonth = String(r.month || '').trim();
+      if (!/^\d{4}-\d{2}$/.test(cleanMonth)) {
+        errors.push(`Row ${rowNum}: Invalid month "${cleanMonth}". Expected YYYY-MM.`);
+        continue;
+      }
+      const rawStatus = String(r.status || '').trim();
+      if (rawStatus === 'Projected') {
+        errors.push(`Row ${rowNum}: Projected status is prohibited in verified statement imports.`);
+        continue;
+      }
+      const status: 'In Clearance' | 'Processing' | 'Pending Verification' =
+        rawStatus === 'Processing' || rawStatus === 'Pending Verification' ? rawStatus : 'In Clearance';
+
+      const netAmt = Math.round(Number(r.netRoyalty ?? r.net ?? 0) * 100) / 100;
+      const rawGross = r.grossRoyalty ?? r.gross;
+      const grossAmt = rawGross !== undefined && rawGross !== '' ? Math.round(Number(rawGross) * 100) / 100 : netAmt;
+      const streamCount = r.streams !== undefined && r.streams !== '' ? Number(r.streams) : 0;
+
+      if (!Number.isFinite(netAmt) || netAmt <= 0) {
+        errors.push(`Row ${rowNum}: netRoyalty must be a positive number.`);
+        continue;
+      }
+      if (!Number.isFinite(grossAmt) || grossAmt < netAmt) {
+        errors.push(`Row ${rowNum}: grossRoyalty must be >= netRoyalty.`);
+        continue;
+      }
+      if (!Number.isFinite(streamCount) || streamCount < 0 || !Number.isInteger(streamCount)) {
+        errors.push(`Row ${rowNum}: streams must be a non-negative integer.`);
+        continue;
+      }
+
+      const cleanPayoutDate = String(r.payoutDate || '').trim();
+      if (cleanPayoutDate && !/^\d{4}-\d{2}-\d{2}$/.test(cleanPayoutDate)) {
+        errors.push(`Row ${rowNum}: payoutDate "${cleanPayoutDate}" must be YYYY-MM-DD.`);
+        continue;
+      }
+      const dspSource =
+        r.dspBreakdown && typeof r.dspBreakdown === 'object'
+          ? r.dspBreakdown
+          : {
+              spotify: r.spotify,
+              appleMusic: r.appleMusic,
+              youtubeMusic: r.youtubeMusic,
+              jioSaavn: r.jioSaavn,
+              amazonMusic: r.amazonMusic,
+              otherDSPs: r.otherDSPs
+            };
+      const dspCheck = sanitizeExpressDspBreakdown(dspSource, netAmt);
+      if (!dspCheck.ok) {
+        errors.push(`Row ${rowNum}: ${dspCheck.error}`);
+        continue;
+      }
+
+      const statementId = String(r.statementRef || r.statementId || r.reference || `STMT-${cleanMonth}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`).trim();
+      validated.push({
+        statementId,
+        artist,
+        month: cleanMonth,
+        monthLabel: String(r.monthLabel || r.cycle || cleanMonth).trim(),
+        status,
+        grossRoyalty: grossAmt,
+        netRoyalty: netAmt,
+        streams: streamCount,
+        dspBreakdown: dspCheck.value,
+        payoutDate: cleanPayoutDate || undefined
+      });
+    }
+
+    if (errors.length > 0) {
+      return res.status(400).json({ error: errors[0], validationErrors: errors });
+    }
+
+    const touchedIds = new Set<string>();
+    for (const item of validated) {
+      await dbSaveVerifiedRoyaltyStatement({
+        id: item.statementId,
+        userId: item.artist.id,
+        month: item.month,
+        monthLabel: item.monthLabel,
+        status: item.status,
+        grossRoyalty: item.grossRoyalty,
+        netRoyalty: item.netRoyalty,
+        streams: item.streams,
+        dspBreakdown: item.dspBreakdown,
+        statementRef: item.statementId,
+        payoutDate: item.payoutDate,
+        verifiedBy: admin.email
+      });
+      await dbSaveLedgerEntry({
+        id: `led_stmt_${item.statementId}`,
+        userId: item.artist.id,
+        entryType: 'ROYALTY_PENDING',
+        amountINR: item.netRoyalty,
+        status: 'PENDING',
+        referenceId: item.statementId,
+        statementMonth: item.month,
+        description: `Imported DSP Statement (${item.monthLabel} · ${item.status} - Awaiting Verification)`,
+        source: 'dsp_statement_import',
+        createdBy: admin.email
+      });
+      touchedIds.add(item.artist.id);
+    }
+
+    for (const artistId of touchedIds) {
+      const summary = await computeRealFinancialSummary(artistId);
+      const dash = deps.getUserDashboard(artistId);
+      dash.balance = summary.clearedBalance;
+      dash.lastPayout = summary.lastPayout;
+      dash.monthlyRoyalties = summary.monthlyRoyalties;
+      dash.dspBreakdown = summary.dspBreakdown;
+      dash.transactions = summary.transactions;
+      await deps.dbSaveDashboard(artistId, dash);
+    }
+
+    await deps.recordAudit(
+      admin.email,
+      'SUPER_ADMIN',
+      'DSP_STATEMENTS_BULK_IMPORTED',
+      'RoyaltyStatement',
+      validated.map(v => v.statementId).slice(0, 5).join(','),
+      `Imported ${validated.length} DSP statement(s) as In Clearance (awaiting verification).`
+    );
+
+    return res.json({
+      success: true,
+      importedCount: validated.length,
+      status: 'In Clearance',
+      statementIds: validated.map(v => v.statementId)
+    });
+  });
+
+  app.post('/api/super-admin/financial-governance/statements/:statementId/clear', requireSuperAdmin, async (req, res) => {
+    const admin = (req as any).superAdmin;
+    const { statementId } = req.params;
+    const cleanPayoutDate = req.body?.payoutDate ? String(req.body.payoutDate).trim() : '';
+    const notes = req.body?.notes ? String(req.body.notes).trim() : '';
+    if (cleanPayoutDate && !/^\d{4}-\d{2}-\d{2}$/.test(cleanPayoutDate)) {
+      return res.status(400).json({ error: 'payoutDate must follow YYYY-MM-DD format.' });
+    }
+
+    const statements = await dbGetVerifiedRoyaltyStatements();
+    const stmt = statements.find(s => s.id === statementId || s.statementId === statementId);
+    if (!stmt) {
+      return res.status(404).json({ error: 'Royalty statement not found.' });
+    }
+    if (stmt.status === 'Projected') {
+      return res.status(400).json({ error: 'Projected statements cannot be verified or cleared.' });
+    }
+    if (stmt.status === 'Cleared') {
+      return res.status(400).json({ error: 'Statement is already verified and cleared.' });
+    }
+
+    await dbSaveVerifiedRoyaltyStatement({
+      id: stmt.id,
+      userId: stmt.userId,
+      month: stmt.month,
+      monthLabel: stmt.monthLabel,
+      status: 'Cleared',
+      grossRoyalty: stmt.grossRoyalty,
+      netRoyalty: stmt.netRoyalty,
+      streams: stmt.streams,
+      dspBreakdown: stmt.dspBreakdown || {},
+      statementRef: stmt.statementId || stmt.id,
+      payoutDate: cleanPayoutDate || stmt.payoutDate || undefined,
+      verifiedBy: admin.email
+    });
+
+    const userLedger = await dbGetLedgerEntries(stmt.userId);
+    const existingEntry = userLedger.find(
+      e =>
+        e.id === `led_stmt_${stmt.id}` ||
+        e.referenceId === stmt.id ||
+        (stmt.statementId && e.referenceId === stmt.statementId)
+    );
+    await dbSaveLedgerEntry({
+      id: existingEntry?.id || `led_stmt_${stmt.id}`,
+      userId: stmt.userId,
+      entryType: 'ROYALTY_CLEARED',
+      amountINR: stmt.netRoyalty,
+      status: 'CLEARED',
+      referenceId: stmt.statementId || stmt.id,
+      statementMonth: stmt.month,
+      description: `Verified & Cleared DSP Statement (${stmt.monthLabel || stmt.month})${notes ? ` - ${notes}` : ''}`,
+      source: 'dsp_statement_clearance',
+      createdBy: admin.email
+    });
+
+    const summary = await computeRealFinancialSummary(stmt.userId);
+    const dash = deps.getUserDashboard(stmt.userId);
+    dash.balance = summary.clearedBalance;
+    dash.lastPayout = summary.lastPayout;
+    dash.monthlyRoyalties = summary.monthlyRoyalties;
+    dash.dspBreakdown = summary.dspBreakdown;
+    dash.transactions = summary.transactions;
+    await deps.dbSaveDashboard(stmt.userId, dash);
+
+    await deps.recordAudit(
+      admin.email,
+      'SUPER_ADMIN',
+      'DSP_STATEMENT_CLEARED',
+      'RoyaltyStatement',
+      stmt.id,
+      `Verified and cleared statement ${stmt.statementId || stmt.id} (₹${Number(stmt.netRoyalty || 0).toFixed(2)}) for user ${stmt.userId}`
+    );
+
+    return res.json({ success: true, statementId: stmt.id, status: 'Cleared', financialSummary: summary });
   });
 
   app.post('/api/super-admin/financial-governance/payouts/:payoutId/process', requireSuperAdmin, async (req, res) => {
@@ -1372,11 +1846,12 @@ export function registerArtistOnboardingAndFinanceRoutes(
     if (!target) {
       return res.status(404).json({ error: 'Payout request not found.' });
     }
-    if (target.status !== 'Pending') {
+    if (target.status !== 'Pending' && target.status !== 'Processing') {
       return res.status(400).json({ error: `Payout already finalized as ${target.status}.` });
     }
 
-    const nextStatus = action === 'complete' ? 'Completed' : 'Rejected';
+    const isComplete = action === 'complete';
+    const nextStatus = isComplete ? 'Completed' : 'Rejected';
     await dbSavePayoutRequest({
       ...target,
       status: nextStatus,
@@ -1386,15 +1861,24 @@ export function registerArtistOnboardingAndFinanceRoutes(
     });
 
     const ledgerEntries = await dbGetLedgerEntries(target.userId);
-    const matchingLedger = ledgerEntries.find(e => e.referenceId === target.reference);
-    if (matchingLedger) {
-      await dbSaveLedgerEntry({
-        ...matchingLedger,
-        entryType: nextStatus === 'Completed' ? 'PAYOUT_SUCCESS' : 'PAYOUT_PENDING',
-        status: nextStatus === 'Completed' ? 'COMPLETED' : 'FAILED',
-        description: `${matchingLedger.description} (${nextStatus}${notes ? ': ' + notes : ''})`
-      });
-    }
+    const matchingLedger = ledgerEntries.find(
+      e =>
+        e.id === `led_po_${target.id}` ||
+        (e.referenceId === target.reference && String(e.entryType || '').toUpperCase() === 'PAYOUT_PENDING')
+    );
+    await dbSaveLedgerEntry({
+      id: matchingLedger?.id || `led_po_${target.id}`,
+      userId: target.userId,
+      entryType: isComplete ? 'PAYOUT_SETTLED' : 'PAYOUT_REJECTED',
+      amountINR: target.amountINR,
+      status: isComplete ? 'CLEARED' : 'REJECTED',
+      referenceId: target.reference,
+      description: isComplete
+        ? `Payout settled (${target.method}) - ${target.reference}`
+        : `Payout rejected (${target.method}) - ${target.reference}${notes ? ` - ${String(notes).trim()}` : ''}`,
+      source: 'payout_settlement',
+      createdBy: admin.email
+    });
 
     const summary = await computeRealFinancialSummary(target.userId);
     const dash = deps.getUserDashboard(target.userId);
@@ -1406,13 +1890,13 @@ export function registerArtistOnboardingAndFinanceRoutes(
     await deps.recordAudit(
       admin.email,
       'SUPER_ADMIN',
-      nextStatus === 'Completed' ? 'PAYOUT_COMPLETED' : 'PAYOUT_REJECTED',
+      isComplete ? 'PAYOUT_COMPLETED' : 'PAYOUT_REJECTED',
       'Payout',
       target.id,
       `${nextStatus} payout ${target.reference} of ₹${target.amountINR.toFixed(2)} for user ${target.userId}`
     );
 
-    return res.json({ success: true, status: nextStatus, summary });
+    return res.json({ success: true, status: nextStatus, payout: { ...target, status: nextStatus }, financialSummary: summary, summary });
   });
 
   app.get('/api/super-admin/infrastructure', requireSuperAdmin, async (_req, res) => {
