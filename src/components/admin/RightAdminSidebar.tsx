@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -26,6 +26,7 @@ import {
   HardDrive
 } from 'lucide-react';
 import { ADMIN_NAV_CATEGORIES, type AdminTab, type ExecutiveSessionInfo } from './adminTypes';
+import { getSuperAdminRoute } from './superAdminRoutes';
 
 interface Props {
   activeTab: AdminTab;
@@ -74,22 +75,27 @@ export const RightAdminSidebar: React.FC<Props> = ({
   onSignOut
 }) => {
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
-    overview: true
+    [activeTab]: true
   });
+
+  useEffect(() => {
+    setExpandedGroups(prev => (prev[activeTab] ? prev : { ...prev, [activeTab]: true }));
+  }, [activeTab]);
 
   const toggleGroup = (tabId: AdminTab, firstSubId: string) => {
     if (collapsed) {
       onSelect(tabId, firstSubId);
       return;
     }
+    if (activeTab !== tabId) {
+      onSelect(tabId, firstSubId);
+      setExpandedGroups(prev => ({ ...prev, [tabId]: true }));
+      return;
+    }
     setExpandedGroups(prev => ({
       ...prev,
       [tabId]: !prev[tabId]
     }));
-    if (activeTab !== tabId) {
-      onSelect(tabId, firstSubId);
-      setExpandedGroups(prev => ({ ...prev, [tabId]: true }));
-    }
   };
 
   const renderSidebarBody = (isDrawer: boolean) => {
@@ -169,13 +175,18 @@ export const RightAdminSidebar: React.FC<Props> = ({
                   <div className="pl-7 pr-1 py-1 space-y-0.5">
                     {cat.submenus.map(sub => {
                       const isSubActive = isTabActive && activeSubmenu === sub.id;
+                      const href = getSuperAdminRoute(cat.id, sub.id);
                       return (
-                        <button
+                        <a
                           key={sub.id}
-                          onClick={() => {
+                          href={href}
+                          onClick={e => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                            e.preventDefault();
                             onSelect(cat.id, sub.id);
                             if (isDrawer) onCloseMobile();
                           }}
+                          aria-current={isSubActive ? 'page' : undefined}
                           className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors duration-150 flex items-center justify-between ${
                             isSubActive
                               ? 'bg-[#d4af37]/10 text-[#f0cf65] font-semibold'
@@ -183,7 +194,7 @@ export const RightAdminSidebar: React.FC<Props> = ({
                           }`}
                         >
                           <span className="truncate">{sub.label}</span>
-                        </button>
+                        </a>
                       );
                     })}
                   </div>

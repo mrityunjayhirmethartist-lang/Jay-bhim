@@ -1,32 +1,14 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
   Search,
-  RefreshCw,
-  Eye,
-  Send,
-  Lock,
-  Megaphone,
   RotateCcw,
   FileText,
   Sparkles,
   Disc3,
-  Clock,
-  Pencil
+  Eye,
+  Pencil,
+  ArrowRight
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  BarChart,
-  Bar,
-  PieChart,
-  Pie,
-  Cell,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip
-} from 'recharts';
 import { useAuth } from '../context/AuthContext';
 import { useRouter } from '../context/RouterContext';
 import { apiUrl } from '../utils/api';
@@ -37,7 +19,6 @@ import { AdminTopNav } from '../components/admin/AdminTopNav';
 import { DataIntegrityBanner } from '../components/admin/DataIntegrityBanner';
 import { AiExecutiveAssistant } from '../components/admin/AiExecutiveAssistant';
 import {
-  WelcomeOverviewBanner,
   DistributionManagementPanel,
   SubscriptionManagementPanel,
   WebsiteManagementPanel,
@@ -46,7 +27,6 @@ import {
 } from '../components/admin/EnterpriseModules';
 import {
   OwnerApprovalModal,
-  OwnerApprovalsQueue,
   PlatformIntelligencePanel,
   ExecutiveReportsPanel,
   ExecutiveSessionModal
@@ -56,12 +36,23 @@ import {
   FinancialGovernancePanel
 } from '../components/admin/OnboardingFinancePanels';
 import {
-  ADMIN_NAV_CATEGORIES,
   type AdminTab,
   type DataIntegrityMeta,
   type OwnerApprovalProposalInput,
   type ExecutiveSessionInfo
 } from '../components/admin/adminTypes';
+import {
+  getSuperAdminRoute,
+  normalizeSuperAdminPath,
+  resolveSuperAdminRoute
+} from '../components/admin/superAdminRoutes';
+import { computeRevenueAnalytics } from '../components/admin/superAdminAnalytics';
+import { OverviewDashboardPage } from './super-admin/OverviewDashboardPage';
+import { ExecutiveOverviewPage } from './super-admin/ExecutiveOverviewPage';
+import { UserGrowthAnalyticsPage } from './super-admin/UserGrowthAnalyticsPage';
+import { ReleaseAnalyticsPage } from './super-admin/ReleaseAnalyticsPage';
+import { RevenueAnalyticsPage } from './super-admin/RevenueAnalyticsPage';
+import { PlatformActivityPage } from './super-admin/PlatformActivityPage';
 import { OtpEmailPreviewModal } from '../components/admin/OtpEmailPreviewModal';
 import { AiAutomationDashboard } from '../components/admin/AiAutomationDashboard';
 import { SuperAdminSettingsHub } from '../components/admin/SuperAdminSettingsHub';
@@ -74,18 +65,26 @@ const PAGE_SIZE = 15;
 
 export const SuperAdminDashboardPage: React.FC = () => {
   const { user, token, logout } = useAuth();
-  const { navigate } = useRouter();
+  const { path, navigate } = useRouter();
 
-  // Navigation state (12 enterprise modules + submenus)
-  const [activeTab, setActiveTab] = useState<AdminTab>('overview');
-  const [activeSubmenu, setActiveSubmenu] = useState<string>('executive-overview');
+  // Route-driven navigation state (every sidebar category & submenu resolves to a dedicated URL)
+  const resolvedRoute = useMemo(() => resolveSuperAdminRoute(path), [path]);
+  const activeTab: AdminTab = resolvedRoute.tab;
+  const activeSubmenu: string = resolvedRoute.submenu;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Canonicalize legacy or malformed /super-admin/* paths
+  useEffect(() => {
+    const clean = normalizeSuperAdminPath(path);
+    if (clean.startsWith('/super-admin') && clean !== resolvedRoute.canonicalPath) {
+      navigate(resolvedRoute.canonicalPath, { replace: true });
+    }
+  }, [path, resolvedRoute.canonicalPath, navigate]);
 
   // Global integrity & toast state
   const [loading, setLoading] = useState(false);
   const [includeTest, setIncludeTest] = useState(false);
-  const [overviewRange, setOverviewRange] = useState<'7d' | '30d' | '90d'>('30d');
   const [integrity, setIntegrity] = useState<DataIntegrityMeta | null>(null);
   const [dataUnavailable, setDataUnavailable] = useState(false);
   const [dataErrorMsg, setDataErrorMsg] = useState<string | null>(null);
@@ -99,19 +98,13 @@ export const SuperAdminDashboardPage: React.FC = () => {
   const [approvals, setApprovals] = useState<any[]>([]);
   const [pendingProposal, setPendingProposal] = useState<OwnerApprovalProposalInput | null>(null);
   const [executingApproval, setExecutingApproval] = useState(false);
-  const [showApprovalsDrawer, setShowApprovalsDrawer] = useState(false);
   const [otpPreviewOpen, setOtpPreviewOpen] = useState(false);
 
-  // Overview state
-  const [kpis, setKpis] = useState<Record<string, number> | null>(null);
-  const [charts, setCharts] = useState<any>({
-    userGrowth: [],
-    revenueTrend: [],
-    releaseStatusBreakdown: [],
-    platformActivity: []
-  });
-  const [topContent, setTopContent] = useState<any[]>([]);
-  const [recentActivity, setRecentActivity] = useState<any[]>([]);
+  // Overview & dedicated analytics state
+  const [kpis, setKpis] = useState<Record<string, any> | null>(null);
+  const [artistProfileCounts, setArtistProfileCounts] = useState<Record<string, any> | null>(null);
+  const [distributionData, setDistributionData] = useState<any | null>(null);
+  const [financialGovernanceData, setFinancialGovernanceData] = useState<Record<string, any> | null>(null);
 
   // Users & KYC state
   const [usersList, setUsersList] = useState<any[]>([]);
@@ -263,28 +256,116 @@ export const SuperAdminDashboardPage: React.FC = () => {
   }, [token, includeTest, authFetch]);
 
   const loadTabData = useCallback(
-    async (tab: AdminTab) => {
+    async (tab: AdminTab, sub = activeSubmenu) => {
       if (!token) return;
       setLoading(true);
       try {
         if (tab === 'overview') {
-          const res = await authFetch(
-            `/api/super-admin/overview?includeTest=${includeTest}&range=${overviewRange}`
-          );
-          const data = await res.json();
-          if (data._integrity) setIntegrity(data._integrity);
-          if (!res.ok || data.dataUnavailable) {
-            setDataUnavailable(true);
-            setDataErrorMsg(data.error || 'Database unavailable for overview analytics.');
-            setKpis(null);
-            return;
+          if (sub === 'dashboard-home' || sub === 'executive-overview') {
+            const [ovRes, payRes] = await Promise.all([
+              authFetch(`/api/super-admin/overview?includeTest=${includeTest}&range=30d`),
+              authFetch(`/api/super-admin/payments?includeTest=${includeTest}`)
+            ]);
+            const ovData = await ovRes.json();
+            const payData = await payRes.json().catch(() => ({}));
+            if (ovData._integrity) setIntegrity(ovData._integrity);
+            if (!ovRes.ok || ovData.dataUnavailable) {
+              setDataUnavailable(true);
+              setDataErrorMsg(ovData.error || 'Database unavailable for overview analytics.');
+              setKpis(null);
+              return;
+            }
+            setDataUnavailable(false);
+            setDataErrorMsg(null);
+            setKpis(ovData.kpis || {});
+            if (payRes.ok && !payData.dataUnavailable) {
+              setPaymentSummary(payData.summary || {});
+              setOrders(payData.orders || []);
+              setSubscriptions(payData.subscriptions || []);
+            }
+          } else if (sub === 'user-analytics') {
+            const [ovRes, uRes, apRes] = await Promise.all([
+              authFetch(`/api/super-admin/overview?includeTest=${includeTest}&range=30d`),
+              authFetch(`/api/super-admin/users?includeTest=${includeTest}`),
+              authFetch(`/api/super-admin/artist-profiles?includeTest=${includeTest}`)
+            ]);
+            const ovData = await ovRes.json().catch(() => ({}));
+            const uData = await uRes.json();
+            const apData = await apRes.json().catch(() => ({}));
+            if (uData._integrity) setIntegrity(uData._integrity);
+            if (!uRes.ok || uData.dataUnavailable) {
+              setDataUnavailable(true);
+              setDataErrorMsg(uData.error || 'Failed to load user analytics.');
+              return;
+            }
+            setDataUnavailable(false);
+            setDataErrorMsg(null);
+            if (ovRes.ok && ovData.kpis) setKpis(ovData.kpis);
+            setUsersList(uData.users || []);
+            setArtistProfileCounts(apData.counts || null);
+          } else if (sub === 'release-analytics') {
+            const [ovRes, relRes, distRes] = await Promise.all([
+              authFetch(`/api/super-admin/overview?includeTest=${includeTest}&range=30d`),
+              authFetch(`/api/super-admin/releases?includeTest=${includeTest}`),
+              authFetch(`/api/super-admin/distribution?includeTest=${includeTest}`)
+            ]);
+            const ovData = await ovRes.json().catch(() => ({}));
+            const relData = await relRes.json();
+            const distData = await distRes.json().catch(() => null);
+            if (relData._integrity) setIntegrity(relData._integrity);
+            if (!relRes.ok || relData.dataUnavailable) {
+              setDataUnavailable(true);
+              setDataErrorMsg(relData.error || 'Failed to load release analytics.');
+              return;
+            }
+            setDataUnavailable(false);
+            setDataErrorMsg(null);
+            if (ovRes.ok && ovData.kpis) setKpis(ovData.kpis);
+            setReleasesList(relData.releases || []);
+            if (distRes.ok && distData) setDistributionData(distData);
+          } else if (sub === 'revenue-analytics') {
+            const [payRes, fgRes] = await Promise.all([
+              authFetch(`/api/super-admin/payments?includeTest=${includeTest}`),
+              authFetch('/api/super-admin/financial-governance')
+            ]);
+            const payData = await payRes.json();
+            const fgData = await fgRes.json().catch(() => null);
+            if (payData._integrity) setIntegrity(payData._integrity);
+            if (!payRes.ok || payData.dataUnavailable) {
+              setDataUnavailable(true);
+              setDataErrorMsg(payData.error || 'Failed to load revenue analytics.');
+              return;
+            }
+            setDataUnavailable(false);
+            setDataErrorMsg(null);
+            setOrders(payData.orders || []);
+            setSubscriptions(payData.subscriptions || []);
+            setPaymentSummary(payData.summary || {});
+            if (fgRes.ok && fgData) setFinancialGovernanceData(fgData);
+          } else if (sub === 'platform-activity') {
+            const [audRes, uRes, relRes, payRes] = await Promise.all([
+              authFetch('/api/super-admin/audit-logs'),
+              authFetch(`/api/super-admin/users?includeTest=${includeTest}`),
+              authFetch(`/api/super-admin/releases?includeTest=${includeTest}`),
+              authFetch(`/api/super-admin/payments?includeTest=${includeTest}`)
+            ]);
+            const audData = await audRes.json();
+            const uData = await uRes.json().catch(() => ({}));
+            const relData = await relRes.json().catch(() => ({}));
+            const payData = await payRes.json().catch(() => ({}));
+            if (audData._integrity) setIntegrity(audData._integrity);
+            if (!audRes.ok || audData.dataUnavailable) {
+              setDataUnavailable(true);
+              setDataErrorMsg(audData.error || 'Failed to load platform activity.');
+              return;
+            }
+            setDataUnavailable(false);
+            setDataErrorMsg(null);
+            setAuditLogs(audData.logs || []);
+            if (uRes.ok && !uData.dataUnavailable) setUsersList(uData.users || []);
+            if (relRes.ok && !relData.dataUnavailable) setReleasesList(relData.releases || []);
+            if (payRes.ok && !payData.dataUnavailable) setOrders(payData.orders || []);
           }
-          setDataUnavailable(false);
-          setDataErrorMsg(null);
-          setKpis(data.kpis || {});
-          setCharts(data.charts || {});
-          setTopContent(data.topContent || []);
-          setRecentActivity(data.recentActivity || []);
         } else if (tab === 'users') {
           const userParams = new URLSearchParams();
           userParams.set('includeTest', String(includeTest));
@@ -331,9 +412,10 @@ export const SuperAdminDashboardPage: React.FC = () => {
           setTakedownsList(data.takedownRequests || []);
           setReleasePage(1);
         } else if (tab === 'finance' || tab === 'subscriptions') {
-          const [payRes, setRes] = await Promise.all([
+          const [payRes, setRes, fgRes] = await Promise.all([
             authFetch(`/api/super-admin/payments?includeTest=${includeTest}`),
-            authFetch('/api/super-admin/settings')
+            authFetch('/api/super-admin/settings'),
+            tab === 'finance' ? authFetch('/api/super-admin/financial-governance') : Promise.resolve(null)
           ]);
           const payData = await payRes.json();
           if (payData._integrity) setIntegrity(payData._integrity);
@@ -351,6 +433,10 @@ export const SuperAdminDashboardPage: React.FC = () => {
           if (setRes.ok) {
             const sData = await setRes.json();
             setPlans(sData.plans || []);
+          }
+          if (fgRes && fgRes.ok) {
+            const fgData = await fgRes.json().catch(() => null);
+            if (fgData) setFinancialGovernanceData(fgData);
           }
         } else if (tab === 'support') {
           const res = await authFetch('/api/super-admin/support');
@@ -395,8 +481,8 @@ export const SuperAdminDashboardPage: React.FC = () => {
     },
     [
       token,
+      activeSubmenu,
       includeTest,
-      overviewRange,
       authFetch,
       userSearch,
       userStatusFilter,
@@ -415,31 +501,42 @@ export const SuperAdminDashboardPage: React.FC = () => {
   }, [loadCommandCenterMeta]);
 
   useEffect(() => {
-    loadTabData(activeTab);
-  }, [activeTab, loadTabData]);
+    loadTabData(activeTab, activeSubmenu);
+  }, [activeTab, activeSubmenu, loadTabData]);
 
-  // Synchronize submenu selection -> appropriate data filter
-  const handleSelectNavigation = (tab: AdminTab, submenuId: string) => {
-    setActiveTab(tab);
-    setActiveSubmenu(submenuId);
-
-    if (tab === 'users') {
-      if (submenuId === 'suspended-accounts') setUserStatusFilter('suspended');
-      else if (submenuId === 'terminated-accounts') setUserStatusFilter('terminated');
+  // Synchronize submenu route changes to table filters cleanly
+  useEffect(() => {
+    if (activeTab === 'users') {
+      if (activeSubmenu === 'suspended-accounts') setUserStatusFilter('suspended');
+      else if (activeSubmenu === 'terminated-accounts') setUserStatusFilter('terminated');
       else setUserStatusFilter('all');
 
-      if (submenuId === 'kyc-pending') setKycStatusFilter('pending');
-      else if (submenuId === 'kyc-approved') setKycStatusFilter('approved');
-      else if (submenuId === 'kyc-rejected') setKycStatusFilter('rejected');
+      if (activeSubmenu === 'kyc-pending') setKycStatusFilter('pending');
+      else if (activeSubmenu === 'kyc-approved') setKycStatusFilter('approved');
+      else if (activeSubmenu === 'kyc-rejected') setKycStatusFilter('rejected');
       else setKycStatusFilter('all');
-    } else if (tab === 'releases') {
-      if (submenuId === 'pending-releases') setReleaseStatusFilter('pending');
-      else if (submenuId === 'approved-releases') setReleaseStatusFilter('approved');
-      else if (submenuId === 'rejected-releases') setReleaseStatusFilter('rejected');
-      else if (submenuId === 'published-releases') setReleaseStatusFilter('published');
+      setUserPage(1);
+    } else if (activeTab === 'releases') {
+      if (activeSubmenu === 'pending-releases') setReleaseStatusFilter('pending');
+      else if (activeSubmenu === 'approved-releases') setReleaseStatusFilter('approved');
+      else if (activeSubmenu === 'rejected-releases') setReleaseStatusFilter('rejected');
+      else if (activeSubmenu === 'published-releases') setReleaseStatusFilter('distributed');
       else setReleaseStatusFilter('all');
+      setReleasePage(1);
+    } else if (activeTab === 'finance') {
+      setPaymentStatusFilter('all');
+      setPaymentPage(1);
     }
-  };
+  }, [activeTab, activeSubmenu]);
+
+  // Route-driven sidebar & quick-link navigation
+  const handleSelectNavigation = useCallback(
+    (tab: AdminTab, submenuId: string) => {
+      navigate(getSuperAdminRoute(tab, submenuId));
+      setMobileMenuOpen(false);
+    },
+    [navigate]
+  );
 
   // ======================== 6-STEP OWNER APPROVAL EXECUTION ========================
 
@@ -665,8 +762,6 @@ export const SuperAdminDashboardPage: React.FC = () => {
     }
   };
 
-  const activeCategoryObj = ADMIN_NAV_CATEGORIES.find(c => c.id === activeTab);
-  const activeSubmenuObj = activeCategoryObj?.submenus.find(s => s.id === activeSubmenu);
   const pendingApprovalsCount = approvals.filter(a => a.status === 'PENDING_OWNER_APPROVAL').length;
 
   // Derived submenu views
@@ -684,11 +779,37 @@ export const SuperAdminDashboardPage: React.FC = () => {
 
   const filteredUsers = useMemo(() => {
     if (activeTab !== 'users') return usersList;
+    if (activeSubmenu === 'suspended-accounts') {
+      return usersList.filter(u => u.accountStatus === 'suspended');
+    }
+    if (activeSubmenu === 'terminated-accounts') {
+      return usersList.filter(u => u.accountStatus === 'terminated');
+    }
     return usersList;
-  }, [usersList, activeTab]);
+  }, [usersList, activeTab, activeSubmenu]);
 
   const paginatedUsers = filteredUsers.slice((userPage - 1) * PAGE_SIZE, userPage * PAGE_SIZE);
   const paginatedReleases = releasesList.slice((releasePage - 1) * PAGE_SIZE, releasePage * PAGE_SIZE);
+
+  const releaseAuditEntries = useMemo(() => {
+    return releasesList
+      .filter(
+        r =>
+          Boolean(r.lastReviewedAt) ||
+          Boolean(r.distributedAt) ||
+          (Array.isArray(r.metadataHistory) && r.metadataHistory.length > 0)
+      )
+      .sort((a, b) => {
+        const ta = new Date(a.lastReviewedAt || a.distributedAt || a.submittedAt || 0).getTime();
+        const tb = new Date(b.lastReviewedAt || b.distributedAt || b.submittedAt || 0).getTime();
+        return tb - ta;
+      });
+  }, [releasesList]);
+
+  const financeOverviewSummary = useMemo(
+    () => computeRevenueAnalytics(orders, subscriptions, paymentSummary, financialGovernanceData),
+    [orders, subscriptions, paymentSummary, financialGovernanceData]
+  );
 
   const filteredOrders = useMemo(() => {
     return orders.filter(o => {
@@ -717,38 +838,6 @@ export const SuperAdminDashboardPage: React.FC = () => {
   }, [orders, activeSubmenu, paymentDateFrom, paymentDateTo, paymentRegionFilter, paymentGatewayFilter, paymentStatusFilter]);
   const paginatedOrders = filteredOrders.slice((paymentPage - 1) * PAGE_SIZE, paymentPage * PAGE_SIZE);
 
-  const formatMetric = (val: number | undefined, isCurrency = false) => {
-    if (dataUnavailable || !kpis) return 'Data Unavailable';
-    const num = Number(val ?? 0);
-    return isCurrency ? `₹${num.toLocaleString('en-IN')}` : num.toLocaleString('en-IN');
-  };
-
-  // Top 4 headline KPI cards + full operational breakdown
-  const headlineKpis = [
-    { label: 'Total Users', value: formatMetric(kpis?.totalRegisteredUsers), sub: `${kpis?.activeUsers ?? 0} active` },
-    { label: 'Total Releases', value: formatMetric(kpis?.totalReleases), sub: `${kpis?.publishedReleases ?? 0} live` },
-    { label: 'Total Revenue', value: formatMetric(kpis?.totalRevenue, true), sub: `${kpis?.successfulPayments ?? 0} paid orders`, gold: true },
-    { label: 'Open Support Tickets', value: formatMetric(kpis?.openSupportTickets), sub: 'Tickets & inquiries' }
-  ];
-
-  const detailedKpis = [
-    { label: 'Pending KYC Verification', value: formatMetric(kpis?.pendingKycVerification), accent: 'gold' },
-    { label: 'Approved Profiles', value: formatMetric(kpis?.approvedProfiles) },
-    { label: 'Suspended / Terminated', value: dataUnavailable || !kpis ? 'Data Unavailable' : `${kpis.suspendedUsers ?? 0} / ${kpis.terminatedAccounts ?? 0}` },
-    { label: 'Pending Release Reviews', value: formatMetric(kpis?.pendingReleaseReviews), accent: 'gold' },
-    { label: 'Approved Releases', value: formatMetric(kpis?.approvedReleases) },
-    { label: 'Rejected Releases', value: formatMetric(kpis?.rejectedReleases) },
-    { label: 'Active Subscriptions', value: formatMetric(kpis?.activeSubscriptions) },
-    { label: 'Failed / Pending Orders', value: dataUnavailable || !kpis ? 'Data Unavailable' : `${kpis.failedPayments ?? 0} / ${kpis.pendingPayments ?? 0}` }
-  ];
-
-  const hasUserChartData = (charts.userGrowth || []).some((d: any) => d.totalUsers > 0 || d.newUsers > 0);
-  const hasRevenueChartData = (charts.revenueTrend || []).some((d: any) => d.revenue > 0 || d.releases > 0);
-  const hasReleasePieData = (charts.releaseStatusBreakdown || []).some((d: any) => d.value > 0);
-  const hasActivityChartData = (charts.platformActivity || []).some(
-    (d: any) => d.adminActions > 0 || d.releases > 0 || d.payments > 0
-  );
-
   return (
     <div className="min-h-screen bg-[#090a0e] text-slate-100 flex flex-row overflow-x-hidden">
       {/* Main Content Workspace */}
@@ -758,12 +847,12 @@ export const SuperAdminDashboardPage: React.FC = () => {
           token={token}
           includeTest={includeTest}
           loading={loading}
-          categoryLabel={activeCategoryObj?.label || 'Dashboard'}
-          submenuLabel={activeSubmenuObj?.label || activeSubmenu}
+          categoryLabel={resolvedRoute.categoryLabel}
+          submenuLabel={resolvedRoute.submenuLabel}
           sessionInfo={sessionInfo}
           userEmail={user?.email}
           onRefreshAll={() => {
-            loadTabData(activeTab);
+            loadTabData(activeTab, activeSubmenu);
             loadCommandCenterMeta();
           }}
           onNavigateTab={handleSelectNavigation}
@@ -786,11 +875,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
             includeTest={includeTest}
             onToggleIncludeTest={() => setIncludeTest(v => !v)}
             pendingApprovalsCount={pendingApprovalsCount}
-            onOpenApprovals={() => {
-              setActiveTab('security');
-              setActiveSubmenu('owner-approvals');
-              setShowApprovalsDrawer(true);
-            }}
+            onOpenApprovals={() => handleSelectNavigation('security', 'owner-approvals')}
           />
 
           {toast && (
@@ -811,320 +896,78 @@ export const SuperAdminDashboardPage: React.FC = () => {
             </div>
           )}
 
-          {/* ==================== 1. OVERVIEW / DASHBOARD ==================== */}
-          {activeTab === 'overview' && (
-            <div className="space-y-6">
-              <WelcomeOverviewBanner
-                intelligence={intelligence}
-                kpis={kpis}
-                dataUnavailable={dataUnavailable}
-                range={overviewRange}
-                onChangeRange={r => setOverviewRange(r)}
-                onNavigateTab={handleSelectNavigation}
-              />
+          {/* ==================== 1. DEDICATED OVERVIEW, ANALYTICS & ACTIVITY PAGES ==================== */}
+          {activeTab === 'overview' && activeSubmenu === 'dashboard-home' && (
+            <OverviewDashboardPage
+              kpis={kpis}
+              paymentSummary={paymentSummary}
+              intelligence={intelligence}
+              dataUnavailable={dataUnavailable}
+              onNavigateTab={handleSelectNavigation}
+            />
+          )}
 
-              {/* Headline 4 KPI Cards */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                {headlineKpis.map(card => (
-                  <div
-                    key={card.label}
-                    className={`p-5 rounded-2xl bg-[#111319] border shadow-sm ${
-                      card.gold ? 'border-[#d4af37]/40' : 'border-white/[0.08]'
-                    }`}
-                  >
-                    <p className="text-xs font-medium text-slate-400">{card.label}</p>
-                    <p
-                      className={`text-2xl sm:text-3xl font-bold tabular-nums mt-2 tracking-tight ${
-                        dataUnavailable
-                          ? 'text-rose-300 text-sm'
-                          : card.gold
-                            ? 'text-[#f0cf65]'
-                            : 'text-white'
-                      }`}
-                    >
-                      {card.value}
-                    </p>
-                    <p className="text-xs text-slate-400 tabular-nums mt-1.5">{card.sub}</p>
-                  </div>
-                ))}
-              </div>
+          {activeTab === 'overview' && activeSubmenu === 'executive-overview' && (
+            <ExecutiveOverviewPage
+              kpis={kpis}
+              paymentSummary={paymentSummary}
+              intelligence={intelligence}
+              intelLoading={intelLoading}
+              approvals={approvals}
+              dataUnavailable={dataUnavailable}
+              onRefreshMeta={loadCommandCenterMeta}
+              onNavigateTab={handleSelectNavigation}
+              onTriggerApproval={prop => setPendingProposal(prop)}
+              onExecuteQueuedApproval={executeQueuedProposalById}
+              onDismissQueuedApproval={dismissQueuedProposalById}
+            />
+          )}
 
-              {/* Detailed Operational Breakdown */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-                {detailedKpis.map(card => (
-                  <div
-                    key={card.label}
-                    className={`p-4 rounded-2xl bg-[#111319] border ${
-                      card.accent === 'gold' ? 'border-[#d4af37]/30' : 'border-white/[0.08]'
-                    }`}
-                  >
-                    <p className="text-xs text-slate-400 mb-1.5">{card.label}</p>
-                    <p
-                      className={`text-lg sm:text-xl font-semibold tabular-nums ${
-                        dataUnavailable
-                          ? 'text-rose-300 text-sm'
-                          : card.accent === 'gold'
-                            ? 'text-[#f0cf65]'
-                            : 'text-white'
-                      }`}
-                    >
-                      {card.value}
-                    </p>
-                  </div>
-                ))}
-              </div>
+          {activeTab === 'overview' && activeSubmenu === 'user-analytics' && (
+            <UserGrowthAnalyticsPage
+              token={token}
+              includeTest={includeTest}
+              users={usersList}
+              artistProfileCounts={artistProfileCounts}
+              kpis={kpis}
+              dataUnavailable={dataUnavailable}
+              showToast={showToast}
+            />
+          )}
 
-              {/* Real-DB Charts with Honest Empty States */}
-              {!dataUnavailable && (
-                <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-                  {(activeSubmenu === 'executive-overview' || activeSubmenu === 'user-analytics') && (
-                    <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08]">
-                      <h3 className="text-sm font-semibold text-white mb-4">
-                        User Growth ({overviewRange})
-                      </h3>
-                      {!hasUserChartData ? (
-                        <div className="h-64 flex items-center justify-center rounded-xl bg-[#090a0e] border border-white/[0.06] text-xs text-slate-500 px-4 text-center">
-                          No user registrations recorded in this period.
-                        </div>
-                      ) : (
-                        <div className="h-64">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <AreaChart data={charts.userGrowth || []}>
-                              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                              <XAxis dataKey="month" stroke="#94a3b8" fontSize={11} />
-                              <YAxis stroke="#94a3b8" fontSize={11} allowDecimals={false} />
-                              <Tooltip
-                                contentStyle={{
-                                  backgroundColor: '#111319',
-                                  borderColor: 'rgba(212,175,55,0.4)',
-                                  borderRadius: '12px',
-                                  fontSize: 12
-                                }}
-                              />
-                              <Area type="monotone" dataKey="totalUsers" stroke="#d4af37" fill="#d4af37" fillOpacity={0.18} name="Total Users" />
-                              <Area type="monotone" dataKey="newUsers" stroke="#38bdf8" fill="#38bdf8" fillOpacity={0.12} name="New Signups" />
-                            </AreaChart>
-                          </ResponsiveContainer>
-                        </div>
-                      )}
-                    </div>
-                  )}
+          {activeTab === 'overview' && activeSubmenu === 'release-analytics' && (
+            <ReleaseAnalyticsPage
+              token={token}
+              includeTest={includeTest}
+              releases={releasesList}
+              kpis={kpis}
+              distributionData={distributionData}
+              dataUnavailable={dataUnavailable}
+              showToast={showToast}
+            />
+          )}
 
-                  {(activeSubmenu === 'executive-overview' || activeSubmenu === 'revenue-analytics') && (
-                    <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08]">
-                      <h3 className="text-sm font-semibold text-white mb-4">
-                        Verified Revenue (INR) & Releases ({overviewRange})
-                      </h3>
-                      {!hasRevenueChartData ? (
-                        <div className="h-64 flex items-center justify-center rounded-xl bg-[#090a0e] border border-white/[0.06] text-xs text-slate-500 px-4 text-center">
-                          No paid orders or releases recorded in this window.
-                        </div>
-                      ) : (
-                        <div className="h-64">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={charts.revenueTrend || []}>
-                              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                              <XAxis dataKey="month" stroke="#94a3b8" fontSize={11} />
-                              <YAxis stroke="#94a3b8" fontSize={11} allowDecimals={false} />
-                              <Tooltip
-                                contentStyle={{
-                                  backgroundColor: '#111319',
-                                  borderColor: 'rgba(212,175,55,0.4)',
-                                  borderRadius: '12px',
-                                  fontSize: 12
-                                }}
-                              />
-                              <Bar dataKey="revenue" fill="#d4af37" radius={[4, 4, 0, 0]} name="Paid Revenue (₹)" />
-                              <Bar dataKey="releases" fill="#60a5fa" radius={[4, 4, 0, 0]} name="Releases" />
-                            </BarChart>
-                          </ResponsiveContainer>
-                        </div>
-                      )}
-                    </div>
-                  )}
+          {activeTab === 'overview' && activeSubmenu === 'revenue-analytics' && (
+            <RevenueAnalyticsPage
+              token={token}
+              includeTest={includeTest}
+              orders={orders}
+              subscriptions={subscriptions}
+              paymentSummary={paymentSummary}
+              financialGovernance={financialGovernanceData}
+              dataUnavailable={dataUnavailable}
+              showToast={showToast}
+            />
+          )}
 
-                  {(activeSubmenu === 'executive-overview' || activeSubmenu === 'release-analytics') && (
-                    <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08]">
-                      <h3 className="text-sm font-semibold text-white mb-4">Catalog Release Status</h3>
-                      {!hasReleasePieData ? (
-                        <div className="h-64 flex items-center justify-center rounded-xl bg-[#090a0e] border border-white/[0.06] text-xs text-slate-500 px-4 text-center">
-                          No releases uploaded to catalog yet.
-                        </div>
-                      ) : (
-                        <div className="h-64 flex items-center">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <PieChart>
-                              <Pie
-                                data={(charts.releaseStatusBreakdown || []).filter((x: any) => x.value > 0)}
-                                dataKey="value"
-                                nameKey="name"
-                                cx="50%"
-                                cy="50%"
-                                innerRadius={52}
-                                outerRadius={84}
-                                paddingAngle={3}
-                              >
-                                {(charts.releaseStatusBreakdown || [])
-                                  .filter((x: any) => x.value > 0)
-                                  .map((entry: any, idx: number) => (
-                                    <Cell key={idx} fill={entry.color || '#d4af37'} />
-                                  ))}
-                              </Pie>
-                              <Tooltip
-                                contentStyle={{
-                                  backgroundColor: '#111319',
-                                  borderColor: 'rgba(212,175,55,0.4)',
-                                  borderRadius: '12px',
-                                  fontSize: 12
-                                }}
-                              />
-                            </PieChart>
-                          </ResponsiveContainer>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {(activeSubmenu === 'executive-overview' || activeSubmenu === 'platform-activity') && (
-                    <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08]">
-                      <h3 className="text-sm font-semibold text-white mb-4">
-                        Platform Activity ({overviewRange})
-                      </h3>
-                      {!hasActivityChartData ? (
-                        <div className="h-64 flex items-center justify-center rounded-xl bg-[#090a0e] border border-white/[0.06] text-xs text-slate-500 px-4 text-center">
-                          No recorded platform events in this period.
-                        </div>
-                      ) : (
-                        <div className="h-64">
-                          <ResponsiveContainer width="100%" height="100%">
-                            <BarChart data={charts.platformActivity || []}>
-                              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-                              <XAxis dataKey="day" stroke="#94a3b8" fontSize={11} />
-                              <YAxis stroke="#94a3b8" fontSize={11} allowDecimals={false} />
-                              <Tooltip
-                                contentStyle={{
-                                  backgroundColor: '#111319',
-                                  borderColor: 'rgba(212,175,55,0.4)',
-                                  borderRadius: '12px',
-                                  fontSize: 12
-                                }}
-                              />
-                              <Bar dataKey="adminActions" fill="#d4af37" name="Admin Actions" />
-                              <Bar dataKey="releases" fill="#10b981" name="Releases" />
-                              <Bar dataKey="payments" fill="#f59e0b" name="Paid Orders" />
-                            </BarChart>
-                          </ResponsiveContainer>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Top-Performing Content & Recent Activity */}
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-5 text-xs">
-                <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-3">
-                  <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
-                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                      <Disc3 className="w-4 h-4 text-[#d4af37]" /> Top Catalog Content
-                    </h3>
-                    <button
-                      onClick={() => handleSelectNavigation('releases', 'all-releases')}
-                      className="text-xs font-medium text-[#f0cf65] hover:underline"
-                    >
-                      View All Releases
-                    </button>
-                  </div>
-                  {topContent.length === 0 ? (
-                    <p className="py-8 text-center text-slate-500">
-                      No catalog releases submitted yet.
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-white/[0.06]">
-                      {topContent.map(item => (
-                        <div key={item.id} className="py-3 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="font-semibold text-white truncate">{item.title}</p>
-                            <p className="text-xs text-slate-400 truncate mt-0.5">
-                              {item.artist} · {item.type} · {item.tracksCount} track(s)
-                            </p>
-                          </div>
-                          <div className="text-right shrink-0 tabular-nums">
-                            <p className="text-[#f0cf65] text-xs font-medium">{item.status}</p>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              {item.streams > 0 ? `${item.streams.toLocaleString('en-IN')} streams` : 'Streams pending'}
-                            </p>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-3">
-                  <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
-                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                      <Clock className="w-4 h-4 text-[#d4af37]" /> Recent Activity Feed
-                    </h3>
-                    <button
-                      onClick={() => handleSelectNavigation('security', 'audit-logs')}
-                      className="text-xs font-medium text-[#f0cf65] hover:underline"
-                    >
-                      Full Audit Trail
-                    </button>
-                  </div>
-                  {recentActivity.length === 0 ? (
-                    <p className="py-8 text-center text-slate-500">
-                      No recent system events logged.
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-white/[0.06] max-h-72 overflow-y-auto">
-                      {recentActivity.map(act => (
-                        <div key={act.id} className="py-3 flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="text-slate-200 font-medium truncate">{act.title}</p>
-                            <p className="text-xs text-slate-400 truncate mt-0.5">{act.subtitle}</p>
-                          </div>
-                          <span className="text-xs text-slate-500 tabular-nums shrink-0">
-                            {new Date(act.timestamp).toLocaleDateString('en-IN', {
-                              day: '2-digit',
-                              month: 'short',
-                              year: 'numeric'
-                            })}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Next-Step Recommendation Engine & Platform Intelligence */}
-              <PlatformIntelligencePanel
-                intelligence={intelligence}
-                loading={intelLoading}
-                onRefresh={loadCommandCenterMeta}
-                onNavigateTab={handleSelectNavigation}
-                onTriggerApproval={prop => setPendingProposal(prop)}
-              />
-
-              {/* Owner Approvals Queue */}
-              {(showApprovalsDrawer || approvals.length > 0) && (
-                <OwnerApprovalsQueue
-                  approvals={approvals}
-                  onExecute={executeQueuedProposalById}
-                  onDismiss={dismissQueuedProposalById}
-                  onRefresh={loadCommandCenterMeta}
-                />
-              )}
-
-              {/* 8 Real-DB Executive Reports */}
-              <ExecutiveReportsPanel
-                token={token}
-                includeTest={includeTest}
-                showToast={showToast}
-              />
-            </div>
+          {activeTab === 'overview' && activeSubmenu === 'platform-activity' && (
+            <PlatformActivityPage
+              auditLogs={auditLogs}
+              users={usersList}
+              releases={releasesList}
+              orders={orders}
+              dataUnavailable={dataUnavailable}
+            />
           )}
 
           {/* ==================== 2. USER MANAGEMENT (USERS, ONBOARDING & KYC) ==================== */}
@@ -1705,6 +1548,68 @@ export const SuperAdminDashboardPage: React.FC = () => {
                     </div>
                   )}
                 </div>
+              ) : activeSubmenu === 'release-history' ? (
+                <div className="rounded-2xl bg-[#111319] border border-white/[0.08] p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-white">
+                        Release Review &amp; Metadata Audit History ({releaseAuditEntries.length})
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Chronological record of release approvals, distribution milestones, and metadata corrections.
+                      </p>
+                    </div>
+                  </div>
+                  {releaseAuditEntries.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-6 text-center">
+                      No reviewed releases or metadata edits recorded yet.
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="border-b border-white/[0.08] bg-[#0d0f14] text-slate-400">
+                            <th className="py-3 px-4 font-medium">Release</th>
+                            <th className="py-3 px-4 font-medium">Current Status</th>
+                            <th className="py-3 px-4 font-medium">Last Reviewed</th>
+                            <th className="py-3 px-4 font-medium">Distributed</th>
+                            <th className="py-3 px-4 font-medium">Metadata Edits</th>
+                            <th className="py-3 px-4 font-medium text-right">Audit</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/[0.06]">
+                          {releaseAuditEntries.map((r: any) => (
+                            <tr key={r.id} className="hover:bg-white/[0.02]">
+                              <td className="py-3 px-4">
+                                <div className="font-semibold text-white">{r.title}</div>
+                                <div className="text-slate-400">{r.artist} · {r.ownerEmail}</div>
+                              </td>
+                              <td className="py-3 px-4 font-medium text-[#f0cf65]">{r.status}</td>
+                              <td className="py-3 px-4 text-slate-300 tabular-nums">
+                                {r.lastReviewedAt ? new Date(r.lastReviewedAt).toLocaleString('en-IN') : '—'}
+                                {r.reviewedByEmail ? <span className="block text-[11px] text-slate-500">{r.reviewedByEmail}</span> : null}
+                              </td>
+                              <td className="py-3 px-4 text-slate-300 tabular-nums">
+                                {r.distributedAt ? new Date(r.distributedAt).toLocaleDateString('en-IN') : '—'}
+                              </td>
+                              <td className="py-3 px-4 text-slate-300 tabular-nums">
+                                {Array.isArray(r.metadataHistory) ? r.metadataHistory.length : 0} edit(s)
+                              </td>
+                              <td className="py-3 px-4 text-right">
+                                <button
+                                  onClick={() => openReleaseInspector(r)}
+                                  className="h-8 px-3 rounded-lg bg-[#d4af37]/15 border border-[#d4af37]/40 text-[#f0cf65] hover:bg-[#d4af37]/25 font-medium whitespace-nowrap"
+                                >
+                                  Inspect Audit
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
               ) : (
                 <>
                   <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] flex flex-col sm:flex-row sm:items-center gap-3">
@@ -1891,24 +1796,121 @@ export const SuperAdminDashboardPage: React.FC = () => {
           {/* ==================== 4. ROYALTY & FINANCE ==================== */}
           {activeTab === 'finance' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
-                {[
-                  { label: 'Total Orders', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : paymentSummary.totalOrders ?? 0 },
-                  { label: 'Verified Paid', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : paymentSummary.paidOrders ?? 0 },
-                  { label: 'Failed / Pending', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `${paymentSummary.failedOrders ?? 0} / ${paymentSummary.pendingOrders ?? 0}` },
-                  { label: 'Refunded / Disputed', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `${paymentSummary.refundedOrders ?? 0} / ${paymentSummary.disputedOrders ?? 0}` },
-                  { label: 'India Revenue (INR)', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `₹${Number(paymentSummary.totalRevenueINR ?? paymentSummary.totalRevenue ?? 0).toLocaleString('en-IN')}` },
-                  { label: 'Intl Revenue (USD)', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `$${Number(paymentSummary.totalRevenueUSD ?? 0).toFixed(2)}` }
-                ].map(s => (
-                  <div key={s.label} className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
-                    <p className="text-xs text-slate-400">{s.label}</p>
-                    <p className="text-lg font-semibold tabular-nums text-[#f0cf65] mt-1.5">{s.value}</p>
+              {activeSubmenu === 'financial-overview' ? (
+                <div className="space-y-6" data-testid="finance-overview-page">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
+                    {[
+                      { label: 'Total Orders', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : paymentSummary.totalOrders ?? 0 },
+                      { label: 'Verified Paid', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : paymentSummary.paidOrders ?? 0 },
+                      { label: 'Failed / Pending', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `${paymentSummary.failedOrders ?? 0} / ${paymentSummary.pendingOrders ?? 0}` },
+                      { label: 'Refunded / Disputed', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `${paymentSummary.refundedOrders ?? 0} / ${paymentSummary.disputedOrders ?? 0}` },
+                      { label: 'India Revenue (INR)', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `₹${Number(paymentSummary.totalRevenueINR ?? paymentSummary.totalRevenue ?? 0).toLocaleString('en-IN')}` },
+                      { label: 'Intl Revenue (USD)', value: dataUnavailable || !paymentSummary ? 'Data Unavailable' : `$${Number(paymentSummary.totalRevenueUSD ?? 0).toFixed(2)}` }
+                    ].map(s => (
+                      <div key={s.label} className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
+                        <p className="text-xs text-slate-400">{s.label}</p>
+                        <p className="text-lg font-semibold tabular-nums text-[#f0cf65] mt-1.5">{s.value}</p>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
 
-              {activeSubmenu === 'revenue-reports' ? (
-                <ExecutiveReportsPanel token={token} includeTest={includeTest} showToast={showToast} />
+                  {/* Separated Gateway & Royalty Governance Summary */}
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
+                    <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-2">
+                      <p className="text-sm font-semibold text-white">Razorpay (India · INR)</p>
+                      <p className="text-2xl font-bold tabular-nums text-[#f0cf65]">
+                        ₹{financeOverviewSummary.razorpayStats.revenueINR.toLocaleString('en-IN')}
+                      </p>
+                      <p className="text-slate-400 tabular-nums">
+                        {financeOverviewSummary.razorpayStats.paidOrders} paid · {financeOverviewSummary.razorpayStats.pendingOrders} pending · {financeOverviewSummary.razorpayStats.failedOrders} failed
+                      </p>
+                    </div>
+
+                    <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-2">
+                      <p className="text-sm font-semibold text-white">PayPal (International · USD)</p>
+                      <p className="text-2xl font-bold tabular-nums text-[#f0cf65]">
+                        ${financeOverviewSummary.paypalStats.revenueUSD.toFixed(2)}
+                      </p>
+                      <p className="text-slate-400 tabular-nums">
+                        {financeOverviewSummary.paypalStats.paidOrders} paid · {financeOverviewSummary.paypalStats.pendingOrders} pending · {financeOverviewSummary.paypalStats.failedOrders} failed
+                      </p>
+                    </div>
+
+                    <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-2">
+                      <p className="text-sm font-semibold text-white">Royalties &amp; Settlements (INR)</p>
+                      <p className="text-2xl font-bold tabular-nums text-white">
+                        ₹{financeOverviewSummary.royaltySummary.totalClearedINR.toLocaleString('en-IN')}
+                      </p>
+                      <p className="text-slate-400 tabular-nums">
+                        {financeOverviewSummary.royaltySummary.pendingPayoutsCount} pending payouts · ₹{financeOverviewSummary.royaltySummary.totalPaidOutINR.toLocaleString('en-IN')} settled
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Quick Navigation Cards to Dedicated Financial Workspaces */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+                    {[
+                      {
+                        title: 'Transactions & Invoices',
+                        desc: 'Inspect Razorpay and PayPal order records, GST details, and invoices.',
+                        tab: 'finance' as AdminTab,
+                        sub: 'transactions'
+                      },
+                      {
+                        title: 'Payouts & Royalty Governance',
+                        desc: 'Import DSP royalty statements, verify ledger balances, and process artist payouts.',
+                        tab: 'finance' as AdminTab,
+                        sub: 'financial-governance'
+                      },
+                      {
+                        title: 'Failed Payments',
+                        desc: 'Review failed and cancelled checkout attempts requiring creator follow-up.',
+                        tab: 'finance' as AdminTab,
+                        sub: 'failed-payments'
+                      },
+                      {
+                        title: 'Refunds & Disputes',
+                        desc: 'Audit payment disputes and issue owner-approved refunds.',
+                        tab: 'finance' as AdminTab,
+                        sub: 'refund-requests'
+                      },
+                      {
+                        title: 'Revenue Reports',
+                        desc: 'Export verified financial CSV and JSON ledger reports.',
+                        tab: 'finance' as AdminTab,
+                        sub: 'revenue-reports'
+                      },
+                      {
+                        title: 'Revenue Analytics',
+                        desc: 'Monthly revenue charts, One-Time vs Monthly vs Yearly breakdown, and gateway trends.',
+                        tab: 'overview' as AdminTab,
+                        sub: 'revenue-analytics'
+                      }
+                    ].map(card => (
+                      <button
+                        key={card.title}
+                        type="button"
+                        onClick={() => handleSelectNavigation(card.tab, card.sub)}
+                        className="text-left p-5 rounded-2xl bg-[#111319] border border-white/[0.08] hover:border-[#d4af37]/45 transition-colors space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-sm font-semibold text-white">{card.title}</h3>
+                          <ArrowRight className="w-4 h-4 text-[#d4af37]" />
+                        </div>
+                        <p className="text-slate-400 leading-relaxed">{card.desc}</p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : activeSubmenu === 'revenue-reports' ? (
+                <ExecutiveReportsPanel
+                  token={token}
+                  includeTest={includeTest}
+                  showToast={showToast}
+                  allowedTypes={['revenue']}
+                  defaultType="revenue"
+                  title="Financial & Revenue Reports"
+                />
               ) : activeSubmenu === 'financial-governance' ? (
                 <FinancialGovernancePanel
                   token={token}
@@ -1921,7 +1923,13 @@ export const SuperAdminDashboardPage: React.FC = () => {
                   {/* Filter Bar */}
                   <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] flex flex-col xl:flex-row xl:items-center justify-between gap-3 text-xs">
                     <div>
-                      <h3 className="text-sm font-semibold text-white">Global Transactions Ledger (Razorpay & PayPal)</h3>
+                      <h3 className="text-sm font-semibold text-white">
+                        {activeSubmenu === 'failed-payments'
+                          ? 'Failed & Cancelled Payments'
+                          : activeSubmenu === 'refund-requests'
+                            ? 'Refunds & Payment Disputes'
+                            : 'Global Transactions Ledger (Razorpay & PayPal)'}
+                      </h3>
                       <p className="text-xs text-slate-400 mt-0.5">
                         INR (India) and USD (International) revenues are tracked separately and never mixed.
                       </p>
@@ -2213,13 +2221,29 @@ export const SuperAdminDashboardPage: React.FC = () => {
                     </table>
                   </div>
 
-                  {/* Embed Financial Governance directly on financial-overview for complete royalty & payout visibility */}
-                  <FinancialGovernancePanel
-                    token={token}
-                    includeTest={includeTest}
-                    showToast={showToast}
-                    onProposeOwnerApproval={prop => setPendingProposal(prop)}
-                  />
+                  {filteredOrders.length > PAGE_SIZE && (
+                    <div className="px-4 py-3 rounded-2xl bg-[#111319] border border-white/[0.08] flex items-center justify-between text-xs text-slate-400 tabular-nums">
+                      <span>
+                        Page {paymentPage} of {Math.ceil(filteredOrders.length / PAGE_SIZE)} ({filteredOrders.length} orders)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          disabled={paymentPage <= 1}
+                          onClick={() => setPaymentPage(p => Math.max(1, p - 1))}
+                          className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-40 text-white"
+                        >
+                          Previous
+                        </button>
+                        <button
+                          disabled={paymentPage >= Math.ceil(filteredOrders.length / PAGE_SIZE)}
+                          onClick={() => setPaymentPage(p => p + 1)}
+                          className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] disabled:opacity-40 text-white"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -2243,7 +2267,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
           {/* ==================== 6. AI CONTROL CENTRE ==================== */}
           {activeTab === 'ai-center' && (
             <div className="space-y-6">
-              {activeSubmenu === 'ai-system-analysis' && (
+              {activeSubmenu === 'ai-system-analysis' ? (
                 <PlatformIntelligencePanel
                   intelligence={intelligence}
                   loading={intelLoading}
@@ -2251,8 +2275,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
                   onNavigateTab={handleSelectNavigation}
                   onTriggerApproval={prop => setPendingProposal(prop)}
                 />
-              )}
-              {aiCenterMode === 'settings' ? (
+              ) : aiCenterMode === 'settings' ? (
                 <SuperAdminAiSettings
                   token={token}
                   showToast={showToast}
@@ -2307,6 +2330,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
             <SuperAdminAgreementsManager
               token={token}
               activeSubmenu={activeSubmenu}
+              onSelectSubmenu={handleSelectNavigation}
               showToast={showToast}
             />
           )}
@@ -2316,6 +2340,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
             <SuperAdminArchiveManager
               token={token}
               activeSubmenu={activeSubmenu}
+              onSelectSubmenu={handleSelectNavigation}
               showToast={(msg, type) => showToast(type === 'error' ? 'err' : 'ok', msg)}
             />
           )}
@@ -2430,6 +2455,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
           {/* ==================== 9. WEBSITE MANAGEMENT ==================== */}
           {activeTab === 'website' && (
             <WebsiteManagementPanel
+              activeSubmenu={activeSubmenu}
               settings={settings}
               onChangeSettings={setSettings}
               onProposeOwnerApproval={prop => setPendingProposal(prop)}

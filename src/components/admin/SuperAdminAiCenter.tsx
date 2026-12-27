@@ -706,13 +706,13 @@ export const SuperAdminAiSettings: React.FC<Props> = ({
         </span>
       </div>
 
-      {/* Real AI Usage & Tokens Section */}
-      {(activeSubmenu === 'ai-usage-costs' || usageData) && (
+      {/* 1. AI Usage & Tokens ONLY */}
+      {activeSubmenu === 'ai-usage-costs' && (
         <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                <Cpu className="w-4 h-4 text-[#d4af37]" /> AI Usage & Token Logs
+                <Cpu className="w-4 h-4 text-[#d4af37]" /> AI Usage &amp; Token Logs
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
                 Measured directly from backend Gemini API invocations.
@@ -750,8 +750,12 @@ export const SuperAdminAiSettings: React.FC<Props> = ({
             </div>
           </div>
 
-          {(usageData?.logs || []).length > 0 && activeSubmenu === 'ai-usage-costs' && (
-            <div className="rounded-xl border border-white/[0.07] overflow-x-auto max-h-56">
+          {(usageData?.logs || []).length === 0 ? (
+            <div className="p-6 rounded-xl bg-[#090a0e] border border-white/[0.06] text-center text-xs text-slate-500">
+              No AI invocation logs recorded yet.
+            </div>
+          ) : (
+            <div className="rounded-xl border border-white/[0.07] overflow-x-auto max-h-80">
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-white/[0.07] bg-[#0d0f14] text-slate-400">
@@ -763,7 +767,7 @@ export const SuperAdminAiSettings: React.FC<Props> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06] text-xs">
-                  {usageData!.logs.slice(0, 20).map((l: any) => (
+                  {usageData!.logs.slice(0, 50).map((l: any) => (
                     <tr key={l.id}>
                       <td className="py-2.5 px-3 text-slate-400 tabular-nums">{new Date(l.createdAt).toLocaleString()}</td>
                       <td className="py-2.5 px-3 text-slate-200">{l.source}</td>
@@ -781,26 +785,139 @@ export const SuperAdminAiSettings: React.FC<Props> = ({
         </div>
       )}
 
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <div className="p-6 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4">
-          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Sliders className="w-4 h-4 text-[#d4af37]" /> AI Engine Controls & Model
-          </h3>
+      {/* 2. AI Provider & Model Settings ONLY */}
+      {activeSubmenu === 'ai-provider-settings' && (
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+          <div className="p-6 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4">
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <Sliders className="w-4 h-4 text-[#d4af37]" /> AI Provider &amp; Engine Parameters
+            </h3>
 
-          <div className="p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06] space-y-1.5">
-            <label className="block text-xs font-semibold text-[#f0cf65]">
-              Active Gemini Model
-            </label>
-            <select
-              value={settings.activeModel || 'gemini-4-hydrogen'}
-              onChange={e => setSettings({ ...settings, activeModel: e.target.value })}
-              className="w-full h-10 px-3 rounded-xl bg-[#111319] border border-white/[0.1] text-xs text-white"
+            <div className="p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06] space-y-1.5">
+              <label className="block text-xs font-semibold text-[#f0cf65]">
+                Active Gemini Model
+              </label>
+              <select
+                value={settings.activeModel || 'gemini-4-hydrogen'}
+                onChange={e => setSettings({ ...settings, activeModel: e.target.value })}
+                className="w-full h-10 px-3 rounded-xl bg-[#111319] border border-white/[0.1] text-xs text-white"
+              >
+                <option value="gemini-4-hydrogen">gemini-4-hydrogen (Recommended Executive Reasoning)</option>
+                <option value="gemini-4-argon">gemini-4-argon</option>
+                <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Confidence Threshold (%)</label>
+                <input
+                  type="number"
+                  min={50}
+                  max={100}
+                  value={settings.confidenceThreshold}
+                  onChange={e => setSettings({ ...settings, confidenceThreshold: Number(e.target.value) })}
+                  className="w-full h-10 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs text-[#f0cf65] tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Max Audio Size (MB)</label>
+                <input
+                  type="number"
+                  min={10}
+                  max={500}
+                  value={settings.maxAudioFileSizeMB}
+                  onChange={e => setSettings({ ...settings, maxAudioFileSizeMB: Number(e.target.value) })}
+                  className="w-full h-10 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs text-[#f0cf65] tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Job Concurrency</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={5}
+                  value={settings.jobConcurrency}
+                  onChange={e => setSettings({ ...settings, jobConcurrency: Number(e.target.value) })}
+                  className="w-full h-10 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs text-[#f0cf65] tabular-nums"
+                />
+              </div>
+            </div>
+
+            <button
+              onClick={handleSave}
+              className="w-full h-10 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] font-semibold text-xs transition-colors"
             >
-              <option value="gemini-4-hydrogen">gemini-4-hydrogen (Recommended Executive Reasoning)</option>
-              <option value="gemini-4-argon">gemini-4-argon</option>
-              <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
-            </select>
+              Save Provider &amp; Engine Settings
+            </button>
           </div>
+
+          <div className="p-6 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4">
+            <div>
+              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <Activity className="w-4 h-4 text-[#d4af37]" /> Service Integration Status
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                API secrets remain isolated in server environment variables and are never exposed to the browser.
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              {[
+                { id: 'gemini', label: 'Google Gemini API' },
+                { id: 'acoustid', label: 'AcoustID Web Service' },
+                { id: 'chromaprint', label: 'Chromaprint (fpcalc)' },
+                { id: 'ffmpeg', label: 'FFmpeg Audio Engine' },
+                { id: 'database', label: 'PostgreSQL Database' },
+                { id: 'storage', label: 'Media Storage' }
+              ].map(svc => {
+                const statusText = integrations[svc.id] || 'Unknown';
+                const isOk =
+                  statusText.startsWith('Connected') ||
+                  statusText.startsWith('Installed') ||
+                  statusText === 'POSTGRES' ||
+                  statusText === 'S3' ||
+                  statusText.includes('In-Memory');
+                const tr = testResults[svc.id];
+                return (
+                  <div key={svc.id} className="p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06] space-y-1.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold text-white">{svc.label}</p>
+                        <p className={`text-xs ${isOk ? 'text-emerald-300' : 'text-amber-300'}`}>
+                          {statusText}
+                        </p>
+                      </div>
+                      <button
+                        onClick={() => handleTest(svc.id)}
+                        disabled={testing === svc.id}
+                        className="h-8 px-3 rounded-lg bg-[#d4af37]/15 border border-[#d4af37]/40 text-xs font-medium text-[#f0cf65] hover:bg-[#d4af37]/25 disabled:opacity-50"
+                      >
+                        {testing === svc.id ? 'Testing...' : 'Test Connection'}
+                      </button>
+                    </div>
+                    {tr && (
+                      <p className={`text-xs ${tr.ok ? 'text-emerald-400' : 'text-red-300'}`}>
+                        {tr.message}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. AI Governance Permissions ONLY */}
+      {activeSubmenu === 'ai-permissions' && (
+        <div className="p-6 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4 max-w-3xl">
+          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+            <Sliders className="w-4 h-4 text-[#d4af37]" /> AI Pipeline &amp; Governance Permissions
+          </h3>
+          <p className="text-xs text-slate-400">
+            Configure advisory inspection stages while enforcing explicit human Owner Approval for final decisions.
+          </p>
 
           <div className="space-y-2.5">
             {toggles.map(t => (
@@ -822,105 +939,14 @@ export const SuperAdminAiSettings: React.FC<Props> = ({
             ))}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Confidence Threshold (%)</label>
-              <input
-                type="number"
-                min={50}
-                max={100}
-                value={settings.confidenceThreshold}
-                onChange={e => setSettings({ ...settings, confidenceThreshold: Number(e.target.value) })}
-                className="w-full h-10 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs text-[#f0cf65] tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Max Audio Size (MB)</label>
-              <input
-                type="number"
-                min={10}
-                max={500}
-                value={settings.maxAudioFileSizeMB}
-                onChange={e => setSettings({ ...settings, maxAudioFileSizeMB: Number(e.target.value) })}
-                className="w-full h-10 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs text-[#f0cf65] tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-slate-400 mb-1">Job Concurrency</label>
-              <input
-                type="number"
-                min={1}
-                max={5}
-                value={settings.jobConcurrency}
-                onChange={e => setSettings({ ...settings, jobConcurrency: Number(e.target.value) })}
-                className="w-full h-10 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs text-[#f0cf65] tabular-nums"
-              />
-            </div>
-          </div>
-
           <button
             onClick={handleSave}
             className="w-full h-10 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] font-semibold text-xs transition-colors"
           >
-            Save AI Configuration
+            Save AI Governance Permissions
           </button>
         </div>
-
-        <div className="p-6 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4">
-          <div>
-            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-              <Activity className="w-4 h-4 text-[#d4af37]" /> Service Integration Status
-            </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              API secrets remain isolated in server environment variables and are never exposed to the browser.
-            </p>
-          </div>
-
-          <div className="space-y-3">
-            {[
-              { id: 'gemini', label: 'Google Gemini API' },
-              { id: 'acoustid', label: 'AcoustID Web Service' },
-              { id: 'chromaprint', label: 'Chromaprint (fpcalc)' },
-              { id: 'ffmpeg', label: 'FFmpeg Audio Engine' },
-              { id: 'database', label: 'PostgreSQL Database' },
-              { id: 'storage', label: 'Media Storage' }
-            ].map(svc => {
-              const statusText = integrations[svc.id] || 'Unknown';
-              const isOk =
-                statusText.startsWith('Connected') ||
-                statusText.startsWith('Installed') ||
-                statusText === 'POSTGRES' ||
-                statusText === 'S3' ||
-                statusText.includes('In-Memory');
-              const tr = testResults[svc.id];
-              return (
-                <div key={svc.id} className="p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06] space-y-1.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-xs font-semibold text-white">{svc.label}</p>
-                      <p className={`text-xs ${isOk ? 'text-emerald-300' : 'text-amber-300'}`}>
-                        {statusText}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => handleTest(svc.id)}
-                      disabled={testing === svc.id}
-                      className="h-8 px-3 rounded-lg bg-[#d4af37]/15 border border-[#d4af37]/40 text-xs font-medium text-[#f0cf65] hover:bg-[#d4af37]/25 disabled:opacity-50"
-                    >
-                      {testing === svc.id ? 'Testing...' : 'Test Connection'}
-                    </button>
-                  </div>
-                  {tr && (
-                    <p className={`text-xs ${tr.ok ? 'text-emerald-400' : 'text-red-300'}`}>
-                      {tr.message}
-                    </p>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </div>
+      )}
     </div>
   );
 };

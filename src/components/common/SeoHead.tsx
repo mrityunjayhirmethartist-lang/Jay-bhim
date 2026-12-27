@@ -3,6 +3,7 @@ import { useRouter } from '../../context/RouterContext';
 import { SEO_LANDING_PAGES } from '../../data/seoLandingPagesData';
 import { BLOGS_DATA } from '../../data/blogsData';
 import { FAQS_DATA } from '../../data/faqsData';
+import { resolveSuperAdminRoute } from '../admin/superAdminRoutes';
 
 const CANONICAL_BASE_URL = 'https://naadferry.online';
 const OFFICIAL_LOGO_URL = `${CANONICAL_BASE_URL}/logo.png`;
@@ -78,8 +79,12 @@ function getSeoForPath(cleanPath: string): RouteSeoConfig {
     PRIVATE_PREFIXES.some((prefix) => cleanPath === prefix || cleanPath.startsWith(`${prefix}/`))
   ) {
     if (cleanPath.startsWith('/super-admin')) {
+      const title =
+        cleanPath === '/super-admin/login'
+          ? 'Super Admin Login | Naadferry Music Distribution'
+          : resolveSuperAdminRoute(cleanPath).pageTitle;
       return {
-        title: 'Super Admin Portal | Naadferry Music Distribution',
+        title,
         description: 'Restricted administrative console for Naadferry Music Distribution operations.',
         noindex: true,
         structuredData: null,

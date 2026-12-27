@@ -419,12 +419,11 @@ export const ExecutiveReportsPanel: React.FC<{
   token: string | null;
   includeTest: boolean;
   showToast: (type: 'ok' | 'err', text: string) => void;
-}> = ({ token, includeTest, showToast }) => {
-  const [selectedType, setSelectedType] = useState('daily');
-  const [report, setReport] = useState<any | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  const reportTypes = [
+  allowedTypes?: string[];
+  defaultType?: string;
+  title?: string;
+}> = ({ token, includeTest, showToast, allowedTypes, defaultType, title }) => {
+  const allReportTypes = [
     { id: 'daily', label: 'Daily Platform' },
     { id: 'weekly', label: 'Weekly Platform' },
     { id: 'monthly', label: 'Monthly Platform' },
@@ -434,6 +433,18 @@ export const ExecutiveReportsPanel: React.FC<{
     { id: 'security', label: 'Security Report' },
     { id: 'ai', label: 'AI Activity' }
   ];
+
+  const reportTypes = allowedTypes?.length
+    ? allReportTypes.filter(rt => allowedTypes.includes(rt.id))
+    : allReportTypes;
+
+  const [selectedType, setSelectedType] = useState(
+    defaultType && reportTypes.some(r => r.id === defaultType)
+      ? defaultType
+      : reportTypes[0]?.id || 'daily'
+  );
+  const [report, setReport] = useState<any | null>(null);
+  const [loading, setLoading] = useState(false);
 
   const loadReport = async (type = selectedType) => {
     if (!token) return;
@@ -480,7 +491,7 @@ export const ExecutiveReportsPanel: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3.5">
         <div>
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <FileSpreadsheet className="w-4 h-4 text-[#d4af37]" /> Executive Reports
+            <FileSpreadsheet className="w-4 h-4 text-[#d4af37]" /> {title || 'Executive Reports'}
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
             Generated directly from verified database records with CSV and JSON export.
@@ -515,21 +526,23 @@ export const ExecutiveReportsPanel: React.FC<{
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
-        {reportTypes.map(rt => (
-          <button
-            key={rt.id}
-            onClick={() => loadReport(rt.id)}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-              selectedType === rt.id
-                ? 'bg-[#d4af37]/15 border border-[#d4af37]/45 text-[#f0cf65]'
-                : 'bg-[#090a0e] border border-white/[0.07] text-slate-400 hover:text-white'
-            }`}
-          >
-            {rt.label}
-          </button>
-        ))}
-      </div>
+      {reportTypes.length > 1 && (
+        <div className="flex flex-wrap gap-1.5">
+          {reportTypes.map(rt => (
+            <button
+              key={rt.id}
+              onClick={() => loadReport(rt.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                selectedType === rt.id
+                  ? 'bg-[#d4af37]/15 border border-[#d4af37]/45 text-[#f0cf65]'
+                  : 'bg-[#090a0e] border border-white/[0.07] text-slate-400 hover:text-white'
+              }`}
+            >
+              {rt.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {report?.dataUnavailable && (
         <div className="p-4 rounded-xl bg-red-950/40 border border-red-500/40 text-xs text-red-200">

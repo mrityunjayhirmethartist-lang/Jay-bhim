@@ -247,7 +247,14 @@ export const DistributionManagementPanel: React.FC<{
       <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Globe className="w-4 h-4 text-[#d4af37]" /> DSP Integration & Distribution Queue
+            <Globe className="w-4 h-4 text-[#d4af37]" />{' '}
+            {activeSubmenu === 'dsp-partners'
+              ? 'DSP Partners & Aggregator Feeds'
+              : activeSubmenu === 'delivery-queue'
+                ? 'Release Delivery Queue'
+                : activeSubmenu === 'held-deliveries'
+                  ? 'Held & Action-Required Deliveries'
+                  : 'Distribution & Delivery Overview'}
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
             Delivery statuses reflect actual catalog state and configured partner feeds.
@@ -262,129 +269,157 @@ export const DistributionManagementPanel: React.FC<{
         </button>
       </div>
 
-      {/* Summary KPIs */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-        {[
-          { label: 'Total Catalog Releases', val: data?.summary?.totalReleases ?? 0 },
-          { label: 'Ready for Delivery Queue', val: data?.summary?.readyForQueue ?? 0, gold: true },
-          { label: 'Catalog Live', val: data?.summary?.catalogLive ?? 0 },
-          { label: 'Held / Action Required', val: data?.summary?.heldOrRejected ?? 0 }
-        ].map(k => (
-          <div key={k.label} className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
-            <p className="text-xs text-slate-400">{k.label}</p>
-            <p className={`text-2xl font-bold tabular-nums mt-1.5 ${k.gold ? 'text-[#f0cf65]' : 'text-white'}`}>
-              {k.val}
-            </p>
-          </div>
-        ))}
-      </div>
-
-      {/* DSP Providers Matrix */}
-      <div className="rounded-2xl bg-[#111319] border border-white/[0.08] p-5 space-y-3">
-        <h3 className="text-sm font-semibold text-white">External DSP & Partner Feeds</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
-          {(data?.providers || []).map((p: any) => (
-            <div key={p.id} className="p-4 rounded-xl bg-[#090a0e] border border-white/[0.06] space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-white truncate">{p.name}</span>
-                <span
-                  className={`text-xs font-medium shrink-0 ${
-                    p.status === 'Connected' ? 'text-emerald-300' : 'text-amber-300'
-                  }`}
-                >
-                  {p.status}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                {p.type} · {p.details}
-              </p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Delivery Queue Table */}
-      <div className="rounded-2xl bg-[#111319] border border-white/[0.08] overflow-hidden">
-        <div className="p-4 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-1.5 text-xs">
+      {/* Overview Only */}
+      {activeSubmenu === 'delivery-overview' && (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
             {[
-              { id: 'all', label: 'All Releases' },
-              { id: 'ready', label: 'Ready Queue (Approved)' },
-              { id: 'live', label: 'Live' },
-              { id: 'held', label: 'Held / Rejected' }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                onClick={() => setFilter(tab.id)}
-                className={`h-8 px-3 rounded-lg border whitespace-nowrap ${
-                  filter === tab.id
-                    ? 'bg-[#d4af37]/15 border-[#d4af37]/45 text-[#f0cf65] font-semibold'
-                    : 'bg-[#090a0e] border-white/[0.08] text-slate-400 hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
+              { label: 'Total Catalog Releases', val: data?.summary?.totalReleases ?? 0 },
+              { label: 'Ready for Delivery Queue', val: data?.summary?.readyForQueue ?? 0, gold: true },
+              { label: 'Catalog Live', val: data?.summary?.catalogLive ?? 0 },
+              { label: 'Held / Action Required', val: data?.summary?.heldOrRejected ?? 0 }
+            ].map(k => (
+              <div key={k.label} className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
+                <p className="text-xs text-slate-400">{k.label}</p>
+                <p className={`text-2xl font-bold tabular-nums mt-1.5 ${k.gold ? 'text-[#f0cf65]' : 'text-white'}`}>
+                  {k.val}
+                </p>
+              </div>
             ))}
           </div>
 
-          <div className="relative min-w-[220px]">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={search}
-              onChange={e => setSearch(e.target.value)}
-              placeholder="Filter title, artist, or UPC..."
-              className="w-full h-9 pl-8 pr-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs text-white focus:border-[#d4af37]/60 focus:outline-none"
-            />
+          <div className="rounded-2xl bg-[#111319] border border-white/[0.08] p-5 text-xs space-y-2">
+            <h3 className="text-sm font-semibold text-white">Aggregator Feed Integration Posture</h3>
+            <p className="text-slate-300 leading-relaxed">
+              {data?.aggregatorConfigured
+                ? 'External DDEX aggregator credentials are active and syncing delivery batches.'
+                : 'External DDEX partner delivery feeds are not configured yet. Releases marked Approved stay queued in PostgreSQL until aggregator credentials are connected.'}
+            </p>
+            <p className="text-slate-400">
+              Use the sidebar submenus for <span className="text-[#f0cf65]">DSP Partners</span>,{' '}
+              <span className="text-[#f0cf65]">Delivery Queue</span>, and{' '}
+              <span className="text-[#f0cf65]">Held Deliveries</span>.
+            </p>
+          </div>
+        </>
+      )}
+
+      {/* DSP Partners Only */}
+      {activeSubmenu === 'dsp-partners' && (
+        <div className="rounded-2xl bg-[#111319] border border-white/[0.08] p-5 space-y-3">
+          <h3 className="text-sm font-semibold text-white">External DSP &amp; Partner Feeds</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
+            {(data?.providers || []).map((p: any) => (
+              <div key={p.id} className="p-4 rounded-xl bg-[#090a0e] border border-white/[0.06] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-white truncate">{p.name}</span>
+                  <span
+                    className={`text-xs font-medium shrink-0 ${
+                      p.status === 'Configured' || p.status === 'Connected' ? 'text-emerald-300' : 'text-amber-300'
+                    }`}
+                  >
+                    {p.status}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400">
+                  {p.type} · {p.details}
+                </p>
+              </div>
+            ))}
           </div>
         </div>
+      )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-white/[0.07] bg-[#0d0f14] text-slate-400">
-                <th className="py-3 px-4 font-medium">Release</th>
-                <th className="py-3 px-4 font-medium">UPC / Tracks</th>
-                <th className="py-3 px-4 font-medium">Catalog Status</th>
-                <th className="py-3 px-4 font-medium">DSP Delivery Status</th>
-                <th className="py-3 px-4 font-medium text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.06]">
-              {deliveries.map(d => (
-                <tr key={d.releaseId} className="hover:bg-white/[0.02]">
-                  <td className="py-3.5 px-4">
-                    <div className="font-semibold text-white">{d.title}</div>
-                    <div className="text-xs text-slate-400">
-                      {d.artist} · {d.ownerEmail}
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-4 tabular-nums text-slate-300">
-                    {d.upc} · {d.tracksCount} tracks
-                  </td>
-                  <td className="py-3.5 px-4 font-medium text-[#f0cf65]">{d.releaseStatus}</td>
-                  <td className="py-3.5 px-4 text-slate-300">{d.deliveryState}</td>
-                  <td className="py-3.5 px-4 text-right">
-                    <button
-                      onClick={() => onInspectReleaseById(d.releaseId)}
-                      className="h-8 px-3 rounded-lg bg-[#d4af37]/15 border border-[#d4af37]/40 text-[#f0cf65] hover:bg-[#d4af37]/25 font-medium whitespace-nowrap"
-                    >
-                      Inspect Release
-                    </button>
-                  </td>
+      {/* Delivery Queue or Held Deliveries Only */}
+      {(activeSubmenu === 'delivery-queue' || activeSubmenu === 'held-deliveries') && (
+        <div className="rounded-2xl bg-[#111319] border border-white/[0.08] overflow-hidden">
+          <div className="p-4 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+            {activeSubmenu === 'held-deliveries' ? (
+              <p className="text-xs font-semibold text-amber-300">
+                Showing Rejected &amp; Action-Required Releases ({deliveries.length})
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5 text-xs">
+                {[
+                  { id: 'all', label: 'All Releases' },
+                  { id: 'ready', label: 'Ready Queue (Approved)' },
+                  { id: 'live', label: 'Live' },
+                  { id: 'held', label: 'Held / Rejected' }
+                ].map(tab => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setFilter(tab.id)}
+                    className={`h-8 px-3 rounded-lg border whitespace-nowrap ${
+                      filter === tab.id
+                        ? 'bg-[#d4af37]/15 border-[#d4af37]/45 text-[#f0cf65] font-semibold'
+                        : 'bg-[#090a0e] border-white/[0.08] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="relative min-w-[220px]">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Filter title, artist, or UPC..."
+                className="w-full h-9 pl-8 pr-3 rounded-xl bg-[#090a0e] border border-white/[0.08] text-xs text-white focus:border-[#d4af37]/60 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-white/[0.07] bg-[#0d0f14] text-slate-400">
+                  <th className="py-3 px-4 font-medium">Release</th>
+                  <th className="py-3 px-4 font-medium">UPC / Tracks</th>
+                  <th className="py-3 px-4 font-medium">Catalog Status</th>
+                  <th className="py-3 px-4 font-medium">DSP Delivery Status</th>
+                  <th className="py-3 px-4 font-medium text-right">Action</th>
                 </tr>
-              ))}
-              {deliveries.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="py-10 text-center text-slate-500">
-                    0 catalog releases in this delivery view.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {deliveries.map(d => (
+                  <tr key={d.releaseId} className="hover:bg-white/[0.02]">
+                    <td className="py-3.5 px-4">
+                      <div className="font-semibold text-white">{d.title}</div>
+                      <div className="text-xs text-slate-400">
+                        {d.artist} · {d.ownerEmail}
+                      </div>
+                    </td>
+                    <td className="py-3.5 px-4 tabular-nums text-slate-300">
+                      {d.upc} · {d.tracksCount} tracks
+                    </td>
+                    <td className="py-3.5 px-4 font-medium text-[#f0cf65]">{d.releaseStatus}</td>
+                    <td className="py-3.5 px-4 text-slate-300">{d.deliveryState}</td>
+                    <td className="py-3.5 px-4 text-right">
+                      <button
+                        onClick={() => onInspectReleaseById(d.releaseId)}
+                        className="h-8 px-3 rounded-lg bg-[#d4af37]/15 border border-[#d4af37]/40 text-[#f0cf65] hover:bg-[#d4af37]/25 font-medium whitespace-nowrap"
+                      >
+                        Inspect Release
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {deliveries.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="py-10 text-center text-slate-500">
+                      0 catalog releases in this delivery view.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };
@@ -902,10 +937,11 @@ export const SubscriptionManagementPanel: React.FC<{
 // ==================== 4. WEBSITE MANAGEMENT PANEL ====================
 
 export const WebsiteManagementPanel: React.FC<{
+  activeSubmenu?: string;
   settings: any;
   onChangeSettings: (next: any) => void;
   onProposeOwnerApproval: (proposal: OwnerApprovalProposalInput) => void;
-}> = ({ settings, onChangeSettings, onProposeOwnerApproval }) => {
+}> = ({ activeSubmenu = 'announcements', settings, onChangeSettings, onProposeOwnerApproval }) => {
   if (!settings) {
     return (
       <div className="p-6 rounded-2xl bg-[#111319] border border-white/[0.08] text-xs text-slate-400">
@@ -914,38 +950,34 @@ export const WebsiteManagementPanel: React.FC<{
     );
   }
 
+  const saveActionButton = (label: string, summaryChanges: Record<string, any>) => (
+    <button
+      onClick={() =>
+        onProposeOwnerApproval({
+          actionType: 'SETTINGS_UPDATE',
+          targetType: 'website',
+          targetId: 'public_site',
+          title: label,
+          explanation:
+            'Saves public website configuration updates in PostgreSQL with full executive audit trail.',
+          consequences: 'Updates public website platform settings immediately upon Owner Approval.',
+          proposedChanges: summaryChanges,
+          payload: { settings }
+        })
+      }
+      className="h-10 px-5 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] font-semibold text-xs transition-colors"
+    >
+      {label}
+    </button>
+  );
+
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <div className="p-6 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4 text-xs">
+      {activeSubmenu === 'announcements' && (
+        <div className="p-6 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4 text-xs max-w-3xl">
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <LayoutTemplate className="w-4 h-4 text-[#d4af37]" /> Public Banners, Maintenance & Announcements
+            <LayoutTemplate className="w-4 h-4 text-[#d4af37]" /> Announcements &amp; Homepage Banners
           </h3>
-
-          <div className="flex items-center justify-between p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06]">
-            <div>
-              <p className="font-semibold text-white">Maintenance Mode</p>
-              <p className="text-xs text-slate-400">
-                Displays maintenance alert globally on public website
-              </p>
-            </div>
-            <input
-              type="checkbox"
-              checked={Boolean(settings.maintenanceMode)}
-              onChange={e => onChangeSettings({ ...settings, maintenanceMode: e.target.checked })}
-              className="w-4 h-4 accent-[#d4af37]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-slate-300 mb-1.5 font-medium">Maintenance Notice Message</label>
-            <input
-              type="text"
-              value={settings.maintenanceMessage || ''}
-              onChange={e => onChangeSettings({ ...settings, maintenanceMessage: e.target.value })}
-              className="w-full h-10 px-3.5 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white"
-            />
-          </div>
 
           <div>
             <label className="block text-slate-300 mb-1.5 font-medium">Global Announcement Banner</label>
@@ -979,10 +1011,53 @@ export const WebsiteManagementPanel: React.FC<{
               className="w-full h-10 px-3.5 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white"
             />
           </div>
-        </div>
 
-        <div className="p-6 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4 text-xs">
-          <h3 className="text-sm font-semibold text-white">SEO, Analytics & Service Module Visibility</h3>
+          <div className="pt-2">
+            {saveActionButton('Save Announcements & Banners', {
+              websiteAnnouncement: settings.websiteAnnouncement,
+              homepageBannerTitle: settings.homepageBannerTitle,
+              homepageBannerSubtitle: settings.homepageBannerSubtitle
+            })}
+          </div>
+        </div>
+      )}
+
+      {activeSubmenu === 'service-toggles' && (
+        <div className="p-6 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4 text-xs max-w-3xl">
+          <h3 className="text-sm font-semibold text-white">Public Service Module Toggles</h3>
+          <p className="text-slate-400">
+            Control which public storefront modules and artist services are visible across the site.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {Object.entries(settings.services || {}).map(([key, val]) => (
+              <label
+                key={key}
+                className="flex items-center justify-between p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06] text-slate-200 cursor-pointer"
+              >
+                <span className="capitalize font-medium">{key}</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(val)}
+                  onChange={e =>
+                    onChangeSettings({
+                      ...settings,
+                      services: { ...settings.services, [key]: e.target.checked }
+                    })
+                  }
+                  className="accent-[#d4af37] w-4 h-4"
+                />
+              </label>
+            ))}
+          </div>
+          <div className="pt-2">
+            {saveActionButton('Save Service Visibility Toggles', { services: settings.services })}
+          </div>
+        </div>
+      )}
+
+      {activeSubmenu === 'seo-settings' && (
+        <div className="p-6 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4 text-xs max-w-3xl">
+          <h3 className="text-sm font-semibold text-white">SEO Metadata &amp; Analytics</h3>
 
           <div>
             <label className="block text-slate-300 mb-1.5 font-medium">SEO Meta Title</label>
@@ -997,7 +1072,7 @@ export const WebsiteManagementPanel: React.FC<{
           <div>
             <label className="block text-slate-300 mb-1.5 font-medium">SEO Meta Description</label>
             <textarea
-              rows={2}
+              rows={3}
               value={settings.seoDescription || ''}
               onChange={e => onChangeSettings({ ...settings, seoDescription: e.target.value })}
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white"
@@ -1026,57 +1101,53 @@ export const WebsiteManagementPanel: React.FC<{
             </label>
           </div>
 
-          <div className="space-y-2">
-            <p className="text-slate-300 font-medium">Public Service Modules</p>
-            <div className="grid grid-cols-2 gap-2">
-              {Object.entries(settings.services || {}).map(([key, val]) => (
-                <label
-                  key={key}
-                  className="flex items-center justify-between p-3 rounded-xl bg-[#090a0e] border border-white/[0.06] text-slate-200 cursor-pointer"
-                >
-                  <span className="capitalize">{key}</span>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(val)}
-                    onChange={e =>
-                      onChangeSettings({
-                        ...settings,
-                        services: { ...settings.services, [key]: e.target.checked }
-                      })
-                    }
-                    className="accent-[#d4af37]"
-                  />
-                </label>
-              ))}
+          <div className="pt-2">
+            {saveActionButton('Save SEO & Analytics Settings', {
+              seoTitle: settings.seoTitle,
+              seoDescription: settings.seoDescription,
+              analyticsId: settings.analyticsId,
+              adsEnabled: settings.adsEnabled
+            })}
+          </div>
+        </div>
+      )}
+
+      {activeSubmenu === 'maintenance-mode' && (
+        <div className="p-6 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-4 text-xs max-w-3xl">
+          <h3 className="text-sm font-semibold text-white">Platform Maintenance Mode</h3>
+          <div className="flex items-center justify-between p-4 rounded-xl bg-[#090a0e] border border-white/[0.06]">
+            <div>
+              <p className="font-semibold text-white">Maintenance Mode</p>
+              <p className="text-xs text-slate-400">
+                Displays maintenance alert globally on public website
+              </p>
             </div>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.maintenanceMode)}
+              onChange={e => onChangeSettings({ ...settings, maintenanceMode: e.target.checked })}
+              className="w-4 h-4 accent-[#d4af37]"
+            />
           </div>
 
-          <button
-            onClick={() =>
-              onProposeOwnerApproval({
-                actionType: 'SETTINGS_UPDATE',
-                targetType: 'website',
-                targetId: 'public_site',
-                title: 'Update Website Configuration, Banners & SEO',
-                explanation:
-                  'Saves Maintenance Mode, global announcement, homepage banner text, SEO metadata, analytics ID, and service module visibility.',
-                consequences: 'Updates public website platform settings immediately upon Owner Approval.',
-                proposedChanges: {
-                  maintenanceMode: settings.maintenanceMode,
-                  websiteAnnouncement: settings.websiteAnnouncement,
-                  homepageBannerTitle: settings.homepageBannerTitle,
-                  seoTitle: settings.seoTitle,
-                  services: settings.services
-                },
-                payload: { settings }
-              })
-            }
-            className="w-full h-10 rounded-xl bg-[#d4af37] hover:bg-[#e5c354] text-[#090a0e] font-semibold text-xs transition-colors"
-          >
-            Save Website Configuration
-          </button>
+          <div>
+            <label className="block text-slate-300 mb-1.5 font-medium">Maintenance Notice Message</label>
+            <input
+              type="text"
+              value={settings.maintenanceMessage || ''}
+              onChange={e => onChangeSettings({ ...settings, maintenanceMessage: e.target.value })}
+              className="w-full h-10 px-3.5 rounded-xl bg-[#090a0e] border border-white/[0.08] text-white"
+            />
+          </div>
+
+          <div className="pt-2">
+            {saveActionButton('Save Maintenance Configuration', {
+              maintenanceMode: settings.maintenanceMode,
+              maintenanceMessage: settings.maintenanceMessage
+            })}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };
@@ -1125,8 +1196,13 @@ export const SecurityPermissionsPanel: React.FC<{
   }, [loadSecurity]);
 
   const filteredLogs = auditLogs.filter(l => {
-    if (activeSubmenu === 'login-history') return String(l.action || '').includes('LOGIN');
-    if (activeSubmenu === 'failed-logins') return String(l.action || '').includes('FAILED');
+    const act = String(l.action || '').toUpperCase();
+    if (activeSubmenu === 'login-history') {
+      return act.includes('LOGIN') || act.includes('OTP') || act.includes('HANDOFF');
+    }
+    if (activeSubmenu === 'failed-logins') {
+      return act.includes('FAILED') || act.includes('LOCKED') || act.includes('BLOCKED');
+    }
     return true;
   });
 
@@ -1134,33 +1210,6 @@ export const SecurityPermissionsPanel: React.FC<{
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-        <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
-          <p className="text-xs text-slate-400">Active Admin Sessions</p>
-          <p className="text-2xl font-bold tabular-nums text-[#f0cf65] mt-1.5">
-            {secData?.activeAdminSessions?.length ?? 1}
-          </p>
-        </div>
-        <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
-          <p className="text-xs text-slate-400">Total Live Sessions</p>
-          <p className="text-2xl font-bold tabular-nums text-white mt-1.5">
-            {secData?.totalActiveUserSessions ?? 0}
-          </p>
-        </div>
-        <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
-          <p className="text-xs text-slate-400">Executive 2FA PIN</p>
-          <p className={`text-lg font-bold mt-2 ${secData?.twoFactorEnabled ? 'text-emerald-300' : 'text-amber-300'}`}>
-            {secData?.twoFactorEnabled ? 'Enabled' : 'Optional'}
-          </p>
-        </div>
-        <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
-          <p className="text-xs text-slate-400">Failed Login Lockouts</p>
-          <p className="text-2xl font-bold tabular-nums text-red-300 mt-1.5">
-            {(secData?.failedLogins || []).filter((f: any) => f.locked).length}
-          </p>
-        </div>
-      </div>
-
       {activeSubmenu === 'owner-approvals' && (
         <OwnerApprovalsQueue
           approvals={approvals}
@@ -1170,70 +1219,117 @@ export const SecurityPermissionsPanel: React.FC<{
         />
       )}
 
-      {/* RBAC Matrix */}
-      <div className="rounded-2xl bg-[#111319] border border-white/[0.08] overflow-x-auto">
-        <div className="p-4 border-b border-white/[0.07] flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#d4af37]" /> Role-Based Access Control
-          </h3>
-          <button
-            onClick={loadSecurity}
-            className="h-8 px-3 rounded-lg bg-[#090a0e] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white inline-flex items-center gap-1.5"
-          >
-            <RefreshCw className="w-3.5 h-3.5" /> Refresh
-          </button>
-        </div>
-        <table className="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr className="border-b border-white/[0.07] bg-[#0d0f14] text-slate-400">
-              <th className="py-3 px-4 font-medium">Role</th>
-              <th className="py-3 px-4 font-medium">Scope</th>
-              <th className="py-3 px-4 font-medium">Command Center</th>
-              <th className="py-3 px-4 font-medium">KYC Review</th>
-              <th className="py-3 px-4 font-medium">Finance & Refunds</th>
-              <th className="py-3 px-4 font-medium">Owner Approval Gate</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-white/[0.06]">
-            {(secData?.rbacMatrix || []).map((row: any) => (
-              <tr key={row.role}>
-                <td className="py-3 px-4 text-[#f0cf65] font-semibold">{row.role}</td>
-                <td className="py-3 px-4 text-slate-200">{row.scope}</td>
-                <td className="py-3 px-4 text-slate-300">{row.dashboardAccess ? 'Allowed' : 'Restricted'}</td>
-                <td className="py-3 px-4 text-slate-300">{row.kycReview ? 'Allowed' : 'Restricted'}</td>
-                <td className="py-3 px-4 text-slate-300">{row.financeAndRefunds ? 'Allowed' : 'Restricted'}</td>
-                <td className="py-3 px-4 text-emerald-300 font-medium">
-                  {row.ownerApprovalRequiredForSensitive ? 'Enforced' : 'Standard'}
-                </td>
+      {activeSubmenu === 'rbac-matrix' && (
+        <div className="rounded-2xl bg-[#111319] border border-white/[0.08] overflow-x-auto">
+          <div className="p-4 border-b border-white/[0.07] flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#d4af37]" /> Role-Based Access Control
+            </h3>
+            <button
+              onClick={loadSecurity}
+              className="h-8 px-3 rounded-lg bg-[#090a0e] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className="w-3.5 h-3.5" /> Refresh
+            </button>
+          </div>
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-white/[0.07] bg-[#0d0f14] text-slate-400">
+                <th className="py-3 px-4 font-medium">Role</th>
+                <th className="py-3 px-4 font-medium">Scope</th>
+                <th className="py-3 px-4 font-medium">Command Center</th>
+                <th className="py-3 px-4 font-medium">KYC Review</th>
+                <th className="py-3 px-4 font-medium">Finance &amp; Refunds</th>
+                <th className="py-3 px-4 font-medium">Owner Approval Gate</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Failed Logins + Active Admin Sessions */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-        <div className="rounded-2xl bg-[#111319] border border-white/[0.08] p-5 space-y-3 text-xs">
-          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Lock className="w-4 h-4 text-[#d4af37]" /> Active Executive Sessions
-          </h3>
-          {(secData?.activeAdminSessions || []).map((s: any, idx: number) => (
-            <div key={idx} className="p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06] space-y-1">
-              <div className="flex justify-between text-white">
-                <span className="font-medium">{s.email}</span>
-                <span className="text-emerald-300 font-medium">{s.twoFactorVerified ? '2FA Verified' : 'Password Verified'}</span>
-              </div>
-              <div className="text-slate-400 tabular-nums">
-                IP: {s.ip} · Last Activity: {new Date(s.lastActivityAt).toLocaleString()}
-              </div>
-            </div>
-          ))}
+            </thead>
+            <tbody className="divide-y divide-white/[0.06]">
+              {(secData?.rbacMatrix || []).map((row: any) => (
+                <tr key={row.role}>
+                  <td className="py-3 px-4 text-[#f0cf65] font-semibold">{row.role}</td>
+                  <td className="py-3 px-4 text-slate-200">{row.scope}</td>
+                  <td className="py-3 px-4 text-slate-300">{row.dashboardAccess ? 'Allowed' : 'Restricted'}</td>
+                  <td className="py-3 px-4 text-slate-300">{row.kycReview ? 'Allowed' : 'Restricted'}</td>
+                  <td className="py-3 px-4 text-slate-300">{row.financeAndRefunds ? 'Allowed' : 'Restricted'}</td>
+                  <td className="py-3 px-4 text-emerald-300 font-medium">
+                    {row.ownerApprovalRequiredForSensitive ? 'Enforced' : 'Standard'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
+      )}
 
-        <div className="rounded-2xl bg-[#111319] border border-white/[0.08] p-5 space-y-3 text-xs">
-          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-300" /> Failed Login Tracker
-          </h3>
+      {activeSubmenu === 'admin-sessions' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
+              <p className="text-xs text-slate-400">Active Admin Sessions</p>
+              <p className="text-2xl font-bold tabular-nums text-[#f0cf65] mt-1.5">
+                {secData?.activeAdminSessions?.length ?? 1}
+              </p>
+            </div>
+            <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
+              <p className="text-xs text-slate-400">Total Live Sessions</p>
+              <p className="text-2xl font-bold tabular-nums text-white mt-1.5">
+                {secData?.totalActiveUserSessions ?? 0}
+              </p>
+            </div>
+            <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08]">
+              <p className="text-xs text-slate-400">Executive 2FA PIN</p>
+              <p className={`text-lg font-bold mt-2 ${secData?.twoFactorEnabled ? 'text-emerald-300' : 'text-amber-300'}`}>
+                {secData?.twoFactorEnabled ? 'Enabled' : 'Optional'}
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-[#111319] border border-white/[0.08] p-5 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <Lock className="w-4 h-4 text-[#d4af37]" /> Active Executive Sessions
+              </h3>
+              <button
+                onClick={loadSecurity}
+                className="h-8 px-3 rounded-lg bg-[#090a0e] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Refresh
+              </button>
+            </div>
+            {(secData?.activeAdminSessions || []).length === 0 ? (
+              <p className="text-slate-500">No active executive sessions recorded.</p>
+            ) : (
+              (secData?.activeAdminSessions || []).map((s: any, idx: number) => (
+                <div key={idx} className="p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06] space-y-1">
+                  <div className="flex justify-between text-white">
+                    <span className="font-medium">{s.email}</span>
+                    <span className="text-emerald-300 font-medium">{s.twoFactorVerified ? '2FA Verified' : 'Password Verified'}</span>
+                  </div>
+                  <div className="text-slate-400 tabular-nums">
+                    Token: {s.tokenPrefix || 'Active'} · Last Activity: {new Date(s.lastActivityAt).toLocaleString()}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeSubmenu === 'failed-logins' && (
+        <div className="rounded-2xl bg-[#111319] border border-white/[0.08] p-5 space-y-4 text-xs">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-300" /> Failed Login Tracker &amp; Lockouts
+              </h3>
+              <p className="text-slate-400 mt-0.5">
+                Active brute-force lockouts and failed authentication attempts.
+              </p>
+            </div>
+            <span className="text-red-300 font-semibold tabular-nums">
+              {(secData?.failedLogins || []).filter((f: any) => f.locked).length} locked
+            </span>
+          </div>
           {(secData?.failedLogins || []).length === 0 ? (
             <p className="text-slate-500">0 active failed-login lockout records.</p>
           ) : (
@@ -1247,78 +1343,85 @@ export const SecurityPermissionsPanel: React.FC<{
             ))
           )}
         </div>
-      </div>
+      )}
 
-      {/* Audit & Login Logs */}
-      <div className="space-y-3">
-        <div className="p-3.5 rounded-2xl bg-[#111319] border border-white/[0.08] flex items-center gap-3">
-          <Search className="w-4 h-4 text-slate-400" />
-          <input
-            type="text"
-            value={auditSearch}
-            onChange={e => onChangeAuditSearch(e.target.value)}
-            placeholder="Search audit logs by actor email, action, or details..."
-            className="flex-1 bg-transparent text-xs text-white focus:outline-none"
-          />
-        </div>
+      {(activeSubmenu === 'audit-logs' || activeSubmenu === 'login-history' || activeSubmenu === 'failed-logins') && (
+        <div className="space-y-3">
+          <div className="p-3.5 rounded-2xl bg-[#111319] border border-white/[0.08] flex items-center gap-3">
+            <Search className="w-4 h-4 text-slate-400" />
+            <input
+              type="text"
+              value={auditSearch}
+              onChange={e => onChangeAuditSearch(e.target.value)}
+              placeholder={
+                activeSubmenu === 'login-history'
+                  ? 'Search login history by email, action, or details...'
+                  : activeSubmenu === 'failed-logins'
+                    ? 'Search failed login events by email or details...'
+                    : 'Search audit logs by actor email, action, or details...'
+              }
+              className="flex-1 bg-transparent text-xs text-white focus:outline-none"
+            />
+          </div>
 
-        <div className="rounded-2xl bg-[#111319] border border-white/[0.08] overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-white/[0.07] bg-[#0d0f14] text-slate-400">
-                <th className="py-3 px-4 font-medium">Timestamp</th>
-                <th className="py-3 px-4 font-medium">Actor</th>
-                <th className="py-3 px-4 font-medium">Action</th>
-                <th className="py-3 px-4 font-medium">Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/[0.06]">
-              {paginatedLogs.map(log => (
-                <tr key={log.id} className="hover:bg-white/[0.02]">
-                  <td className="py-3 px-4 text-slate-400 tabular-nums whitespace-nowrap">
-                    {new Date(log.timestamp).toLocaleString()}
-                  </td>
-                  <td className="py-3 px-4 text-slate-300">
-                    {log.actorEmail} <span className="text-xs text-[#d4af37]">({log.actorRole})</span>
-                  </td>
-                  <td className="py-3 px-4 font-medium text-[#f0cf65] whitespace-nowrap">{log.action}</td>
-                  <td className="py-3 px-4 text-slate-300">{log.details}</td>
+          <div className="rounded-2xl bg-[#111319] border border-white/[0.08] overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-white/[0.07] bg-[#0d0f14] text-slate-400">
+                  <th className="py-3 px-4 font-medium">Timestamp</th>
+                  <th className="py-3 px-4 font-medium">Actor</th>
+                  <th className="py-3 px-4 font-medium">Action</th>
+                  <th className="py-3 px-4 font-medium">Details</th>
                 </tr>
-              ))}
-              {filteredLogs.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="py-10 text-center text-slate-500">
-                    0 audit log entries match your filter.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-          {filteredLogs.length > PAGE_SIZE && (
-            <div className="p-3.5 border-t border-white/[0.07] flex items-center justify-between text-xs text-slate-400 tabular-nums">
-              <span>
-                Page {page} of {Math.ceil(filteredLogs.length / PAGE_SIZE)} ({filteredLogs.length} events)
-              </span>
-              <div className="space-x-2">
-                <button
-                  disabled={page <= 1}
-                  onClick={() => setPage(p => Math.max(1, p - 1))}
-                  className="h-8 px-3 rounded-lg bg-white/[0.06] disabled:opacity-40 text-white font-medium"
-                >
-                  Prev
-                </button>
-                <button
-                  disabled={page >= Math.ceil(filteredLogs.length / PAGE_SIZE)}
-                  onClick={() => setPage(p => p + 1)}
-                  className="h-8 px-3 rounded-lg bg-white/[0.06] disabled:opacity-40 text-white font-medium"
-                >
-                  Next
-                </button>
+              </thead>
+              <tbody className="divide-y divide-white/[0.06]">
+                {paginatedLogs.map(log => (
+                  <tr key={log.id} className="hover:bg-white/[0.02]">
+                    <td className="py-3 px-4 text-slate-400 tabular-nums whitespace-nowrap">
+                      {new Date(log.timestamp).toLocaleString()}
+                    </td>
+                    <td className="py-3 px-4 text-slate-300">
+                      {log.actorEmail} <span className="text-xs text-[#d4af37]">({log.actorRole})</span>
+                    </td>
+                    <td className="py-3 px-4 font-medium text-[#f0cf65] whitespace-nowrap">{log.action}</td>
+                    <td className="py-3 px-4 text-slate-300">{log.details}</td>
+                  </tr>
+                ))}
+                {filteredLogs.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="py-10 text-center text-slate-500">
+                      0 entries match your filter.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+            {filteredLogs.length > PAGE_SIZE && (
+              <div className="p-3.5 border-t border-white/[0.07] flex items-center justify-between text-xs text-slate-400 tabular-nums">
+                <span>
+                  Page {page} of {Math.ceil(filteredLogs.length / PAGE_SIZE)} ({filteredLogs.length} events)
+                </span>
+                <div className="space-x-2">
+                  <button
+                    disabled={page <= 1}
+                    onClick={() => setPage(p => Math.max(1, p - 1))}
+                    className="h-8 px-3 rounded-lg bg-white/[0.06] disabled:opacity-40 text-white font-medium"
+                  >
+                    Prev
+                  </button>
+                  <button
+                    disabled={page >= Math.ceil(filteredLogs.length / PAGE_SIZE)}
+                    onClick={() => setPage(p => p + 1)}
+                    className="h-8 px-3 rounded-lg bg-white/[0.06] disabled:opacity-40 text-white font-medium"
+                  >
+                    Next
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };
@@ -1365,10 +1468,17 @@ export const SystemHealthPanel: React.FC<{
       <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-            <Server className="w-4 h-4 text-[#d4af37]" /> Real-Time System Health & Diagnostics
+            <Server className="w-4 h-4 text-[#d4af37]" />{' '}
+            {activeSubmenu === 'database-status'
+              ? 'Database & Storage Diagnostics'
+              : activeSubmenu === 'email-status'
+                ? 'Email Relay & OTP Queue Diagnostics'
+                : activeSubmenu === 'server-logs'
+                  ? 'Server Diagnostic Logs'
+                  : 'Infrastructure & Runtime Overview'}
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Live diagnostics from Node.js runtime, PostgreSQL connection pool, Email relay queue, and server logs.
+            Live diagnostics from Cloudflare Worker / Node runtime, PostgreSQL connection pool, and email relay.
           </p>
         </div>
         <button
@@ -1380,54 +1490,80 @@ export const SystemHealthPanel: React.FC<{
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 text-xs">
-        <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-2">
-          <p className="font-semibold text-[#f0cf65] flex items-center gap-1.5">
-            <Activity className="w-4 h-4" /> Node Runtime
-          </p>
-          <p className="text-slate-200 font-medium">
-            {health?.runtime?.nodeVersion || '—'} · {health?.runtime?.environment || '—'}
-          </p>
-          <p className="tabular-nums text-slate-400">
-            Uptime: {health?.runtime?.uptimeSeconds ?? 0}s · RSS: {health?.runtime?.memoryMB?.rss ?? 0} MB
-          </p>
-          <p className="tabular-nums text-slate-400">
-            Heap: {health?.runtime?.memoryMB?.heapUsed ?? 0} / {health?.runtime?.memoryMB?.heapTotal ?? 0} MB
-          </p>
-        </div>
+      {activeSubmenu === 'infra-overview' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-2">
+            <p className="font-semibold text-[#f0cf65] flex items-center gap-1.5 text-sm">
+              <Activity className="w-4 h-4" /> Runtime Environment
+            </p>
+            <p className="text-slate-200 font-medium">
+              {health?.runtime?.nodeVersion || '—'} · {health?.runtime?.environment || '—'}
+            </p>
+            <p className="tabular-nums text-slate-400">
+              Uptime: {health?.runtime?.uptimeSeconds ?? 0}s · RSS: {health?.runtime?.memoryMB?.rss ?? 0} MB
+            </p>
+            <p className="tabular-nums text-slate-400">
+              Heap: {health?.runtime?.memoryMB?.heapUsed ?? 0} / {health?.runtime?.memoryMB?.heapTotal ?? 0} MB
+            </p>
+          </div>
 
-        <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-2">
-          <p className="font-semibold text-[#f0cf65] flex items-center gap-1.5">
-            <Database className="w-4 h-4" /> Database & Storage
+          <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-2">
+            <p className="font-semibold text-[#f0cf65] text-sm">Integrations Readiness</p>
+            <ul className="space-y-1.5 text-xs text-slate-300">
+              <li>Razorpay: {health?.integrations?.razorpayConfigured ? 'Configured' : 'Not Set'}</li>
+              <li>Webhook Secret: {health?.integrations?.razorpayWebhookConfigured ? 'Configured' : 'Not Set'}</li>
+              <li>Gemini AI: {health?.integrations?.geminiConfigured ? `Ready (${health?.integrations?.geminiModel})` : 'Not Set'}</li>
+              <li>
+                Audio Tools: FFmpeg {health?.integrations?.ffmpeg?.available ? 'OK' : 'Missing'} · fpcalc{' '}
+                {health?.integrations?.chromaprint?.available ? 'OK' : 'Missing'}
+              </li>
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {activeSubmenu === 'database-status' && (
+        <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-3 text-xs max-w-2xl">
+          <p className="font-semibold text-[#f0cf65] flex items-center gap-1.5 text-sm">
+            <Database className="w-4 h-4" /> Database &amp; Media Storage Status
           </p>
-          <p className={`font-semibold ${health?.database?.healthy ? 'text-emerald-300' : 'text-red-300'}`}>
+          <p className={`text-sm font-semibold ${health?.database?.healthy ? 'text-emerald-300' : 'text-red-300'}`}>
             {health?.database?.mode || 'Checking...'} · {health?.database?.healthy ? 'Connected' : 'Error'}
           </p>
-          <p className="tabular-nums text-slate-400">
-            Latency: {health?.database?.latencyMs != null ? `${health.database.latencyMs} ms` : 'In-Memory'} · Pool:{' '}
-            {health?.database?.pool ? `${health.database.pool.totalCount} total` : 'N/A'}
-          </p>
-          <p className="text-slate-400">
-            Media Storage: {health?.storage?.provider || 'Local'}
-          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div className="p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06]">
+              <p className="text-slate-400">Query Latency</p>
+              <p className="text-base font-bold tabular-nums text-white mt-1">
+                {health?.database?.latencyMs != null ? `${health.database.latencyMs} ms` : 'Unavailable'}
+              </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06]">
+              <p className="text-slate-400">Media Storage Provider</p>
+              <p className="text-base font-bold text-[#f0cf65] mt-1">
+                {health?.storage?.provider || 'Serverless R2 / Local'}
+              </p>
+            </div>
+          </div>
         </div>
+      )}
 
-        <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-2">
-          <p className="font-semibold text-[#f0cf65] flex items-center gap-1.5">
-            <Mail className="w-4 h-4" /> Email Relay & Queue
+      {activeSubmenu === 'email-status' && (
+        <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-3 text-xs max-w-2xl">
+          <p className="font-semibold text-[#f0cf65] flex items-center gap-1.5 text-sm">
+            <Mail className="w-4 h-4" /> Email Relay &amp; OTP Queue
           </p>
-          <p className={`font-semibold ${health?.email?.configured && health?.email?.validHttpsUrl ? 'text-emerald-300' : 'text-amber-300'}`}>
-            {health?.email?.configured && health?.email?.validHttpsUrl ? 'Ready' : 'Not Configured'}
+          <p className={`text-sm font-semibold ${health?.email?.configured && health?.email?.validHttpsUrl ? 'text-emerald-300' : 'text-amber-300'}`}>
+            {health?.email?.configured && health?.email?.validHttpsUrl ? 'Relay Ready' : 'Configuration Incomplete'}
           </p>
-          <p className="tabular-nums text-slate-400">
+          <p className="tabular-nums text-slate-300">
             Queued: {health?.email?.queue?.queued ?? 0} · Sent: {health?.email?.queue?.sent ?? 0} · Failed:{' '}
             {health?.email?.queue?.failed ?? 0}
           </p>
-          <div className="flex flex-wrap items-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2 pt-2">
             <button
               onClick={onTestEmailRelay}
               disabled={testingEmail}
-              className="h-8 px-3 rounded-lg bg-[#d4af37]/15 border border-[#d4af37]/40 text-[#f0cf65] text-xs font-medium"
+              className="h-9 px-3.5 rounded-xl bg-[#d4af37]/15 border border-[#d4af37]/40 text-[#f0cf65] text-xs font-medium"
             >
               {testingEmail ? 'Checking...' : 'Test Email Relay'}
             </button>
@@ -1435,7 +1571,7 @@ export const SystemHealthPanel: React.FC<{
               <button
                 type="button"
                 onClick={onPreviewOtpEmail}
-                className="h-8 px-3 rounded-lg bg-[#090a0e] border border-white/[0.1] hover:border-[#d4af37]/50 text-slate-200 hover:text-[#f0cf65] text-xs font-medium"
+                className="h-9 px-3.5 rounded-xl bg-[#090a0e] border border-white/[0.1] hover:border-[#d4af37]/50 text-slate-200 hover:text-[#f0cf65] text-xs font-medium"
               >
                 Preview OTP Email
               </button>
@@ -1447,58 +1583,44 @@ export const SystemHealthPanel: React.FC<{
             </p>
           )}
         </div>
+      )}
 
-        <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-2">
-          <p className="font-semibold text-[#f0cf65]">Integrations Readiness</p>
-          <ul className="space-y-1 text-xs text-slate-300">
-            <li>Razorpay: {health?.integrations?.razorpayConfigured ? 'Configured' : 'Not Set'}</li>
-            <li>Webhook Secret: {health?.integrations?.razorpayWebhookConfigured ? 'Configured' : 'Not Set'}</li>
-            <li>Gemini AI: {health?.integrations?.geminiConfigured ? `Ready (${health?.integrations?.geminiModel})` : 'Not Set'}</li>
-            <li>
-              Audio Tools: FFmpeg {health?.integrations?.ffmpeg?.available ? 'OK' : 'Missing'} · fpcalc{' '}
-              {health?.integrations?.chromaprint?.available ? 'OK' : 'Missing'}
-            </li>
-          </ul>
-        </div>
-      </div>
+      {activeSubmenu === 'server-logs' && (
+        <div className="rounded-2xl bg-[#111319] border border-white/[0.08] overflow-hidden">
+          <div className="p-4 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <FileWarning className="w-4 h-4 text-[#d4af37]" /> Server Diagnostic Logs (
+              {health?.serverLogs?.length ?? 0})
+            </h3>
+            <span className="text-xs text-slate-400">
+              Captures HTTP 5xx, 401/403/429 &amp; runtime errors
+            </span>
+          </div>
 
-      {/* Live Server Error & Security Response Logs */}
-      <div className="rounded-2xl bg-[#111319] border border-white/[0.08] overflow-hidden">
-        <div className="p-4 border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <FileWarning className="w-4 h-4 text-[#d4af37]" /> Server Diagnostic Logs (
-            {health?.serverLogs?.length ?? 0})
-          </h3>
-          <span className="text-xs text-slate-400">
-            Captures HTTP 5xx, 401/403/429 & runtime errors
-          </span>
-        </div>
-
-        <div className="max-h-72 overflow-y-auto divide-y divide-white/[0.06] text-xs">
-          {(health?.serverLogs || []).length === 0 ? (
-            <p className="p-6 text-center text-slate-500">
-              0 runtime server errors or abnormal HTTP status events logged in current process.
-            </p>
-          ) : (
-            (health?.serverLogs || []).map((log: any) => (
-              <div key={log.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className={log.level === 'error' ? 'text-red-400 font-semibold capitalize' : 'text-amber-300 font-semibold capitalize'}>
-                    {String(log.level || 'warn')}
+          <div className="max-h-96 overflow-y-auto divide-y divide-white/[0.06] text-xs">
+            {(health?.serverLogs || []).length === 0 ? (
+              <p className="p-6 text-center text-slate-500">
+                0 runtime server errors or abnormal HTTP status events logged in current process.
+              </p>
+            ) : (
+              (health?.serverLogs || []).map((log: any) => (
+                <div key={log.id} className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className={log.level === 'error' ? 'text-red-400 font-semibold capitalize' : 'text-amber-300 font-semibold capitalize'}>
+                      {String(log.level || 'warn')}
+                    </span>
+                    {log.statusCode && <span className="text-[#f0cf65] tabular-nums font-medium">{log.statusCode}</span>}
+                    <span className="text-slate-200 truncate">{log.message}</span>
+                  </div>
+                  <span className="text-slate-500 shrink-0 tabular-nums">
+                    {new Date(log.timestamp).toLocaleString()}
                   </span>
-                  {log.statusCode && <span className="text-[#f0cf65] tabular-nums font-medium">{log.statusCode}</span>}
-                  <span className="text-slate-200 truncate">{log.message}</span>
                 </div>
-                <span className="text-slate-500 shrink-0 tabular-nums">
-                  {new Date(log.timestamp).toLocaleString()}
-                </span>
-              </div>
-            ))
-          )}
+              ))
+            )}
+          </div>
         </div>
-      </div>
-
-      <InfrastructurePanel token={token} showToast={showToast} />
+      )}
     </div>
   );
 };

@@ -34,6 +34,7 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
     label: 'Overview / Dashboard',
     shortLabel: 'Overview',
     submenus: [
+      { id: 'dashboard-home', label: 'Dashboard Overview' },
       { id: 'executive-overview', label: 'Executive Overview' },
       { id: 'user-analytics', label: 'User Growth Analytics' },
       { id: 'release-analytics', label: 'Release Analytics' },

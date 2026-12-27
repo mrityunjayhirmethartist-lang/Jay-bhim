@@ -16,6 +16,7 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { apiUrl } from '../../utils/api';
+import type { AdminTab } from './adminTypes';
 
 interface AgreementTemplateItem {
   id: string;
@@ -54,6 +55,7 @@ interface SignedAgreementItem {
 interface Props {
   token: string | null;
   activeSubmenu: string;
+  onSelectSubmenu?: (tab: AdminTab, submenuId: string) => void;
   showToast: (type: 'ok' | 'err', text: string) => void;
 }
 
@@ -64,7 +66,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export const SuperAdminAgreementsManager: React.FC<Props> = ({ token, activeSubmenu, showToast }) => {
+export const SuperAdminAgreementsManager: React.FC<Props> = ({ token, activeSubmenu, onSelectSubmenu, showToast }) => {
   const [section, setSection] = useState<'signed' | 'templates'>(() =>
     activeSubmenu === 'agreement-templates' ? 'templates' : 'signed'
   );
@@ -315,7 +317,10 @@ export const SuperAdminAgreementsManager: React.FC<Props> = ({ token, activeSubm
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setSection('signed')}
+            onClick={() => {
+              setSection('signed');
+              onSelectSubmenu?.('agreements', 'signed-agreements');
+            }}
             className={`h-9 px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
               section === 'signed'
                 ? 'bg-[#d4af37]/15 border-[#d4af37]/50 text-[#f0cf65]'
@@ -326,7 +331,10 @@ export const SuperAdminAgreementsManager: React.FC<Props> = ({ token, activeSubm
           </button>
           <button
             type="button"
-            onClick={() => setSection('templates')}
+            onClick={() => {
+              setSection('templates');
+              onSelectSubmenu?.('agreements', 'agreement-templates');
+            }}
             className={`h-9 px-3.5 rounded-xl border text-xs font-semibold transition-colors ${
               section === 'templates'
                 ? 'bg-[#d4af37]/15 border-[#d4af37]/50 text-[#f0cf65]'

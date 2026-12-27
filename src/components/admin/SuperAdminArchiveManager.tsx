@@ -16,10 +16,12 @@ import {
   Clock
 } from 'lucide-react';
 import { apiUrl } from '../../utils/api';
+import type { AdminTab } from './adminTypes';
 
 interface Props {
   token: string | null;
   activeSubmenu: string;
+  onSelectSubmenu?: (tab: AdminTab, submenuId: string) => void;
   showToast: (msg: string, type?: 'success' | 'error') => void;
 }
 
@@ -112,7 +114,7 @@ function fmtBytesLocal(bytes: number): string {
   return `${val >= 100 ? val.toFixed(0) : val.toFixed(2)} ${units[i]}`;
 }
 
-export const SuperAdminArchiveManager: React.FC<Props> = ({ token, activeSubmenu, showToast }) => {
+export const SuperAdminArchiveManager: React.FC<Props> = ({ token, activeSubmenu, onSelectSubmenu, showToast }) => {
   const [view, setView] = useState<'overview' | 'files' | 'logs'>('overview');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -427,7 +429,16 @@ export const SuperAdminArchiveManager: React.FC<Props> = ({ token, activeSubmenu
           {(['overview', 'files', 'logs'] as const).map(tab => (
             <button
               key={tab}
-              onClick={() => setView(tab)}
+              onClick={() => {
+                setView(tab);
+                const subId =
+                  tab === 'overview'
+                    ? 'archive-overview'
+                    : tab === 'files'
+                      ? 'archive-files'
+                      : 'archive-logs';
+                onSelectSubmenu?.('archive', subId);
+              }}
               className={`px-3.5 py-2 rounded-xl text-xs font-medium transition-colors ${
                 view === tab
                   ? 'bg-[#d4af37]/20 text-[#f0cf65] border border-[#d4af37]/40'
