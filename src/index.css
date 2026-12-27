@@ -146,3 +146,23 @@ html[data-theme="light"] .dashboard-root table tbody tr:hover {
   background-color: #f8fafc !important;
 }
 
+@keyframes continuousRibbon {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-33.333%);
+  }
+}
+
+.animate-ribbon {
+  display: flex;
+  width: max-content;
+  animation: continuousRibbon 40s linear infinite;
+}
+
+.animate-ribbon:hover {
+  animation-play-state: running;
+}
+
+

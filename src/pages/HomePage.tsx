@@ -46,25 +46,6 @@ export const HomePage: React.FC = () => {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [activeFaq, setActiveFaq] = useState<string | null>(null);
   const [failedPlatformImages, setFailedPlatformImages] = useState<Record<string, boolean>>({});
-  const [currentPlatformIndex, setCurrentPlatformIndex] = useState(0);
-  const [isPlatformPaused, setIsPlatformPaused] = useState(false);
-  const totalPlatforms = PLATFORMS_DIRECTORY.length;
-
-  React.useEffect(() => {
-    if (isPlatformPaused) return;
-    const timer = setInterval(() => {
-      setCurrentPlatformIndex((prev) => (prev + 1) % totalPlatforms);
-    }, 4500);
-    return () => clearInterval(timer);
-  }, [isPlatformPaused, totalPlatforms]);
-
-  const handlePrevPlatform = () => {
-    setCurrentPlatformIndex((prev) => (prev - 1 + totalPlatforms) % totalPlatforms);
-  };
-
-  const handleNextPlatform = () => {
-    setCurrentPlatformIndex((prev) => (prev + 1) % totalPlatforms);
-  };
 
   const handleSelectPlan = (planId: string) => {
     setSelectedPlanId(planId);
@@ -207,123 +188,68 @@ export const HomePage: React.FC = () => {
         </div>
       </section>
 
-      {/* SECTION 3: PLATFORM DIRECTORY SLIDESHOW / CAROUSEL */}
-      <section 
-        className="py-20 border-b border-slate-900 bg-[#060912] relative overflow-hidden"
-        onMouseEnter={() => setIsPlatformPaused(true)}
-        onMouseLeave={() => setIsPlatformPaused(false)}
-      >
-        <div className="absolute top-1/2 left-0 w-96 h-96 bg-blue-600/5 blur-[100px] rounded-full pointer-events-none" />
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-          <div className="flex flex-col md:flex-row items-start md:items-end justify-between mb-12 gap-6">
-            <div className="max-w-2xl">
-              <span className="text-xs font-mono uppercase tracking-widest text-blue-400 flex items-center gap-1.5">
-                <Globe2 className="w-3.5 h-3.5" />
-                Global &amp; Regional Streaming Network
-              </span>
-              <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold text-white font-display mt-2">
-                Available Music Streaming &amp; Store Platforms
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-300 mt-2 leading-relaxed">
-                We deliver your original masters to all major international streaming services, audiophile platforms, and regional South Asian networks.
-              </p>
-            </div>
+      {/* SECTION 3: CONTINUOUS AUTOMATIC RIBBON CAROUSEL */}
+      <section className="py-20 border-b border-slate-900 bg-[#060912] relative overflow-hidden">
+        <div className="absolute top-1/2 left-0 w-96 h-96 bg-blue-600/5 blur-[120px] rounded-full pointer-events-none" />
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-12 relative z-10 text-center max-w-2xl">
+          <span className="text-xs font-mono uppercase tracking-widest text-blue-400 inline-flex items-center gap-1.5">
+            <Globe2 className="w-3.5 h-3.5" />
+            Global &amp; Regional Streaming Network
+          </span>
+          <h2 className="text-2xl sm:text-3xl md:text-4xl font-bold text-white font-display mt-2">
+            Available Music Streaming &amp; Store Platforms
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-300 mt-2 leading-relaxed">
+            We deliver your original masters to all major international streaming services, audiophile platforms, and regional South Asian networks automatically and securely.
+          </p>
+        </div>
 
-            {/* Carousel Controls */}
-            <div className="flex items-center gap-3 shrink-0">
-              <button
-                onClick={() => setIsPlatformPaused(!isPlatformPaused)}
-                aria-label={isPlatformPaused ? "Resume Autoplay" : "Pause Autoplay"}
-                className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white hover:border-slate-700 transition-colors"
-                title={isPlatformPaused ? "Resume Autoplay" : "Pause Autoplay"}
+        {/* Infinite Ribbon Conveyor Belt */}
+        <div className="w-full overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_8%,black_92%,transparent)]">
+          <div className="animate-ribbon py-4">
+            {[...PLATFORMS_DIRECTORY, ...PLATFORMS_DIRECTORY, ...PLATFORMS_DIRECTORY].map((p, index) => (
+              <div
+                key={`${p.id}-${index}`}
+                className="w-[300px] sm:w-[340px] shrink-0 mx-3.5 p-6 rounded-2xl bg-[#090e1a] border border-slate-800/90 hover:border-blue-500/60 hover:shadow-2xl hover:shadow-blue-500/15 hover:-translate-y-1.5 transition-all duration-300 flex flex-col justify-between group"
               >
-                {isPlatformPaused ? <Play className="w-4 h-4 text-blue-400" /> : <Pause className="w-4 h-4 text-slate-400" />}
-              </button>
-              <div className="flex items-center gap-1.5">
-                <button
-                  onClick={handlePrevPlatform}
-                  aria-label="Previous Platforms"
-                  className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white hover:border-slate-700 hover:bg-slate-800 transition-all"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
-                <button
-                  onClick={handleNextPlatform}
-                  aria-label="Next Platforms"
-                  className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white hover:border-slate-700 hover:bg-slate-800 transition-all"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Carousel Slide Track (Showing multiple cards on desktop, responsive on mobile/tablet) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {[0, 1, 2, 3].map((offset) => {
-              const platformIndex = (currentPlatformIndex + offset) % totalPlatforms;
-              const p = PLATFORMS_DIRECTORY[platformIndex];
-              return (
-                <div
-                  key={`${p.id}-${offset}`}
-                  className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800/90 hover:border-blue-500/60 hover:shadow-2xl hover:shadow-blue-500/15 hover:-translate-y-1.5 transition-all duration-300 flex flex-col justify-between group cursor-pointer"
-                  onClick={() => setCurrentPlatformIndex(platformIndex)}
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-4">
-                      <div className="w-12 h-12 rounded-2xl overflow-hidden border border-slate-700/80 bg-slate-950 flex items-center justify-center shrink-0 shadow-inner group-hover:scale-110 transition-transform duration-300">
-                        {!failedPlatformImages[p.id] ? (
-                          <img
-                            src={p.imageUrl}
-                            alt={`${p.name} music distribution platform logo`}
-                            width={48}
-                            height={48}
-                            loading="lazy"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            onError={() => setFailedPlatformImages(prev => ({ ...prev, [p.id]: true }))}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                        ) : (
-                          <Disc3 className="w-6 h-6 text-blue-400" />
-                        )}
-                      </div>
-                      <span className="text-[10px] font-mono px-2.5 py-1 rounded-full bg-blue-950/80 text-blue-300 border border-blue-800/50">
-                        {p.category}
-                      </span>
+                <div>
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="w-12 h-12 rounded-2xl overflow-hidden border border-slate-700/80 bg-slate-950 flex items-center justify-center shrink-0 shadow-inner group-hover:scale-110 transition-transform duration-300">
+                      {!failedPlatformImages[p.id] ? (
+                        <img
+                          src={p.imageUrl}
+                          alt={`${p.name} music distribution platform logo`}
+                          width={48}
+                          height={48}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={() => setFailedPlatformImages(prev => ({ ...prev, [p.id]: true }))}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <Disc3 className="w-6 h-6 text-blue-400" />
+                      )}
                     </div>
-
-                    <h3 className="text-base font-bold text-white font-display group-hover:text-blue-300 transition-colors">
-                      {p.name}
-                    </h3>
-                    <div className="text-xs font-medium text-blue-400 mt-0.5">{p.type}</div>
-                    <p className="text-xs text-slate-300 mt-2.5 leading-relaxed line-clamp-3">
-                      {p.description}
-                    </p>
+                    <span className="text-[10px] font-mono px-2.5 py-1 rounded-full bg-blue-950/80 text-blue-300 border border-blue-800/50">
+                      {p.category}
+                    </span>
                   </div>
 
-                  <div className="mt-6 pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400 font-mono">
-                    <span>{p.region}</span>
-                    <span className="text-blue-400 group-hover:translate-x-1 transition-transform">Active →</span>
-                  </div>
+                  <h3 className="text-base font-bold text-white font-display group-hover:text-blue-300 transition-colors">
+                    {p.name}
+                  </h3>
+                  <div className="text-xs font-medium text-blue-400 mt-0.5">{p.type}</div>
+                  <p className="text-xs text-slate-300 mt-2.5 leading-relaxed line-clamp-3">
+                    {p.description}
+                  </p>
                 </div>
-              );
-            })}
-          </div>
 
-          {/* Pagination Indicators / Dots */}
-          <div className="flex items-center justify-center gap-2 mt-10">
-            {PLATFORMS_DIRECTORY.map((_, idx) => (
-              <button
-                key={idx}
-                onClick={() => setCurrentPlatformIndex(idx)}
-                aria-label={`Go to slide ${idx + 1}`}
-                className={`h-2 rounded-full transition-all duration-300 ${
-                  idx === currentPlatformIndex
-                    ? 'w-8 bg-blue-500 shadow-sm shadow-blue-500/50'
-                    : 'w-2 bg-slate-800 hover:bg-slate-700'
-                }`}
-              />
+                <div className="mt-6 pt-3 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400 font-mono">
+                  <span>{p.region}</span>
+                  <span className="text-blue-400 group-hover:translate-x-1 transition-transform">Active →</span>
+                </div>
+              </div>
             ))}
           </div>
         </div>
