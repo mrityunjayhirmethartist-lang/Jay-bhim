@@ -4728,6 +4728,40 @@ superAdminRoutes.get('/api/super-admin/infrastructure', requireSuperAdmin, async
   }
 });
 
+// Temporary read-only Super Admin endpoint to verify production database identity
+// without exposing DATABASE_URL, credentials, connection strings, tokens, or secrets.
+superAdminRoutes.get('/api/super-admin/database-identity', requireSuperAdmin, async (c) => {
+  const sql = c.get('sql');
+  c.header('Cache-Control', 'no-store');
+  try {
+    const result = await sql.query<{
+      database_name: string | null;
+      schema_name: string | null;
+      database_user: string | null;
+    }>(`
+      SELECT
+        current_database() AS database_name,
+        current_schema() AS schema_name,
+        current_user AS database_user;
+    `);
+    const row = result.rows[0];
+    return c.json({
+      success: true,
+      database_name: row?.database_name ?? null,
+      schema_name: row?.schema_name ?? null,
+      database_user: row?.database_user ?? null
+    });
+  } catch {
+    return c.json(
+      {
+        success: false,
+        error: 'Unable to read database identity.'
+      },
+      503
+    );
+  }
+});
+
 superAdminRoutes.get('/api/super-admin/infrastructure/backup', requireSuperAdmin, async (c) => {
   const admin = (await getAuthenticatedUser(c))!;
   const sql = c.get('sql');

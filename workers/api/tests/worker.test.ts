@@ -5,8 +5,6 @@ import { hashPassword, hmacSha256Hex, sha256Hex } from '../src/lib/crypto';
 import { ensureUserUnsubscribeToken } from '../src/lib/automationHelpers';
 import { parseCsvPreview, parseXlsxPreview } from '../src/lib/spreadsheet';
 import { MIME_CSV, MIME_XLSX } from '../src/lib/xlsxGenerator';
-import { parseCsvPreview, parseXlsxPreview } from '../src/lib/spreadsheet';
-import { MIME_CSV, MIME_XLSX } from '../src/lib/xlsxGenerator';
 
 /**
  * In-memory PostgreSQL-compatible stateful SqlDriver shared across separate
@@ -60,6 +58,20 @@ function createMockPgDriver(): SqlDriver {
 
       if (sql === 'SELECT 1') {
         return ok([{ '?column?': 1 }] as any);
+      }
+
+      if (
+        sqlLower.includes('current_database()') &&
+        sqlLower.includes('current_schema()') &&
+        sqlLower.includes('current_user')
+      ) {
+        return ok([
+          {
+            database_name: 'neondb',
+            schema_name: 'public',
+            database_user: 'neondb_owner'
+          } as T
+        ]);
       }
 
       if (sqlLower.includes("to_regclass('public.users')")) {
@@ -4713,6 +4725,98 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
         (await req(workerA, `/api/ai/releases/rel_hindi_a/report?format=${forbiddenFormat}`, { headers: { Authorization: `Bearer ${artistA.token}` } })).status
       ).toBe(400);
     }
+  });
+
+  it('serves read-only GET /api/super-admin/database-identity only to Super Admin and never exposes secrets', async () => {
+    const saToken = await loginSuperAdmin();
+    const artist = await registerAndVerifyArtist('db-id-artist@example.com');
+
+    // Create a non-Super-Admin 'admin' user to ensure strict Super Admin-only access
+    const adminPasswordHash = await hashPassword('AdminDbIdPass!99');
+    await mockSql.query(
+      `INSERT INTO users (id, email, full_name, country, password_hash, role, is_active, is_test_user, account_status, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      ['usr_dbid_admin', 'dbid-admin@naadferry.in', 'Ops Admin', 'India', adminPasswordHash, 'admin', true, false, 'active', new Date().toISOString()]
+    );
+    const opsAdminToken = 'ops-admin-dbid-token';
+    await mockSql.query(
+      `INSERT INTO sessions (token, user_id, expires_at, created_at_ms, last_seen_at_ms) VALUES ($1,$2,$3,$4,$5)`,
+      [opsAdminToken, 'usr_dbid_admin', Date.now() + 3_600_000, Date.now(), Date.now()]
+    );
+
+    // 1. Public / unauthenticated access rejected (401)
+    expect((await req(workerA, '/api/super-admin/database-identity')).status).toBe(401);
+    expect(
+      (await req(workerA, '/api/super-admin/database-identity', { headers: { Authorization: 'Bearer invalid-token' } })).status
+    ).toBe(401);
+    expect(
+      (await req(workerA, '/api/super-admin/database-identity', { headers: { Authorization: 'Bearer cookie-session' } })).status
+    ).toBe(401);
+
+    // 2. Artist access rejected (403)
+    expect(
+      (await req(workerA, '/api/super-admin/database-identity', { headers: { Authorization: `Bearer ${artist.token}` } })).status
+    ).toBe(403);
+
+    // 3. Secondary non-Super Admin access rejected (403)
+    expect(
+      (await req(workerA, '/api/super-admin/database-identity', { headers: { Authorization: `Bearer ${opsAdminToken}` } })).status
+    ).toBe(403);
+
+    // 4. Super Admin access via Bearer token succeeds with ONLY the 3 identity fields + success
+    const bearerRes = await req(workerA, '/api/super-admin/database-identity', {
+      headers: { Authorization: `Bearer ${saToken}` }
+    });
+    expect(bearerRes.status).toBe(200);
+    expect(bearerRes.headers.get('Cache-Control')).toContain('no-store');
+    const bearerJson = (await bearerRes.json()) as Record<string, unknown>;
+    expect(Object.keys(bearerJson).sort()).toEqual(['database_name', 'database_user', 'schema_name', 'success']);
+    expect(bearerJson).toEqual({
+      success: true,
+      database_name: 'neondb',
+      schema_name: 'public',
+      database_user: 'neondb_owner'
+    });
+    const rawBody = JSON.stringify(bearerJson);
+    expect(rawBody).not.toContain('DATABASE_URL');
+    expect(rawBody).not.toContain('postgres://');
+    expect(rawBody).not.toContain('postgresql://');
+    expect(rawBody).not.toContain(saToken);
+
+    // 5. Super Admin access via HttpOnly session cookie also succeeds
+    const cookieRes = await req(workerB, '/api/super-admin/database-identity', {
+      headers: { Cookie: `rad_session=${saToken}` }
+    });
+    expect(cookieRes.status).toBe(200);
+    expect(await cookieRes.json()).toEqual({
+      success: true,
+      database_name: 'neondb',
+      schema_name: 'public',
+      database_user: 'neondb_owner'
+    });
+
+    // 6. Query failure returns sanitized 503 without leaking connection details
+    const leakingErrSql: SqlDriver = {
+      async query(rawSql, params) {
+        if (rawSql.toLowerCase().includes('current_database()')) {
+          throw new Error('Failed connecting to postgresql://secret:pass@ep-hidden.neon.tech/neondb');
+        }
+        return mockSql.query(rawSql, params);
+      }
+    };
+    const failingWorker = createApp({ sqlDriverFactory: () => leakingErrSql, fetchImpl: stubFetch });
+    const failRes = await req(failingWorker, '/api/super-admin/database-identity', {
+      headers: { Authorization: `Bearer ${saToken}` }
+    });
+    expect(failRes.status).toBe(503);
+    const failBody = await failRes.text();
+    expect(failBody).not.toContain('postgresql://');
+    expect(failBody).not.toContain('secret:pass');
+    expect(failBody).not.toContain('ep-hidden');
+    expect(JSON.parse(failBody)).toEqual({
+      success: false,
+      error: 'Unable to read database identity.'
+    });
   });
 });
 
