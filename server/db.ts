@@ -81,28 +81,53 @@ export async function initDatabase(): Promise<void> {
     activeUrl.includes('supabase.co') ||
     activeUrl.includes('sslmode=require');
 
-  pool = new Pool({
-    connectionString: activeUrl,
-    ssl: useSsl ? { rejectUnauthorized: false } : undefined,
-    max: 10,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 10000
-  });
+  const maxAttempts = isCloudRun && !isRender ? 3 : 2;
+  const retryablePattern = /connection terminated|econnreset|etimedout|epipe|timeout|57p01|57p03|enotfound|econnrefused/i;
+  let lastError: Error | null = null;
 
-  pool.on('error', (err) => {
-    console.error('[Naadferry DB] Unexpected PostgreSQL pool error:', err.message);
-  });
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const candidatePool = new Pool({
+      connectionString: activeUrl,
+      ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+      max: 10,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 15000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10000
+    });
 
-  try {
-    await pool.query('SELECT 1');
-    dbEnabled = true;
-    console.log(`[Naadferry DB] Connected to PostgreSQL (${activeHost || 'configured host'}) successfully.`);
-  } catch (err: any) {
-    if (isProduction && !(isCloudRun && !isRender)) {
-      throw new Error(`[FATAL] Failed to connect to PostgreSQL in production: ${err.message}`);
+    candidatePool.on('error', (err) => {
+      console.error('[Naadferry DB] Unexpected PostgreSQL pool error:', err.message);
+    });
+
+    try {
+      await candidatePool.query('SELECT 1');
+      pool = candidatePool;
+      dbEnabled = true;
+      console.log(
+        `[Naadferry DB] Connected to PostgreSQL (${activeHost || 'configured host'}) successfully${attempt > 1 ? ` on attempt ${attempt}` : ''}.`
+      );
+      lastError = null;
+      break;
+    } catch (err: any) {
+      lastError = err instanceof Error ? err : new Error(String(err?.message || err));
+      await candidatePool.end().catch(() => {});
+      const isRetryable = retryablePattern.test(`${lastError.message} ${(err as any)?.code || ''}`);
+      if (attempt < maxAttempts && isRetryable) {
+        const delayMs = attempt === 1 ? 750 : 1500;
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+      break;
     }
-    console.error(
-      `[Naadferry DB] PostgreSQL connection failed (${isCloudRun ? 'Cloud Run preview' : 'development'}): ${err.message}`
+  }
+
+  if (lastError) {
+    if (isProduction && !(isCloudRun && !isRender)) {
+      throw new Error(`[FATAL] Failed to connect to PostgreSQL in production: ${lastError.message}`);
+    }
+    console.warn(
+      `[Naadferry DB] PostgreSQL unavailable (${isCloudRun ? 'Cloud Run preview' : 'development'}): ${lastError.message}. Falling back to in-memory storage.`
     );
     pool = null;
     dbEnabled = false;

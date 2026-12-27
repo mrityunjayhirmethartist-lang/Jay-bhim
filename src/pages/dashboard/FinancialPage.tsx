@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { apiUrl } from '../../utils/api';
 import { downloadSpreadsheetReport, type SpreadsheetFormat } from '../../utils/reportDownload';
-import { downloadSpreadsheetReport, type SpreadsheetFormat } from '../../utils/reportDownload';
 import {
   ResponsiveContainer,
   AreaChart,
