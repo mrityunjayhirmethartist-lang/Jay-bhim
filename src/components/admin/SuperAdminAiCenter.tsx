@@ -11,6 +11,7 @@ import {
   Cpu
 } from 'lucide-react';
 import { apiUrl } from '../../utils/api';
+import { downloadSpreadsheetReport, type SpreadsheetFormat } from '../../utils/reportDownload';
 import type { OwnerApprovalProposalInput } from './adminTypes';
 
 interface Props {
@@ -127,20 +128,15 @@ export const SuperAdminAiReviewCenter: React.FC<Props> = ({
     }
   };
 
-  const downloadReport = async (releaseId: string) => {
+  const downloadReport = async (releaseId: string, format: SpreadsheetFormat = 'xlsx') => {
     if (!token) return;
     try {
-      const res = await fetch(apiUrl(`/api/ai/releases/${releaseId}/report`), {
-        headers: { Authorization: `Bearer ${token}` }
+      const { filename } = await downloadSpreadsheetReport({
+        path: `/api/ai/releases/${releaseId}/report?format=${format}`,
+        token,
+        fallbackFilename: `Naadferry_Compliance_Report_${releaseId}.${format}`
       });
-      if (!res.ok) throw new Error('Compliance report not available yet.');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `Naadferry_Compliance_Report_${releaseId}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      showToast('ok', `Downloaded ${filename}`);
     } catch (err: any) {
       showToast('err', err.message);
     }
@@ -366,12 +362,18 @@ export const SuperAdminAiReviewCenter: React.FC<Props> = ({
                   {detail.release.artist} · {detail.owner?.email} · Status: {detail.release.status}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={() => downloadReport(detail.release.id)}
+                  onClick={() => downloadReport(detail.release.id, 'xlsx')}
+                  className="h-9 px-3 rounded-xl bg-[#d4af37] hover:bg-[#e5c158] text-[#090a0e] inline-flex items-center gap-1.5 font-semibold"
+                >
+                  <Download className="w-3.5 h-3.5" /> Excel (.xlsx)
+                </button>
+                <button
+                  onClick={() => downloadReport(detail.release.id, 'csv')}
                   className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-slate-200 inline-flex items-center gap-1.5 font-medium"
                 >
-                  <Download className="w-3.5 h-3.5" /> Download Report
+                  <Download className="w-3.5 h-3.5" /> CSV (.csv)
                 </button>
                 <button
                   onClick={() => setDetail(null)}

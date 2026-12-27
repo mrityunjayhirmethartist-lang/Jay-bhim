@@ -35,9 +35,17 @@ import {
 import { randomHex } from '../lib/crypto';
 import { sendArtistNotificationEmail } from '../lib/email';
 import { generateRoyaltyForecast } from '../lib/forecast';
-import { filterMonthlyRoyalties, generateRoyaltyCsv, generateRoyaltyPdfBytes } from '../lib/pdf';
+import { filterMonthlyRoyalties } from '../lib/pdf';
+import {
+  ARTIST_REPORT_CATALOG,
+  ROYALTY_COLUMNS,
+  buildForecastExportSpec,
+  buildRoyaltyRows,
+  generateArtistReport
+} from '../lib/reportingService';
 import { parseJsonBody } from '../lib/requestBody';
 import { getStoredMedia, saveUploadedMedia, validateImageMagicBytes } from '../lib/storage';
+import { SpreadsheetSheetInput, buildSpreadsheetResponse, validateExportFormat } from '../lib/xlsxGenerator';
 import {
   archiveBytesToGoogleDrive,
   attachReleaseToArchive,
@@ -1241,14 +1249,76 @@ dashboardRoutes.post('/api/dashboard/payout', requireApprovedArtist, async (c) =
   });
 });
 
-// 8. Royalties Export & ML Forecast
+// 8. Universal Artist Spreadsheet Reports, Royalties Export & ML Forecast
+dashboardRoutes.get('/api/dashboard/reports', requireApprovedArtist, async (c) => {
+  const user = await getAuthenticatedUser(c);
+  if (!user) return c.json({ error: 'Unauthorized.' }, 401);
+
+  const type = String(c.req.query('type') || 'royalty-statement').trim().toLowerCase();
+  const mode = String(c.req.query('mode') || '').trim().toLowerCase();
+  const isPreview = mode === 'preview' || c.req.query('preview') === 'true';
+  const fromDate = c.req.query('fromDate') || undefined;
+  const toDate = c.req.query('toDate') || undefined;
+  const fromMonth = c.req.query('fromMonth') || undefined;
+  const toMonth = c.req.query('toMonth') || undefined;
+  const month = c.req.query('month') || undefined;
+  const status = c.req.query('status') || undefined;
+
+  if (!isPreview) {
+    const formatCheck = validateExportFormat(c.req.query('format'), 'xlsx');
+    if (!formatCheck.ok) {
+      return c.json({ error: formatCheck.error }, 400);
+    }
+  }
+
+  try {
+    const report = await generateArtistReport({
+      sql: c.get('sql'),
+      rawType: type,
+      user,
+      filters: { fromDate, toDate, fromMonth, toMonth, month, status }
+    });
+
+    if (isPreview) {
+      return c.json({
+        ok: true,
+        reportType: report.reportType,
+        title: report.title,
+        generatedAt: report.generatedAt,
+        dataSource: report.dataSource,
+        summary: report.summary,
+        headers: report.headers,
+        columns: report.columns,
+        rows: report.rows,
+        filtersApplied: report.filtersApplied,
+        catalog: ARTIST_REPORT_CATALOG
+      });
+    }
+
+    const formatCheck = validateExportFormat(c.req.query('format'), 'xlsx');
+    if (!formatCheck.ok) {
+      return c.json({ error: formatCheck.error }, 400);
+    }
+
+    return buildSpreadsheetResponse({
+      format: formatCheck.format,
+      filenameBase: report.filenameBase,
+      sheets: report.sheets,
+      meta: report.meta
+    });
+  } catch (err: any) {
+    const statusCode = Number(err?.statusCode) || 500;
+    return c.json({ error: err?.message || 'Failed to generate artist spreadsheet report.' }, statusCode as any);
+  }
+});
+
 dashboardRoutes.get('/api/dashboard/royalties/export', requireApprovedArtist, async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
-  const rawFormat = String(c.req.query('format') || 'csv').trim().toLowerCase();
-  if (rawFormat !== 'csv' && rawFormat !== 'pdf') {
-    return c.json({ error: 'Unsupported export format. Allowed formats: csv, pdf.' }, 400);
+  const formatCheck = validateExportFormat(c.req.query('format'), 'xlsx');
+  if (!formatCheck.ok) {
+    return c.json({ error: formatCheck.error }, 400);
   }
 
   const sql = c.get('sql');
@@ -1274,30 +1344,50 @@ dashboardRoutes.get('/api/dashboard/royalties/export', requireApprovedArtist, as
     '_'
   );
 
-  if (rawFormat === 'pdf') {
-    const scopeLabel = targetMonth || (fromMonth || toMonth ? `${fromMonth || 'Start'} to ${toMonth || 'Latest'}` : 'All Available Cycles');
-    const pdfBytes = generateRoyaltyPdfBytes(records, dashboard.topTracks || [], {
-      artistName: user.fullName || 'Artist Account',
-      artistEmail: user.email,
-      scopeLabel,
-      statusFilter: statusFilter || 'All',
-      generatedAtIso: new Date().toISOString()
-    });
-    return new Response(pdfBytes as any, {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="Naadferry_Royalty_Summary_${scopeSlug}.pdf"`
-      }
+  const royaltyRows = buildRoyaltyRows(records);
+  const sheets: SpreadsheetSheetInput[] = [
+    {
+      name: 'Royalty Statement',
+      columns: ROYALTY_COLUMNS,
+      rows: royaltyRows,
+      freezeHeader: true
+    }
+  ];
+
+  const topTracks = Array.isArray(realFinance.topTracks) && realFinance.topTracks.length > 0 ? realFinance.topTracks : dashboard.topTracks || [];
+  if (topTracks.length > 0) {
+    sheets.push({
+      name: 'Track Performance',
+      columns: [
+        { key: 'title', header: 'Track Title', type: 'string', width: 28 },
+        { key: 'artist', header: 'Artist', type: 'string', width: 24 },
+        { key: 'topPlatform', header: 'Top Platform', type: 'string', width: 16 },
+        { key: 'streams', header: 'Streams', type: 'integer', width: 14 },
+        { key: 'royalties', header: 'Net Royalty (INR)', type: 'currency_inr', width: 18 }
+      ],
+      rows: topTracks.map((t) => ({
+        title: t.title,
+        artist: t.artist || user.fullName,
+        topPlatform: t.topPlatform || 'Spotify',
+        streams: Math.round(Number(t.streams || 0)),
+        royalties: Number(Number(t.royalties || 0).toFixed(2))
+      })),
+      freezeHeader: true
     });
   }
 
-  const csv = generateRoyaltyCsv(records);
-  return new Response(csv, {
-    status: 200,
-    headers: {
-      'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': `attachment; filename="Naadferry_Royalty_Statement_${scopeSlug}.csv"`
+  return buildSpreadsheetResponse({
+    format: formatCheck.format,
+    filenameBase: `Naadferry_Royalty_Statement_${scopeSlug}`,
+    sheets,
+    meta: {
+      title: 'Artist Royalty Statement',
+      category: 'royalty-statement',
+      generatedByRole: String(user.role || 'ARTIST').toUpperCase(),
+      generatedByEmail: user.email,
+      generatedAt: new Date().toISOString(),
+      filtersSummary: `Scope: ${targetMonth || (fromMonth || toMonth ? `${fromMonth || 'Start'} to ${toMonth || 'Latest'}` : 'All Cycles')} | Status: ${statusFilter}`,
+      recordCount: records.length
     }
   });
 });
@@ -1340,6 +1430,11 @@ dashboardRoutes.get('/api/dashboard/royalties/forecast/export', requireApprovedA
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
+  const formatCheck = validateExportFormat(c.req.query('format'), 'xlsx');
+  if (!formatCheck.ok) {
+    return c.json({ error: formatCheck.error }, 400);
+  }
+
   const realFinance = await computeRealFinancialSummary(c.get('sql'), user.id);
   if (realFinance.dataUnavailable) {
     return c.json({ error: 'Data Unavailable: Unable to query verified royalty statements.', dataUnavailable: true }, 503);
@@ -1349,45 +1444,35 @@ dashboardRoutes.get('/api/dashboard/royalties/forecast/export', requireApprovedA
     rawModel === 'holt_winters' || rawModel === 'linear_regression' || rawModel === 'polynomial' ? rawModel : 'ensemble';
   const rawScenario = c.req.query('scenario') || '';
   const scenario: ForecastScenario = rawScenario === 'conservative' || rawScenario === 'optimistic' ? rawScenario : 'baseline';
+  const conf = Number(c.req.query('confidenceLevel'));
+  const confidenceLevel = conf === 80 ? 80 : conf === 90 ? 90 : 95;
+  const plannedReleases = Math.max(0, Math.min(4, Number(c.req.query('plannedReleases')) || 0));
+  const playlistTraction = c.req.query('playlistTraction') === 'true' || c.req.query('playlistPlacements') === '1';
 
-  const forecast = generateRoyaltyForecast(realFinance.monthlyRoyalties || [], { modelType, scenario, confidenceLevel: 95 });
-  if (!forecast.available) {
+  const spec = buildForecastExportSpec({
+    monthlyRoyalties: realFinance.monthlyRoyalties || [],
+    modelType,
+    scenario,
+    confidenceLevel,
+    plannedReleases,
+    playlistTraction,
+    user
+  });
+  if (!spec.available) {
     return c.json(
       {
-        error: forecast.unavailableReason || 'Forecast Unavailable – Waiting for Verified Historical Data.',
+        error: spec.reason || 'Forecast Unavailable – Waiting for Verified Historical Data.',
         available: false
       },
       409
     );
   }
-  const headers = [
-    'Month',
-    'Cycle Label',
-    'Record Type',
-    'Status / Model',
-    'Projected / Actual Net Royalty (INR)',
-    'Lower Bound (95% CI)',
-    'Upper Bound (95% CI)',
-    'Projected Streams'
-  ];
-  const rows = forecast.combinedChartData.map((pt) => [
-    pt.month,
-    pt.monthLabel,
-    pt.isForecast ? 'Forecast (ML Projections)' : 'Historical Actuals',
-    pt.isForecast ? `${modelType.toUpperCase()} (${scenario})` : pt.status || 'Verified',
-    (pt.isForecast ? pt.forecastNet : pt.actualNet || 0)?.toFixed(2),
-    pt.lowerBound !== undefined ? pt.lowerBound.toFixed(2) : 'N/A',
-    pt.upperBound !== undefined ? pt.upperBound.toFixed(2) : 'N/A',
-    String(pt.isForecast ? pt.forecastStreams : pt.actualStreams || 0)
-  ]);
 
-  const csvContent = [headers.join(','), ...rows.map((r) => r.map((v) => `"${v || ''}"`).join(','))].join('\n');
-  return new Response(csvContent, {
-    status: 200,
-    headers: {
-      'Content-Type': 'text/csv; charset=utf-8',
-      'Content-Disposition': `attachment; filename="Naadferry_ML_Royalty_Forecast.csv"`
-    }
+  return buildSpreadsheetResponse({
+    format: formatCheck.format,
+    filenameBase: `Naadferry_ML_Royalty_Forecast_${modelType}_${scenario}`,
+    sheets: spec.sheets,
+    meta: spec.meta
   });
 });
 

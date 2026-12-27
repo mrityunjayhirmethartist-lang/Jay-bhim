@@ -25,7 +25,8 @@ const OVERVIEW_SUBMENU_PATHS: Record<string, string> = {
   'user-analytics': '/super-admin/user-analytics',
   'release-analytics': '/super-admin/release-analytics',
   'revenue-analytics': '/super-admin/revenue-analytics',
-  'platform-activity': '/super-admin/platform-activity'
+  'platform-activity': '/super-admin/platform-activity',
+  'platform-reports': '/super-admin/platform-reports'
 };
 
 const OVERVIEW_PATH_TO_SUBMENU: Record<string, string> = {
@@ -34,7 +35,8 @@ const OVERVIEW_PATH_TO_SUBMENU: Record<string, string> = {
   '/super-admin/user-analytics': 'user-analytics',
   '/super-admin/release-analytics': 'release-analytics',
   '/super-admin/revenue-analytics': 'revenue-analytics',
-  '/super-admin/platform-activity': 'platform-activity'
+  '/super-admin/platform-activity': 'platform-activity',
+  '/super-admin/platform-reports': 'platform-reports'
 };
 
 export function normalizeSuperAdminPath(pathname: string): string {

@@ -12,6 +12,11 @@ import {
 } from '../../data/pricingData';
 import { ARTIST_DASHBOARD_CONTACTS } from '../../data/emailDirectory';
 import { apiUrl, parseJsonSafe, formatNetworkError } from '../../utils/api';
+import {
+  buildReportAuthHeaders,
+  downloadSpreadsheetReport,
+  type SpreadsheetFormat
+} from '../../utils/reportDownload';
 import { AdminReleaseManagement } from '../../components/admin/AdminReleaseManagement';
 import {
   Tag,
@@ -19,6 +24,7 @@ import {
   CheckCircle2,
   AlertCircle,
   FileText,
+  FileSpreadsheet,
   Download,
   Wallet,
   Users,
@@ -1110,7 +1116,82 @@ export const ReportsPage: React.FC = () => {
     setStatusFilter('All');
   };
 
-  const handleExport = async (format: 'csv' | 'pdf', month?: string) => {
+  // Universal Artist Report Center State (all 8 categories)
+  const artistReportCategories = [
+    { id: 'royalty-statement', label: 'Royalty Statement' },
+    { id: 'revenue', label: 'Revenue Report' },
+    { id: 'my-releases', label: 'My Releases Report' },
+    { id: 'release-status', label: 'Release Status Report' },
+    { id: 'payment-history', label: 'Payment History' },
+    { id: 'order-history', label: 'Order History' },
+    { id: 'subscription', label: 'Subscription Report' },
+    { id: 'distribution', label: 'Distribution Report' }
+  ];
+  const [selectedReportCategory, setSelectedReportCategory] = useState<string>('royalty-statement');
+  const [catFromDate, setCatFromDate] = useState<string>('');
+  const [catToDate, setCatToDate] = useState<string>('');
+  const [catReport, setCatReport] = useState<any | null>(null);
+  const [catLoading, setCatLoading] = useState<boolean>(false);
+
+  const loadArtistCategoryReport = async (catType = selectedReportCategory) => {
+    if (!token) return;
+    setSelectedReportCategory(catType);
+    setCatLoading(true);
+    setExportNotice(null);
+    try {
+      const q = new URLSearchParams();
+      q.set('type', catType);
+      q.set('mode', 'preview');
+      if (catFromDate) q.set('fromDate', catFromDate);
+      if (catToDate) q.set('toDate', catToDate);
+      const res = await fetch(apiUrl(`/api/dashboard/reports?${q.toString()}`), {
+        credentials: 'include',
+        headers: buildReportAuthHeaders(token)
+      });
+      const data = await parseJsonSafe(res);
+      if (!res.ok) throw new Error(data?.error || 'Failed to generate report.');
+      setCatReport(data);
+    } catch (err: any) {
+      setExportNotice({
+        type: 'err',
+        text: formatNetworkError(err, 'Unable to generate report preview.')
+      });
+    } finally {
+      setCatLoading(false);
+    }
+  };
+
+  const handleDownloadArtistCategoryReport = async (format: SpreadsheetFormat) => {
+    if (!token) return;
+    const key = `cat:${format}:${selectedReportCategory}`;
+    setExportingKey(key);
+    setExportNotice(null);
+    try {
+      const q = new URLSearchParams();
+      q.set('type', selectedReportCategory);
+      q.set('format', format);
+      if (catFromDate) q.set('fromDate', catFromDate);
+      if (catToDate) q.set('toDate', catToDate);
+      const { filename } = await downloadSpreadsheetReport({
+        path: `/api/dashboard/reports?${q.toString()}`,
+        token,
+        fallbackFilename: `Naadferry_${selectedReportCategory}_Report.${format}`
+      });
+      setExportNotice({
+        type: 'ok',
+        text: `Downloaded ${filename} (${format.toUpperCase()}).`
+      });
+    } catch (err: any) {
+      setExportNotice({
+        type: 'err',
+        text: formatNetworkError(err, `Failed to export ${format.toUpperCase()} report.`)
+      });
+    } finally {
+      setExportingKey(null);
+    }
+  };
+
+  const handleExport = async (format: SpreadsheetFormat, month?: string) => {
     if (!token) return;
     const key = `${format}:${month || 'summary'}`;
     setExportingKey(key);
@@ -1126,41 +1207,18 @@ export const ReportsPage: React.FC = () => {
       if (statusFilter && statusFilter !== 'All') params.set('status', statusFilter);
     }
 
+    const scopeSlug = month
+      ? month
+      : fromMonth || toMonth
+        ? `${fromMonth || 'Start'}_to_${toMonth || 'Latest'}`
+        : 'All_Time';
+
     try {
-      const res = await fetch(apiUrl(`/api/dashboard/royalties/export?${params.toString()}`), {
-        headers: { Authorization: `Bearer ${token}` }
+      const { filename } = await downloadSpreadsheetReport({
+        path: `/api/dashboard/royalties/export?${params.toString()}`,
+        token,
+        fallbackFilename: `Naadferry_Royalty_Statement_${scopeSlug}.${format}`
       });
-
-      if (!res.ok) {
-        let errorMessage = `Export failed (HTTP ${res.status}).`;
-        try {
-          const errData = await parseJsonSafe(res);
-          if (errData?.error) errorMessage = errData.error;
-        } catch {
-          // Keep HTTP fallback error
-        }
-        setExportNotice({ type: 'err', text: errorMessage });
-        return;
-      }
-
-      const blob = await res.blob();
-      const scopeSlug = month
-        ? month
-        : fromMonth || toMonth
-          ? `${fromMonth || 'Start'}_to_${toMonth || 'Latest'}`
-          : 'All_Time';
-      const ext = format === 'pdf' ? 'pdf' : 'csv';
-      const prefix = format === 'pdf' ? 'Naadferry_Royalty_Summary' : 'Naadferry_Royalty_Statement';
-      const filename = `${prefix}_${scopeSlug}.${ext}`;
-
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(blobUrl);
 
       setExportNotice({
         type: 'ok',
@@ -1181,9 +1239,9 @@ export const ReportsPage: React.FC = () => {
       <div className="space-y-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold text-white font-display">Royalty Statements & Stream Reports</h1>
+            <h1 className="text-2xl font-bold text-white font-display">Royalty Statements &amp; Stream Reports</h1>
             <p className="text-xs text-slate-400">
-              Monthly DSP reconciliation statements with summary analytics and PDF / CSV exports
+              Monthly DSP reconciliation statements and artist catalog spreadsheets in Microsoft Excel (.xlsx) and CSV (.csv)
             </p>
           </div>
 
@@ -1200,15 +1258,15 @@ export const ReportsPage: React.FC = () => {
             <button
               type="button"
               disabled={loading || filteredStatements.length === 0 || exportingKey !== null}
-              onClick={() => handleExport('pdf')}
+              onClick={() => handleExport('xlsx')}
               className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-semibold flex items-center gap-2 shadow-md shadow-emerald-600/20 transition-all"
             >
-              {exportingKey === 'pdf:summary' ? (
+              {exportingKey === 'xlsx:summary' ? (
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <FileText className="w-3.5 h-3.5" />
+                <FileSpreadsheet className="w-3.5 h-3.5" />
               )}
-              <span>{exportingKey === 'pdf:summary' ? 'Generating PDF...' : 'Export Summary (.PDF)'}</span>
+              <span>{exportingKey === 'xlsx:summary' ? 'Generating Excel...' : 'Download Excel (.xlsx)'}</span>
             </button>
 
             <button
@@ -1222,7 +1280,7 @@ export const ReportsPage: React.FC = () => {
               ) : (
                 <Download className="w-3.5 h-3.5" />
               )}
-              <span>{exportingKey === 'csv:summary' ? 'Exporting CSV...' : 'Export Summary (.CSV)'}</span>
+              <span>{exportingKey === 'csv:summary' ? 'Exporting CSV...' : 'Download CSV (.csv)'}</span>
             </button>
           </div>
         </div>
@@ -1464,16 +1522,16 @@ export const ReportsPage: React.FC = () => {
                               <button
                                 type="button"
                                 disabled={exportingKey !== null}
-                                onClick={() => handleExport('pdf', s.month)}
+                                onClick={() => handleExport('xlsx', s.month)}
                                 className="px-2.5 py-1 bg-emerald-950/70 hover:bg-emerald-900/80 text-emerald-300 border border-emerald-800/70 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors disabled:opacity-50"
-                                title={`Download ${s.monthLabel} summary as PDF`}
+                                title={`Download ${s.monthLabel} statement as Excel (.xlsx)`}
                               >
-                                {exportingKey === `pdf:${s.month}` ? (
+                                {exportingKey === `xlsx:${s.month}` ? (
                                   <RefreshCw className="w-3 h-3 animate-spin" />
                                 ) : (
-                                  <FileText className="w-3 h-3" />
+                                  <FileSpreadsheet className="w-3 h-3" />
                                 )}
-                                <span>PDF</span>
+                                <span>XLSX</span>
                               </button>
                               <button
                                 type="button"
@@ -1531,6 +1589,161 @@ export const ReportsPage: React.FC = () => {
                   })}
                 </tbody>
               </table>
+            </div>
+          )}
+        </div>
+
+        {/* Universal Artist & Label Spreadsheet Reports Center */}
+        <div className="p-6 rounded-2xl bg-[#090e1a] border border-slate-800 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+            <div>
+              <h2 className="text-base font-bold text-white font-display flex items-center gap-2">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                <span>All Artist &amp; Label Spreadsheet Reports</span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Export releases, distribution status, royalties, revenue, payments, orders, and subscriptions as Excel (.xlsx) or CSV (.csv)
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={catLoading}
+                onClick={() => loadArtistCategoryReport(selectedReportCategory)}
+                className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${catLoading ? 'animate-spin' : ''}`} />
+                <span>{catReport ? 'Regenerate' : 'Generate Report'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={exportingKey !== null}
+                onClick={() => handleDownloadArtistCategoryReport('xlsx')}
+                className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{exportingKey?.startsWith('cat:xlsx') ? 'Preparing Excel...' : 'Download Excel (.xlsx)'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={exportingKey !== null}
+                onClick={() => handleDownloadArtistCategoryReport('csv')}
+                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{exportingKey?.startsWith('cat:csv') ? 'Exporting CSV...' : 'Download CSV (.csv)'}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <div className="flex items-center gap-1.5">
+              <label className="text-slate-400">From Date</label>
+              <input
+                type="date"
+                value={catFromDate}
+                onChange={(e) => setCatFromDate(e.target.value)}
+                aria-label="Category report start date"
+                className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <label className="text-slate-400">To Date</label>
+              <input
+                type="date"
+                value={catToDate}
+                onChange={(e) => setCatToDate(e.target.value)}
+                aria-label="Category report end date"
+                className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white focus:outline-none focus:border-blue-500"
+              />
+            </div>
+            {(catFromDate || catToDate) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCatFromDate('');
+                  setCatToDate('');
+                }}
+                className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-[11px]"
+              >
+                Clear Dates
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {artistReportCategories.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => loadArtistCategoryReport(cat.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                  selectedReportCategory === cat.id
+                    ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-300'
+                    : 'bg-slate-900 border border-slate-800 text-slate-400 hover:text-white'
+                }`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
+
+          {catReport && (
+            <div className="space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400">
+                <span className="font-semibold text-white">{catReport.title}</span>
+                <span className="font-mono text-[11px]">
+                  Generated {new Date(catReport.generatedAt).toLocaleString()}
+                </span>
+              </div>
+
+              {catReport.summary && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {Object.entries(catReport.summary).map(([k, v]) => (
+                    <div key={k} className="p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+                      <p className="text-[11px] text-slate-400 capitalize">{k.replace(/([A-Z])/g, ' $1')}</p>
+                      <p className="text-base font-bold text-emerald-400 font-mono mt-1">{String(v)}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="rounded-xl border border-slate-800 overflow-x-auto max-h-72">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-800 bg-slate-950 text-slate-400 font-mono text-[11px]">
+                      {(catReport.headers || []).map((h: string) => (
+                        <th key={h} className="py-2.5 px-3 font-medium whitespace-nowrap">
+                          {h}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60 text-slate-300">
+                    {(catReport.rows || []).slice(0, 50).map((row: any, rIdx: number) => {
+                      const colKeys: string[] = Array.isArray(catReport.columns)
+                        ? catReport.columns.map((c: any) => c.key)
+                        : Object.keys(row || {});
+                      return (
+                        <tr key={rIdx} className="hover:bg-slate-800/30">
+                          {colKeys.map((colKey: string, cIdx: number) => (
+                            <td key={cIdx} className="py-2 px-3 whitespace-nowrap font-mono text-[11px]">
+                              {String(row?.[colKey] ?? '—')}
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                    {(catReport.rows || []).length === 0 && (
+                      <tr>
+                        <td colSpan={catReport.headers?.length || 1} className="py-6 text-center text-slate-500">
+                          0 records found for this report category and date range.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>

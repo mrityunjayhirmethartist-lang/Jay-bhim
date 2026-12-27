@@ -962,11 +962,23 @@ export const SuperAdminDashboardPage: React.FC = () => {
 
           {activeTab === 'overview' && activeSubmenu === 'platform-activity' && (
             <PlatformActivityPage
+              token={token}
+              includeTest={includeTest}
+              showToast={showToast}
               auditLogs={auditLogs}
               users={usersList}
               releases={releasesList}
               orders={orders}
               dataUnavailable={dataUnavailable}
+            />
+          )}
+
+          {activeTab === 'overview' && activeSubmenu === 'platform-reports' && (
+            <ExecutiveReportsPanel
+              token={token}
+              includeTest={includeTest}
+              showToast={showToast}
+              title="All Platform Reports (Excel .xlsx & CSV)"
             />
           )}
 
@@ -1876,7 +1888,7 @@ export const SuperAdminDashboardPage: React.FC = () => {
                       },
                       {
                         title: 'Revenue Reports',
-                        desc: 'Export verified financial CSV and JSON ledger reports.',
+                        desc: 'Export verified financial Excel (.xlsx) and CSV ledger reports.',
                         tab: 'finance' as AdminTab,
                         sub: 'revenue-reports'
                       },
@@ -1907,9 +1919,9 @@ export const SuperAdminDashboardPage: React.FC = () => {
                   token={token}
                   includeTest={includeTest}
                   showToast={showToast}
-                  allowedTypes={['revenue']}
+                  allowedTypes={['revenue', 'royalties', 'payments', 'orders']}
                   defaultType="revenue"
-                  title="Financial & Revenue Reports"
+                  title="Financial, Royalty, Payment & Order Reports"
                 />
               ) : activeSubmenu === 'financial-governance' ? (
                 <FinancialGovernancePanel

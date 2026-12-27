@@ -41,7 +41,9 @@ import {
   sendPromotionalEmail
 } from '../lib/email';
 import { parseJsonBody } from '../lib/requestBody';
+import { buildComplianceReportSpec } from '../lib/reportingService';
 import { getStorageProviderName, getStoredMedia, saveUploadedMedia } from '../lib/storage';
+import { buildSpreadsheetResponse, validateExportFormat } from '../lib/xlsxGenerator';
 import { getAuthenticatedUser, requireSuperAdmin } from '../middleware/auth';
 
 export const aiRoutes = new Hono<AppHonoEnv>();
@@ -329,6 +331,11 @@ aiRoutes.get('/api/ai/releases/:releaseId/report', async (c) => {
   const user = await getAuthenticatedUser(c);
   if (!user) return c.json({ error: 'Unauthorized.' }, 401);
 
+  const formatCheck = validateExportFormat(c.req.query('format'), 'xlsx');
+  if (!formatCheck.ok) {
+    return c.json({ error: formatCheck.error }, 400);
+  }
+
   const sql = c.get('sql');
   const releaseId = c.req.param('releaseId');
   const found = await findReleaseOwnerAcrossDashboards(sql, releaseId);
@@ -345,25 +352,19 @@ aiRoutes.get('/api/ai/releases/:releaseId/report', async (c) => {
     return c.json({ error: 'Compliance report is not ready yet.' }, 404);
   }
 
-  const fullReport: Record<string, any> = {
-    ...report,
-    reviewHistory: history
-  };
+  const spec = buildComplianceReportSpec({
+    releaseId,
+    release: found.release,
+    report,
+    history,
+    viewer: user
+  });
 
-  if (user.role !== 'SUPER_ADMIN' && user.role !== 'admin') {
-    fullReport.duplicateAudit = {
-      status: report.duplicateAudit?.duplicateMatches?.length ? 'DUPLICATE_CHECKED' : 'CLEAR',
-      matchesCount: report.duplicateAudit?.duplicateMatches?.length || 0,
-      note: 'Detailed internal reference records are restricted to compliance administrators.'
-    };
-  }
-
-  return new Response(JSON.stringify(fullReport, null, 2), {
-    status: 200,
-    headers: {
-      'Content-Type': 'application/json',
-      'Content-Disposition': `attachment; filename="Naadferry_Compliance_Report_${releaseId}.json"`
-    }
+  return buildSpreadsheetResponse({
+    format: formatCheck.format,
+    filenameBase: `Naadferry_Compliance_Report_${releaseId}`,
+    sheets: spec.sheets,
+    meta: spec.meta
   });
 });
 

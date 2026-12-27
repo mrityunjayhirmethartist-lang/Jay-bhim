@@ -11,6 +11,7 @@ import {
   ExternalLink,
   CheckCircle2,
   XCircle,
+  AlertTriangle,
   FileText,
   Upload
 } from 'lucide-react';
@@ -1514,22 +1515,44 @@ export const InfrastructurePanel: React.FC<{
 }> = ({ token, showToast }) => {
   const [infra, setInfra] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const buildAuthHeaders = useCallback((): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    if (token && token !== 'cookie-session') {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+  }, [token]);
 
   const loadInfra = useCallback(async () => {
     if (!token) return;
     setLoading(true);
+    setError(null);
     try {
       const res = await fetch(apiUrl('/api/super-admin/infrastructure'), {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'include',
+        headers: buildAuthHeaders()
       });
-      const d = await res.json();
-      if (res.ok) setInfra(d);
+      const d = await res.json().catch(() => null);
+      if (!res.ok) {
+        if (d?.database) {
+          setInfra(d);
+        }
+        const msg = d?.error || d?.message || `Failed to read infrastructure telemetry (${res.status}).`;
+        setError(msg);
+        showToast('err', msg);
+        return;
+      }
+      setInfra(d);
     } catch (err: any) {
-      showToast('err', err.message || 'Failed to read infrastructure telemetry.');
+      const msg = err?.message || 'Failed to read infrastructure telemetry.';
+      setError(msg);
+      showToast('err', msg);
     } finally {
       setLoading(false);
     }
-  }, [token, showToast]);
+  }, [token, buildAuthHeaders, showToast]);
 
   useEffect(() => {
     loadInfra();
@@ -1539,9 +1562,13 @@ export const InfrastructurePanel: React.FC<{
     if (!token) return;
     try {
       const res = await fetch(apiUrl('/api/super-admin/infrastructure/backup'), {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'include',
+        headers: buildAuthHeaders()
       });
-      if (!res.ok) throw new Error('Backup export failed.');
+      if (!res.ok) {
+        const errPayload = await res.json().catch(() => null);
+        throw new Error(errPayload?.error || `Backup export failed (${res.status}).`);
+      }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1553,9 +1580,39 @@ export const InfrastructurePanel: React.FC<{
       URL.revokeObjectURL(url);
       showToast('ok', 'JSON backup snapshot downloaded.');
     } catch (err: any) {
-      showToast('err', err.message);
+      showToast('err', err?.message || 'Backup export failed.');
     }
   };
+
+  const db = infra?.database;
+  const pool = db?.pool;
+  const hasNumericPool =
+    pool != null &&
+    typeof pool === 'object' &&
+    typeof pool.totalCount === 'number' &&
+    typeof pool.idleCount === 'number' &&
+    typeof pool.waitingCount === 'number';
+
+  const dbEngineLabel = (() => {
+    if (loading && !infra) return 'Loading database diagnostics...';
+    if (error && !db) return 'Database diagnostics unavailable';
+    if (db?.mode) return db.mode;
+    if (db?.healthy === true) return 'PostgreSQL Connected (Neon Serverless)';
+    if (db?.healthy === false) return `PostgreSQL Connection Error${db?.error ? `: ${db.error}` : ''}`;
+    return 'Status Unavailable';
+  })();
+
+  const poolSummaryText = (() => {
+    if (loading && !infra) return 'Loading pool status...';
+    if (error && !db) return 'Pool telemetry unavailable (request failed)';
+    if (hasNumericPool) {
+      return `Pool Total: ${pool.totalCount} · Idle: ${pool.idleCount} · Waiting: ${pool.waitingCount}`;
+    }
+    return `Pool: ${db?.poolStatus || 'Not Available in Cloudflare Workers'}`;
+  })();
+
+  const promoUsed = infra?.promotionalSlots?.used ?? infra?.counters?.promotionalSlots ?? 0;
+  const promoTotal = infra?.promotionalSlots?.total ?? 10;
 
   return (
     <div className="space-y-5">
@@ -1563,19 +1620,21 @@ export const InfrastructurePanel: React.FC<{
         <div>
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
             <Server className="w-4 h-4 text-[#d4af37]" />
-            Infrastructure & Backup Snapshot
+            Infrastructure &amp; Backup Snapshot
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            Live database pool counters, email queue metrics, and JSON data backup export
+            Live database diagnostics, email queue metrics, and JSON data backup export
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={loadInfra}
-            className="h-9 px-3.5 rounded-xl bg-[#111319] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap"
+            disabled={loading}
+            className="h-9 px-3.5 rounded-xl bg-[#111319] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />{' '}
+            {loading ? 'Checking...' : 'Refresh'}
           </button>
           <button
             type="button"
@@ -1587,36 +1646,86 @@ export const InfrastructurePanel: React.FC<{
         </div>
       </div>
 
+      {error && (
+        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 flex flex-wrap items-center justify-between gap-3 text-xs text-red-200">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadInfra}
+            disabled={loading}
+            className="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-100 font-medium"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
         <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-1.5">
-          <p className="font-semibold text-[#f0cf65]">Database Engine & Pool</p>
-          <p className="text-white font-medium">{infra?.database?.mode || 'Checking...'}</p>
-          <p className="text-slate-400 tabular-nums">
-            Pool Total: {infra?.database?.pool?.totalCount ?? 0} · Idle: {infra?.database?.pool?.idleCount ?? 0} · Waiting:{' '}
-            {infra?.database?.pool?.waitingCount ?? 0}
+          <p className="font-semibold text-[#f0cf65]">Database Engine &amp; Pool</p>
+          <p
+            className={`font-medium ${
+              loading && !infra
+                ? 'text-slate-300'
+                : db?.healthy
+                  ? 'text-emerald-300'
+                  : error || db?.healthy === false
+                    ? 'text-red-300'
+                    : 'text-white'
+            }`}
+          >
+            {dbEngineLabel}
           </p>
+          <p className="text-slate-300 tabular-nums">{poolSummaryText}</p>
+          {db?.latencyMs != null && (
+            <p className="text-slate-400 tabular-nums">
+              Query Latency: {db.latencyMs} ms{db?.driver ? ` · Driver: ${db.driver}` : ''}
+            </p>
+          )}
+          {!hasNumericPool && db?.poolReason && (
+            <p className="text-[11px] text-slate-500 leading-relaxed">{db.poolReason}</p>
+          )}
         </div>
 
         <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-1.5">
           <p className="font-semibold text-[#f0cf65]">Email Delivery Queue</p>
-          <p className="text-white font-medium tabular-nums">
-            Sent: {infra?.emailQueue?.sent ?? 0} · Queued: {infra?.emailQueue?.queued ?? 0} · Failed:{' '}
-            {infra?.emailQueue?.failed ?? 0}
-          </p>
-          <p className="text-slate-400 tabular-nums">
-            Promo Slots Used: {infra?.promotionalSlots?.used ?? 0} / {infra?.promotionalSlots?.total ?? 10}
-          </p>
+          {loading && !infra ? (
+            <p className="text-slate-400">Loading email queue...</p>
+          ) : error && !infra?.emailQueue ? (
+            <p className="text-red-300">Email queue telemetry unavailable</p>
+          ) : (
+            <>
+              <p className="text-white font-medium tabular-nums">
+                Sent: {infra?.emailQueue?.sent ?? 0} · Queued: {infra?.emailQueue?.queued ?? 0} · Failed:{' '}
+                {infra?.emailQueue?.failed ?? 0}
+              </p>
+              <p className="text-slate-400 tabular-nums">
+                Promo Slots Used: {promoUsed} / {promoTotal}
+              </p>
+            </>
+          )}
         </div>
 
         <div className="p-4 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-1.5">
-          <p className="font-semibold text-[#f0cf65]">Rate & Upload Guards</p>
-          <p className="text-slate-200 tabular-nums">
-            Auth Limit: {infra?.limits?.authRateLimitPer15Min ?? 15} req / 15m
-          </p>
-          <p className="text-slate-400 tabular-nums">
-            Max Audio: {infra?.limits?.maxAudioSizeMB ?? 150}MB · Artwork: {infra?.limits?.maxArtworkSizeMB ?? 25}MB · Profile:{' '}
-            {infra?.limits?.maxProfileImageSizeMB ?? 10}MB
-          </p>
+          <p className="font-semibold text-[#f0cf65]">Rate &amp; Upload Guards</p>
+          {loading && !infra ? (
+            <p className="text-slate-400">Loading limits...</p>
+          ) : error && !infra ? (
+            <p className="text-red-300">Limits unavailable</p>
+          ) : (
+            <>
+              <p className="text-slate-200 tabular-nums">
+                Auth Limit: {infra?.limits?.authRateLimitPer15Min ?? 15} req / 15m
+              </p>
+              <p className="text-slate-400 tabular-nums">
+                Max Audio: {infra?.limits?.maxAudioSizeMB ?? 150}MB · Artwork: {infra?.limits?.maxArtworkSizeMB ?? 25}MB · Profile:{' '}
+                {infra?.limits?.maxProfileImageSizeMB ?? 10}MB
+              </p>
+            </>
+          )}
         </div>
       </div>
     </div>

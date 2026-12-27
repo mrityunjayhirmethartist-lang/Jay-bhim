@@ -10,6 +10,7 @@ import {
   Send
 } from 'lucide-react';
 import { apiUrl } from '../../utils/api';
+import { downloadSpreadsheetReport, type SpreadsheetFormat } from '../../utils/reportDownload';
 
 interface Props {
   releaseId: string;
@@ -169,22 +170,18 @@ export const ReleaseAiTracker: React.FC<Props> = ({
     }
   };
 
-  const handleDownloadReport = async () => {
+  const handleDownloadReport = async (format: SpreadsheetFormat = 'xlsx') => {
     if (!token) return;
-    const res = await fetch(apiUrl(`/api/ai/releases/${releaseId}/report`), {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    if (!res.ok) {
-      setFeedback({ type: 'err', text: 'Compliance report is still being generated.' });
-      return;
+    try {
+      const { filename } = await downloadSpreadsheetReport({
+        path: `/api/ai/releases/${releaseId}/report?format=${format}`,
+        token,
+        fallbackFilename: `Naadferry_Compliance_Report_${releaseId}.${format}`
+      });
+      setFeedback({ type: 'ok', text: `Downloaded ${filename}` });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || 'Compliance report is still being generated.' });
     }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Naadferry_Compliance_Report_${releaseId}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   if (loading || !statusData) {
@@ -209,12 +206,18 @@ export const ReleaseAiTracker: React.FC<Props> = ({
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">{statusData.userMessage}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={handleDownloadReport}
+            onClick={() => handleDownloadReport('xlsx')}
+            className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white inline-flex items-center gap-1.5"
+          >
+            <Download className="w-3.5 h-3.5" /> Excel (.xlsx)
+          </button>
+          <button
+            onClick={() => handleDownloadReport('csv')}
             className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 inline-flex items-center gap-1.5"
           >
-            <Download className="w-3.5 h-3.5" /> Compliance Report
+            <Download className="w-3.5 h-3.5" /> CSV (.csv)
           </button>
           <button
             onClick={fetchStatus}

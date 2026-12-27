@@ -17,6 +17,8 @@ import {
 } from '../db/neon';
 import { buildPlanCatalog, sanitizeUserForClient } from '../lib/catalog';
 import { parseJsonBody } from '../lib/requestBody';
+import { generateAdminReport, SUPER_ADMIN_REPORT_CATALOG } from '../lib/reportingService';
+import { buildSpreadsheetResponse, validateExportFormat } from '../lib/xlsxGenerator';
 import { getAuthenticatedUser, requireAdmin } from '../middleware/auth';
 
 export const adminRoutes = new Hono<AppHonoEnv>();
@@ -412,4 +414,64 @@ adminRoutes.get('/api/admin/audit-logs', requireAdmin, async (c) => {
 
 adminRoutes.get('/api/admin/payments', requireAdmin, async (c) => {
   return c.json({ orders: await dbListOrders(c.get('sql')) });
+});
+
+adminRoutes.get('/api/admin/reports', requireAdmin, async (c) => {
+  const actor = await getAuthenticatedUser(c);
+  if (!actor) return c.json({ error: 'Unauthorized.' }, 401);
+
+  const type = String(c.req.query('type') || 'daily').trim().toLowerCase();
+  const mode = String(c.req.query('mode') || '').trim().toLowerCase();
+  const isPreview = mode === 'preview' || c.req.query('preview') === 'true';
+  const includeTest = c.req.query('includeTest') === 'true';
+  const fromDate = c.req.query('fromDate') || undefined;
+  const toDate = c.req.query('toDate') || undefined;
+  const status = c.req.query('status') || undefined;
+
+  if (!isPreview) {
+    const formatCheck = validateExportFormat(c.req.query('format'), 'xlsx');
+    if (!formatCheck.ok) {
+      return c.json({ error: formatCheck.error }, 400);
+    }
+  }
+
+  try {
+    const report = await generateAdminReport({
+      sql: c.get('sql'),
+      rawType: type,
+      actorUser: actor,
+      filters: { includeTest, fromDate, toDate, status }
+    });
+
+    if (isPreview) {
+      return c.json({
+        ok: true,
+        reportType: report.reportType,
+        title: report.title,
+        generatedAt: report.generatedAt,
+        dataSource: report.dataSource,
+        summary: report.summary,
+        headers: report.headers,
+        columns: report.columns,
+        rows: report.rows,
+        filtersApplied: report.filtersApplied,
+        catalog: SUPER_ADMIN_REPORT_CATALOG.filter((item) => item.id !== 'security' && item.id !== 'audit-trail')
+      });
+    }
+
+    const formatCheck = validateExportFormat(c.req.query('format'), 'xlsx');
+    if (!formatCheck.ok) {
+      return c.json({ error: formatCheck.error }, 400);
+    }
+
+    return buildSpreadsheetResponse({
+      format: formatCheck.format,
+      filenameBase: report.filenameBase,
+      sheets: report.sheets,
+      meta: report.meta
+    });
+  } catch (err: any) {
+    const statusCode = Number(err?.statusCode) || 500;
+    return c.json({ error: err?.message || 'Failed to generate admin report.' }, statusCode as any);
+  }
 });

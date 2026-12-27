@@ -1439,17 +1439,33 @@ export const SystemHealthPanel: React.FC<{
 }> = ({ token, activeSubmenu, showToast, onTestEmailRelay, onPreviewOtpEmail, testingEmail, emailTestResult }) => {
   const [health, setHealth] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadHealth = useCallback(async () => {
     if (!token) return;
     setLoading(true);
+    setError(null);
     try {
+      const headers: Record<string, string> = {};
+      if (token && token !== 'cookie-session') {
+        headers.Authorization = `Bearer ${token}`;
+      }
       const res = await fetch(apiUrl('/api/super-admin/system-health'), {
-        headers: { Authorization: `Bearer ${token}` }
+        credentials: 'include',
+        headers
       });
-      if (res.ok) setHealth(await res.json());
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        const msg = data?.error || data?.message || `Failed to query system health (${res.status}).`;
+        setError(msg);
+        showToast('err', msg);
+        return;
+      }
+      setHealth(data);
     } catch (err: any) {
-      showToast('err', err.message || 'Failed to query system health.');
+      const msg = err?.message || 'Failed to query system health.';
+      setError(msg);
+      showToast('err', msg);
     } finally {
       setLoading(false);
     }
@@ -1462,6 +1478,19 @@ export const SystemHealthPanel: React.FC<{
   if (activeSubmenu === 'infrastructure-backups') {
     return <InfrastructurePanel token={token} showToast={showToast} />;
   }
+
+  const db = health?.database;
+  const dbPool = db?.pool;
+  const hasPoolMetrics =
+    dbPool != null &&
+    typeof dbPool === 'object' &&
+    typeof dbPool.totalCount === 'number' &&
+    typeof dbPool.idleCount === 'number' &&
+    typeof dbPool.waitingCount === 'number';
+  const ffmpegAvailable = Boolean(health?.integrations?.ffmpeg?.installed ?? health?.integrations?.ffmpeg?.available);
+  const chromaprintAvailable = Boolean(
+    health?.integrations?.chromaprint?.installed ?? health?.integrations?.chromaprint?.available
+  );
 
   return (
     <div className="space-y-6">
@@ -1478,33 +1507,67 @@ export const SystemHealthPanel: React.FC<{
                   : 'Infrastructure & Runtime Overview'}
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Live diagnostics from Cloudflare Worker / Node runtime, PostgreSQL connection pool, and email relay.
+            Live diagnostics from Cloudflare Worker / Node runtime, PostgreSQL connection state, and email relay.
           </p>
         </div>
         <button
           onClick={loadHealth}
           disabled={loading}
-          className="h-9 px-3.5 rounded-xl bg-[#090a0e] border border-white/[0.08] hover:border-[#d4af37]/40 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap"
+          className="h-9 px-3.5 rounded-xl bg-[#090a0e] border border-white/[0.08] hover:border-[#d4af37]/40 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Re-check Health
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />{' '}
+          {loading ? 'Checking...' : 'Re-check Health'}
         </button>
       </div>
 
-      {activeSubmenu === 'infra-overview' && (
+      {loading && !health && (
+        <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] flex items-center gap-3 text-xs text-slate-300">
+          <RefreshCw className="w-4 h-4 text-[#d4af37] animate-spin shrink-0" />
+          <span>Loading live system health diagnostics...</span>
+        </div>
+      )}
+
+      {error && (
+        <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 flex flex-wrap items-center justify-between gap-3 text-xs text-red-200">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadHealth}
+            disabled={loading}
+            className="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 text-red-100 font-medium"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {activeSubmenu === 'infra-overview' && (health || !loading) && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
           <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-2">
             <p className="font-semibold text-[#f0cf65] flex items-center gap-1.5 text-sm">
               <Activity className="w-4 h-4" /> Runtime Environment
             </p>
             <p className="text-slate-200 font-medium">
-              {health?.runtime?.nodeVersion || '—'} · {health?.runtime?.environment || '—'}
+              {health?.runtime?.nodeVersion || (error ? 'Unavailable' : '—')} ·{' '}
+              {health?.runtime?.environment || (error ? 'Error' : '—')}
             </p>
-            <p className="tabular-nums text-slate-400">
-              Uptime: {health?.runtime?.uptimeSeconds ?? 0}s · RSS: {health?.runtime?.memoryMB?.rss ?? 0} MB
-            </p>
-            <p className="tabular-nums text-slate-400">
-              Heap: {health?.runtime?.memoryMB?.heapUsed ?? 0} / {health?.runtime?.memoryMB?.heapTotal ?? 0} MB
-            </p>
+            {health?.runtime?.platform === 'cloudflare-workers' ? (
+              <p className="text-slate-400">
+                Serverless V8 Isolate (Stateless per-request execution; Node process RSS/uptime N/A)
+              </p>
+            ) : (
+              <>
+                <p className="tabular-nums text-slate-400">
+                  Uptime: {health?.runtime?.uptimeSeconds ?? 0}s · RSS: {health?.runtime?.memoryMB?.rss ?? 0} MB
+                </p>
+                <p className="tabular-nums text-slate-400">
+                  Heap: {health?.runtime?.memoryMB?.heapUsed ?? 0} / {health?.runtime?.memoryMB?.heapTotal ?? 0} MB
+                </p>
+              </>
+            )}
           </div>
 
           <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-2">
@@ -1514,33 +1577,64 @@ export const SystemHealthPanel: React.FC<{
               <li>Webhook Secret: {health?.integrations?.razorpayWebhookConfigured ? 'Configured' : 'Not Set'}</li>
               <li>Gemini AI: {health?.integrations?.geminiConfigured ? `Ready (${health?.integrations?.geminiModel})` : 'Not Set'}</li>
               <li>
-                Audio Tools: FFmpeg {health?.integrations?.ffmpeg?.available ? 'OK' : 'Missing'} · fpcalc{' '}
-                {health?.integrations?.chromaprint?.available ? 'OK' : 'Missing'}
+                Audio Tools: FFmpeg {ffmpegAvailable ? 'OK' : 'N/A (Workers)'} · fpcalc{' '}
+                {chromaprintAvailable ? 'OK' : 'N/A (Workers)'}
               </li>
             </ul>
           </div>
         </div>
       )}
 
-      {activeSubmenu === 'database-status' && (
-        <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-3 text-xs max-w-2xl">
+      {activeSubmenu === 'database-status' && (health || !loading) && (
+        <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] space-y-3 text-xs max-w-3xl">
           <p className="font-semibold text-[#f0cf65] flex items-center gap-1.5 text-sm">
             <Database className="w-4 h-4" /> Database &amp; Media Storage Status
           </p>
-          <p className={`text-sm font-semibold ${health?.database?.healthy ? 'text-emerald-300' : 'text-red-300'}`}>
-            {health?.database?.mode || 'Checking...'} · {health?.database?.healthy ? 'Connected' : 'Error'}
+          <p
+            className={`text-sm font-semibold ${
+              loading && !health
+                ? 'text-slate-300'
+                : db?.healthy
+                  ? 'text-emerald-300'
+                  : 'text-red-300'
+            }`}
+          >
+            {loading && !health
+              ? 'Checking database connection...'
+              : db?.healthy
+                ? `PostgreSQL Connected (${db?.provider || db?.mode || 'postgresql'})`
+                : `PostgreSQL Connection Error${db?.error ? `: ${db.error}` : ''}`}
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
             <div className="p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06]">
               <p className="text-slate-400">Query Latency</p>
               <p className="text-base font-bold tabular-nums text-white mt-1">
-                {health?.database?.latencyMs != null ? `${health.database.latencyMs} ms` : 'Unavailable'}
+                {db?.latencyMs != null ? `${db.latencyMs} ms` : 'Unavailable'}
               </p>
+            </div>
+            <div className="p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06]">
+              <p className="text-slate-400">Connection Pool</p>
+              {hasPoolMetrics ? (
+                <p className="text-sm font-bold tabular-nums text-white mt-1">
+                  Total {dbPool.totalCount} · Idle {dbPool.idleCount} · Wait {dbPool.waitingCount}
+                </p>
+              ) : (
+                <>
+                  <p className="text-sm font-bold text-slate-200 mt-1">
+                    {error && !health
+                      ? 'Unavailable'
+                      : db?.poolStatus || 'Not Available in Cloudflare Workers'}
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    {db?.poolReason || 'Stateless Neon HTTP queries (no persistent TCP pool)'}
+                  </p>
+                </>
+              )}
             </div>
             <div className="p-3.5 rounded-xl bg-[#090a0e] border border-white/[0.06]">
               <p className="text-slate-400">Media Storage Provider</p>
               <p className="text-base font-bold text-[#f0cf65] mt-1">
-                {health?.storage?.provider || 'Serverless R2 / Local'}
+                {health?.storage?.provider || (error && !health ? 'Unavailable' : 'Serverless R2 / Local')}
               </p>
             </div>
           </div>

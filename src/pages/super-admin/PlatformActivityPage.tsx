@@ -1,12 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { Activity, Search, RotateCcw } from 'lucide-react';
+import { Activity, Search, RotateCcw, Download } from 'lucide-react';
 import {
   buildPlatformActivityFeed,
   filterPlatformActivityEvents,
   type PlatformEventCategory
 } from '../../components/admin/superAdminAnalytics';
+import { downloadSpreadsheetReport, type SpreadsheetFormat } from '../../utils/reportDownload';
 
 interface PlatformActivityPageProps {
+  token?: string | null;
+  includeTest?: boolean;
+  showToast?: (type: 'ok' | 'err', text: string) => void;
   auditLogs: any[];
   users: any[];
   releases: any[];
@@ -30,6 +34,9 @@ const CATEGORY_OPTIONS: Array<{ value: 'all' | PlatformEventCategory; label: str
 const PAGE_SIZE = 15;
 
 export const PlatformActivityPage: React.FC<PlatformActivityPageProps> = ({
+  token = null,
+  includeTest = false,
+  showToast,
   auditLogs,
   users,
   releases,
@@ -42,6 +49,7 @@ export const PlatformActivityPage: React.FC<PlatformActivityPageProps> = ({
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
+  const [downloadingFormat, setDownloadingFormat] = useState<SpreadsheetFormat | null>(null);
 
   const allEvents = useMemo(
     () => buildPlatformActivityFeed({ auditLogs, users, releases, orders }),
@@ -73,6 +81,28 @@ export const PlatformActivityPage: React.FC<PlatformActivityPageProps> = ({
     setPage(1);
   };
 
+  const handleDownloadAuditReport = async (format: SpreadsheetFormat) => {
+    setDownloadingFormat(format);
+    try {
+      const params = new URLSearchParams();
+      params.set('type', 'audit-trail');
+      params.set('includeTest', String(includeTest));
+      params.set('format', format);
+      if (dateFrom) params.set('fromDate', dateFrom);
+      if (dateTo) params.set('toDate', dateTo);
+      const { filename } = await downloadSpreadsheetReport({
+        path: `/api/super-admin/reports?${params.toString()}`,
+        token,
+        fallbackFilename: `Naadferry_Audit_Trail_Report.${format}`
+      });
+      showToast?.('ok', `Downloaded ${filename}`);
+    } catch (err: any) {
+      showToast?.('err', err.message || 'Audit trail export failed.');
+    } finally {
+      setDownloadingFormat(null);
+    }
+  };
+
   return (
     <div className="space-y-5" data-testid="super-admin-platform-activity">
       <div className="p-5 rounded-2xl bg-[#111319] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
@@ -85,9 +115,27 @@ export const PlatformActivityPage: React.FC<PlatformActivityPageProps> = ({
             Chronological feed of Super Admin logins, OTP verification, admin handoffs, artist signups, profile reviews, release events, and payments.
           </p>
         </div>
-        <span className="text-xs text-slate-400 tabular-nums">
-          Showing {filteredEvents.length.toLocaleString('en-IN')} of {allEvents.length.toLocaleString('en-IN')} events
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-slate-400 tabular-nums mr-2">
+            Showing {filteredEvents.length.toLocaleString('en-IN')} of {allEvents.length.toLocaleString('en-IN')} events
+          </span>
+          <button
+            type="button"
+            disabled={downloadingFormat !== null}
+            onClick={() => handleDownloadAuditReport('xlsx')}
+            className="h-8 px-3 rounded-lg bg-[#d4af37] hover:bg-[#e5c158] text-xs font-semibold text-[#090a0e] inline-flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" /> Download Excel (.xlsx)
+          </button>
+          <button
+            type="button"
+            disabled={downloadingFormat !== null}
+            onClick={() => handleDownloadAuditReport('csv')}
+            className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.1] text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" /> Download CSV (.csv)
+          </button>
+        </div>
       </div>
 
       {/* Filters */}

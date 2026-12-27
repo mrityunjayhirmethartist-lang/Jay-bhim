@@ -29,8 +29,10 @@ import {
   HelpCircle,
   Clock,
   CheckCircle2,
-  ChevronDown
+  ChevronDown,
+  FileSpreadsheet
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import {
   MonthlyRoyalty,
   ForecastModelType,
@@ -38,6 +40,7 @@ import {
   QuarterlyForecastResult
 } from '../../types';
 import { generateRoyaltyForecast } from '../../utils/mlForecasting';
+import { downloadSpreadsheetReport, type SpreadsheetFormat } from '../../utils/reportDownload';
 
 interface MLRevenueForecastProps {
   monthlyRoyalties: MonthlyRoyalty[];
@@ -213,47 +216,32 @@ export const MLRevenueForecast: React.FC<MLRevenueForecastProps> = ({
     ];
   }, [forecastResult]);
 
-  // Export Forecast CSV
-  const handleExportCSV = () => {
-    const headers = [
-      'Projected Cycle',
-      'Cycle Type',
-      'Expected Net Royalty (INR)',
-      'Lower Bound (90% CI)',
-      'Upper Bound (90% CI)',
-      'Projected Streams',
-      'Spotify (INR)',
-      'Apple Music (INR)',
-      'YouTube (INR)',
-      'JioSaavn (INR)',
-      'Amazon Music (INR)',
-      'Estimated Settlement Window'
-    ];
+  const { token } = useAuth();
+  const [exportingFormat, setExportingFormat] = useState<SpreadsheetFormat | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
-    const rows = forecastResult.forecastMonths.map((m) => [
-      `"${m.monthLabel}"`,
-      '"ML Projection"',
-      m.projectedNetRoyalty.toFixed(2),
-      m.lowerBound.toFixed(2),
-      m.upperBound.toFixed(2),
-      m.projectedStreams,
-      m.spotify.toFixed(2),
-      m.appleMusic.toFixed(2),
-      m.youtubeMusic.toFixed(2),
-      m.jioSaavn.toFixed(2),
-      m.amazonMusic.toFixed(2),
-      `"${m.projectedPayoutDate}"`
-    ]);
-
-    const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `Naadferry_ML_Royalty_Forecast_${forecastResult.quarterLabel.replace(/\s+/g, '_')}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const handleExportForecast = async (format: SpreadsheetFormat) => {
+    if (!token) return;
+    setExportingFormat(format);
+    setExportError(null);
+    try {
+      const params = new URLSearchParams();
+      params.set('format', format);
+      params.set('model', modelType);
+      params.set('scenario', scenario);
+      params.set('confidenceLevel', String(confidenceLevel));
+      params.set('plannedReleases', String(plannedReleases));
+      params.set('playlistTraction', String(playlistTraction));
+      await downloadSpreadsheetReport({
+        path: `/api/dashboard/royalties/forecast/export?${params.toString()}`,
+        token,
+        fallbackFilename: `Naadferry_ML_Royalty_Forecast_${modelType}_${scenario}.${format}`
+      });
+    } catch (err: any) {
+      setExportError(err?.message || 'Failed to download ML forecast spreadsheet.');
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   if (!forecastResult.available) {
@@ -308,14 +296,28 @@ export const MLRevenueForecast: React.FC<MLRevenueForecastProps> = ({
 
           <div className="flex flex-wrap items-center gap-2.5">
             <button
-              onClick={handleExportCSV}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-white border border-slate-700 rounded-xl text-xs font-semibold transition-colors shadow-sm"
+              onClick={() => handleExportForecast('xlsx')}
+              disabled={exportingFormat !== null}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors shadow-sm"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{exportingFormat === 'xlsx' ? 'Generating Excel...' : 'Download Excel (.xlsx)'}</span>
+            </button>
+            <button
+              onClick={() => handleExportForecast('csv')}
+              disabled={exportingFormat !== null}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-slate-200 hover:text-white border border-slate-700 rounded-xl text-xs font-semibold transition-colors shadow-sm"
             >
               <Download className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Export ML Forecast (CSV)</span>
+              <span>{exportingFormat === 'csv' ? 'Exporting CSV...' : 'Download CSV (.csv)'}</span>
             </button>
           </div>
         </div>
+        {exportError && (
+          <div className="mt-3 text-xs text-rose-300 bg-rose-950/40 border border-rose-500/40 rounded-lg px-3 py-2">
+            {exportError}
+          </div>
+        )}
 
         {/* 4 CORE KPI METRIC CARDS */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6 pt-6 border-t border-slate-800/80">

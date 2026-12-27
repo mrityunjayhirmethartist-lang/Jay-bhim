@@ -39,7 +39,8 @@ export const ADMIN_NAV_CATEGORIES: NavCategory[] = [
       { id: 'user-analytics', label: 'User Growth Analytics' },
       { id: 'release-analytics', label: 'Release Analytics' },
       { id: 'revenue-analytics', label: 'Revenue Analytics' },
-      { id: 'platform-activity', label: 'Platform Activity' }
+      { id: 'platform-activity', label: 'Platform Activity' },
+      { id: 'platform-reports', label: 'All Platform Reports' }
     ]
   },
   {

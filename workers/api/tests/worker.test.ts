@@ -3,6 +3,8 @@ import { createApp } from '../src/index';
 import { SqlDriver, SqlQueryResult, WorkerEnv } from '../src/types';
 import { hashPassword, hmacSha256Hex, sha256Hex } from '../src/lib/crypto';
 import { ensureUserUnsubscribeToken } from '../src/lib/automationHelpers';
+import { parseCsvPreview, parseXlsxPreview } from '../src/lib/spreadsheet';
+import { MIME_CSV, MIME_XLSX } from '../src/lib/xlsxGenerator';
 
 /**
  * In-memory PostgreSQL-compatible stateful SqlDriver shared across separate
@@ -756,7 +758,7 @@ function createMockPgDriver(): SqlDriver {
         }
         return ok([...counts.entries()].map(([status, cnt]) => ({ status, cnt })) as T[]);
       }
-      if (sqlLower.startsWith('select * from email_queue order by created_at desc')) {
+      if (sqlLower.includes('from email_queue order by created_at desc')) {
         return ok([...emailQueue.values()].slice(0, 50) as T[]);
       }
 
@@ -4043,12 +4045,30 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     expect(readyForecast.forecast.previousQuarterNetTotal).toBe(1200);
     expect(readyForecast.forecast.forecastMonths.length).toBe(3);
 
-    const readyForecastExport = await req(workerB, '/api/dashboard/royalties/forecast/export', {
+    const readyForecastXlsx = await req(workerB, '/api/dashboard/royalties/forecast/export', {
       headers: { Authorization: `Bearer ${artistToken}` }
     });
-    expect(readyForecastExport.status).toBe(200);
-    const exportCsv = await readyForecastExport.text();
-    expect(exportCsv).toContain('Month,Cycle Label,Record Type');
+    expect(readyForecastXlsx.status).toBe(200);
+    expect(readyForecastXlsx.headers.get('Content-Type')).toBe(MIME_XLSX);
+    expect(readyForecastXlsx.headers.get('Content-Disposition')).toContain('.xlsx');
+    const fxBytes = new Uint8Array(await readyForecastXlsx.arrayBuffer());
+    expect(fxBytes[0]).toBe(0x50);
+    expect(fxBytes[1]).toBe(0x4b);
+    const fxParsed = await parseXlsxPreview(fxBytes);
+    expect(fxParsed.previewable).toBe(true);
+    expect(fxParsed.sheets).toContain('ML Forecast Series');
+    expect(fxParsed.sheets).toContain('Next Quarter Projections');
+    expect(fxParsed.sheets).toContain('Report Summary');
+
+    const readyForecastCsv = await req(workerB, '/api/dashboard/royalties/forecast/export?format=csv', {
+      headers: { Authorization: `Bearer ${artistToken}` }
+    });
+    expect(readyForecastCsv.status).toBe(200);
+    expect(readyForecastCsv.headers.get('Content-Type')).toBe(MIME_CSV);
+    const exportCsvBytes = new Uint8Array(await readyForecastCsv.arrayBuffer());
+    expect(Array.from(exportCsvBytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+    const exportCsv = new TextDecoder('utf-8').decode(exportCsvBytes);
+    expect(exportCsv).toContain('"Month","Cycle Label","Record Type"');
     expect(exportCsv).toContain('Forecast (ML Projections)');
     expect(exportCsv).toContain('"2026-01","Jan 2026","Historical Actuals"');
   });
@@ -4319,6 +4339,378 @@ describe('Naadferry Music Distribution Cloudflare Workers API', () => {
     expect(capturedRequestIdHeader).toBe(`pp_cap_${raceOrderId}`);
     expect((await getOrderRow(raceOrderId))?.status).toBe('paid');
     expect((await getOrderRow(raceOrderId))?.payment_id).toBe('CAP_RACE_OK_1');
+  });
+
+  it('reports truthful Cloudflare Workers database diagnostics, pool unavailability, and error states on Super Admin health and infrastructure routes', async () => {
+    const saToken = await loginSuperAdmin();
+    const bearerHeaders = { Authorization: `Bearer ${saToken}` };
+    const cookieHeaders = { Cookie: `rad_session=${saToken}` };
+
+    // 1. /api/super-admin/system-health returns latency, pool: null, and poolSupported: false
+    const healthRes = await req(workerA, '/api/super-admin/system-health', { headers: bearerHeaders });
+    expect(healthRes.status).toBe(200);
+    const healthJson = (await healthRes.json()) as any;
+    expect(healthJson.runtime.platform).toBe('cloudflare-workers');
+    expect(healthJson.database.healthy).toBe(true);
+    expect(typeof healthJson.database.latencyMs).toBe('number');
+    expect(healthJson.database.pool).toBeNull();
+    expect(healthJson.database.poolSupported).toBe(false);
+    expect(healthJson.database.poolStatus).toBe('Not Available in Cloudflare Workers');
+
+    // 2. /api/super-admin/infrastructure works with cookie-only auth (matching cookie-session frontend)
+    const infraRes = await req(workerB, '/api/super-admin/infrastructure', { headers: cookieHeaders });
+    expect(infraRes.status).toBe(200);
+    const infraJson = (await infraRes.json()) as any;
+    expect(infraJson.runtime).toBe('cloudflare-workers');
+    expect(infraJson.database.connected).toBe(true);
+    expect(infraJson.database.healthy).toBe(true);
+    expect(infraJson.database.mode).toBe('PostgreSQL Connected (Neon Serverless)');
+    expect(typeof infraJson.database.latencyMs).toBe('number');
+    expect(infraJson.database.pool).toBeNull();
+    expect(infraJson.database.poolSupported).toBe(false);
+    expect(infraJson.database.poolStatus).toBe('Not Available in Cloudflare Workers');
+    expect(infraJson.promotionalSlots).toMatchObject({ total: 10, used: 0, remaining: 10 });
+    expect(infraJson.limits.maxAudioSizeMB).toBe(150);
+
+    // 3. Rejects literal Bearer cookie-session sentinel if passed without a valid cookie
+    const badSentinelRes = await req(workerA, '/api/super-admin/infrastructure', {
+      headers: { Authorization: 'Bearer cookie-session' }
+    });
+    expect(badSentinelRes.status).toBe(401);
+
+    // 4. Surfaces 503 error state cleanly on DB ping failure instead of hanging in loading state
+    const failingSql: SqlDriver = {
+      async query(rawSql, params) {
+        if (rawSql.trim().toUpperCase() === 'SELECT 1') {
+          throw new Error('Neon connection timed out');
+        }
+        return mockSql.query(rawSql, params);
+      }
+    };
+    const failingWorker = createApp({ sqlDriverFactory: () => failingSql, fetchImpl: stubFetch });
+
+    const failingInfraRes = await req(failingWorker, '/api/super-admin/infrastructure', { headers: bearerHeaders });
+    expect(failingInfraRes.status).toBe(503);
+    const failingInfraJson = (await failingInfraRes.json()) as any;
+    expect(failingInfraJson.error).toContain('Neon connection timed out');
+    expect(failingInfraJson.database.healthy).toBe(false);
+    expect(failingInfraJson.database.poolStatus).toBe('Not Available in Cloudflare Workers');
+
+    const failingHealthRes = await req(failingWorker, '/api/super-admin/system-health', { headers: bearerHeaders });
+    expect(failingHealthRes.status).toBe(200);
+    const failingHealthJson = (await failingHealthRes.json()) as any;
+    expect(failingHealthJson.database.healthy).toBe(false);
+    expect(failingHealthJson.database.error).toContain('Neon connection timed out');
+    expect(failingHealthJson.database.poolStatus).toBe('Not Available in Cloudflare Workers');
+  });
+
+  it('enforces universal XLSX-default and CSV-only spreadsheet reporting across all Super Admin, Admin, Artist, and AI endpoints with strict RBAC and cross-artist isolation', async () => {
+    const superToken = await loginSuperAdmin();
+    const createApprovedArtist = async (email: string) => {
+      const reg = await registerAndVerifyArtist(email);
+      await req(workerA, '/api/artist-profile/submit', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${reg.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stageName: 'Stage ' + email.split('@')[0],
+          legalName: 'Legal ' + email.split('@')[0],
+          bio: 'Independent classical fusion artist.',
+          primaryGenre: 'Indian Classical',
+          country: 'India',
+          city: 'Mumbai',
+          language: 'Hindi',
+          profileImageUrl: '/api/media/aarav.png'
+        })
+      });
+      await req(workerB, `/api/super-admin/artist-profiles/${reg.user.id}/review`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${superToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ decision: 'approve', notes: 'Approved for report test' })
+      });
+      await completeStage2Agreement(superToken, reg.token, 'artist');
+      return reg;
+    };
+    const artistA = await createApprovedArtist('report-artist-a@example.com');
+    const artistB = await createApprovedArtist('report-artist-b@example.com');
+
+    // Create a secondary ADMIN user in mock DB so ADMIN RBAC can be verified directly
+    const adminPasswordHash = await hashPassword('AdminStrongPass!99');
+    await mockSql.query(
+      `INSERT INTO users (id, email, full_name, country, password_hash, role, is_active, is_test_user, account_status, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      ['usr_ops_admin', 'ops-admin@naadferry.in', 'Ops Admin', 'India', adminPasswordHash, 'admin', true, false, 'active', new Date().toISOString()]
+    );
+    const adminSessToken = 'ops-admin-session-token';
+    await mockSql.query(
+      `INSERT INTO sessions (token, user_id, expires_at, created_at_ms, last_seen_at_ms) VALUES ($1,$2,$3,$4,$5)`,
+      [adminSessToken, 'usr_ops_admin', Date.now() + 3_600_000, Date.now(), Date.now()]
+    );
+
+    // Seed release with Unicode Hindi title + royalty statement for Artist A, and distinct release for Artist B
+    const dashA = await mockSql.query('SELECT data FROM user_dashboards WHERE user_id = $1', [artistA.user.id]);
+    const dataA = dashA.rows[0]?.data || { releases: [], labels: [], artists: [], tickets: [], smartLinks: [], requests: [], transactions: [], balance: 0, lastPayout: 0, planId: 'single_release', teamMembers: [], monthlyRoyalties: [], dspBreakdown: [], topTracks: [] };
+    dataA.releases.push({
+      id: 'rel_hindi_a',
+      userId: artistA.user.id,
+      title: 'नादफेरी संध्या गीत',
+      artist: 'Artist A Stage',
+      label: 'Naadferry Records',
+      upc: '8905012345678',
+      type: 'Single',
+      status: 'Live',
+      language: 'Hindi',
+      primaryGenre: 'Classical',
+      releaseDate: '2026-06-01',
+      distributionPlatforms: ['Spotify', 'JioSaavn', 'Apple Music'],
+      tracks: [
+        {
+          trackNumber: 1,
+          title: 'भोर का राग',
+          isrc: 'INNF26000001',
+          primaryArtist: 'Artist A Stage',
+          composer: 'Artist A',
+          lyricist: 'Artist A',
+          explicit: false
+        }
+      ],
+      copyrightOwner: 'Artist A',
+      copyrightYear: 2026,
+      recordingOwner: 'Artist A',
+      territories: 'Worldwide',
+      rightsConfirmed: true,
+      submittedAt: '2026-05-15T10:00:00.000Z'
+    });
+    await mockSql.query('INSERT INTO user_dashboards (user_id, data) VALUES ($1, $2)', [artistA.user.id, JSON.stringify(dataA)]);
+
+    const dashB = await mockSql.query('SELECT data FROM user_dashboards WHERE user_id = $1', [artistB.user.id]);
+    const dataB = dashB.rows[0]?.data || { releases: [], labels: [], artists: [], tickets: [], smartLinks: [], requests: [], transactions: [], balance: 0, lastPayout: 0, planId: 'single_release', teamMembers: [], monthlyRoyalties: [], dspBreakdown: [], topTracks: [] };
+    dataB.releases.push({
+      id: 'rel_private_b',
+      userId: artistB.user.id,
+      title: 'CONFIDENTIAL_ARTIST_B_TRACK',
+      artist: 'Artist B Stage',
+      label: 'Secret Label B',
+      upc: '8905099999999',
+      type: 'Single',
+      status: 'Live',
+      language: 'English',
+      primaryGenre: 'Pop',
+      releaseDate: '2026-06-02',
+      tracks: [],
+      copyrightOwner: 'Artist B',
+      copyrightYear: 2026,
+      recordingOwner: 'Artist B',
+      territories: 'Worldwide',
+      rightsConfirmed: true,
+      submittedAt: '2026-05-16T10:00:00.000Z'
+    });
+    await mockSql.query('INSERT INTO user_dashboards (user_id, data) VALUES ($1, $2)', [artistB.user.id, JSON.stringify(dataB)]);
+
+    // Seed verified royalty statement + AI compliance report for Artist A
+    const postStmtRes = await req(workerA, '/api/super-admin/financial-governance/statements', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${superToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: artistA.user.id,
+        month: '2026-06',
+        monthLabel: 'Jun 2026',
+        status: 'Cleared',
+        grossRoyalty: 1250,
+        netRoyalty: 1000,
+        streams: 25000,
+        statementRef: 'STMT-UNI-2026-06'
+      })
+    });
+    expect(postStmtRes.status).toBe(200);
+
+    await mockSql.query(
+      `INSERT INTO release_compliance_reports (
+         id, release_id, user_id, report_version, overall_status,
+         metadata_audit, audio_audit, artwork_audit, duplicate_audit, copyright_audit, generated_at
+       ) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10::jsonb,$11)`,
+      [
+        'cr_hindi_a',
+        'rel_hindi_a',
+        artistA.user.id,
+        1,
+        'auto_approved',
+        JSON.stringify({ score: 98, title: 'नादफेरी संध्या गीत', artist: 'Artist A Stage' }),
+        JSON.stringify({ score: 96, trackCount: 1, nativeFfmpegAvailable: false }),
+        JSON.stringify({ score: 99, hasArtwork: true }),
+        JSON.stringify({ duplicateMatches: [{ ownerEmail: 'internal-ref@example.com' }] }),
+        JSON.stringify({ status: 'Verified', rightsConfirmed: true }),
+        new Date().toISOString()
+      ]
+    );
+
+    // 1. Test ALL 14 Super Admin report categories in XLSX (default) & CSV
+    const superAdminTypes = [
+      'daily',
+      'weekly',
+      'monthly',
+      'users',
+      'artists',
+      'releases',
+      'revenue',
+      'royalties',
+      'payments',
+      'orders',
+      'support',
+      'security',
+      'ai',
+      'audit-trail'
+    ];
+    for (const reportType of superAdminTypes) {
+      const xlsxRes = await req(workerA, `/api/super-admin/reports?type=${reportType}`, {
+        headers: { Authorization: `Bearer ${superToken}` }
+      });
+      expect(xlsxRes.status).toBe(200);
+      expect(xlsxRes.headers.get('Content-Type')).toBe(MIME_XLSX);
+      expect(xlsxRes.headers.get('Content-Disposition')).toContain('.xlsx');
+      const xBytes = new Uint8Array(await xlsxRes.arrayBuffer());
+      expect(xBytes[0]).toBe(0x50);
+      expect(xBytes[1]).toBe(0x4b);
+      const parsedX = await parseXlsxPreview(xBytes);
+      expect(parsedX.previewable).toBe(true);
+      expect(parsedX.sheets).toContain('Report Summary');
+
+      const csvRes = await req(workerB, `/api/super-admin/reports?type=${reportType}&format=csv`, {
+        headers: { Authorization: `Bearer ${superToken}` }
+      });
+      expect(csvRes.status).toBe(200);
+      expect(csvRes.headers.get('Content-Type')).toBe(MIME_CSV);
+      expect(csvRes.headers.get('Content-Disposition')).toContain('.csv');
+      const csvBytes = new Uint8Array(await csvRes.arrayBuffer());
+      expect(Array.from(csvBytes.slice(0, 3))).toEqual([0xef, 0xbb, 0xbf]);
+      const csvText = new TextDecoder('utf-8').decode(csvBytes);
+      expect(csvText).not.toContain(adminPasswordHash);
+    }
+
+    // Verify Hindi Devanagari round-trips cleanly in Super Admin releases XLSX (and @example.com test users require includeTest=true)
+    const saRelDefaultRes = await req(workerA, '/api/super-admin/reports?type=releases', {
+      headers: { Authorization: `Bearer ${superToken}` }
+    });
+    const saRelDefaultParsed = await parseXlsxPreview(new Uint8Array(await saRelDefaultRes.arrayBuffer()));
+    expect(saRelDefaultParsed.rows.map((r) => r.join('|')).join('\n')).not.toContain('नादफेरी संध्या गीत');
+
+    const saRelRes = await req(workerA, '/api/super-admin/reports?type=releases&includeTest=true', {
+      headers: { Authorization: `Bearer ${superToken}` }
+    });
+    const saRelParsed = await parseXlsxPreview(new Uint8Array(await saRelRes.arrayBuffer()));
+    expect(saRelParsed.rows.map((r) => r.join('|')).join('\n')).toContain('नादफेरी संध्या गीत');
+
+    // 2. Test ADMIN role (/api/admin/reports) allowed for operations, blocked (403) on security & audit-trail
+    const adminAllowedRes = await req(workerA, '/api/admin/reports?type=releases', {
+      headers: { Authorization: `Bearer ${adminSessToken}` }
+    });
+    expect(adminAllowedRes.status).toBe(200);
+    expect(adminAllowedRes.headers.get('Content-Type')).toBe(MIME_XLSX);
+
+    const adminBlockedSecurity = await req(workerA, '/api/admin/reports?type=security', {
+      headers: { Authorization: `Bearer ${adminSessToken}` }
+    });
+    expect(adminBlockedSecurity.status).toBe(403);
+
+    const adminBlockedAudit = await req(workerA, '/api/admin/reports?type=audit-trail', {
+      headers: { Authorization: `Bearer ${adminSessToken}` }
+    });
+    expect(adminBlockedAudit.status).toBe(403);
+
+    // 3. Test Artist blocked from Admin/Super Admin report routes (403)
+    expect(
+      (await req(workerA, '/api/super-admin/reports?type=daily', { headers: { Authorization: `Bearer ${artistA.token}` } })).status
+    ).toBe(403);
+    expect(
+      (await req(workerA, '/api/admin/reports?type=releases', { headers: { Authorization: `Bearer ${artistA.token}` } })).status
+    ).toBe(403);
+
+    // 4. Test ALL 8 Artist report categories + Royalties export + cross-artist isolation
+    const artistTypes = [
+      'my-releases',
+      'release-status',
+      'revenue',
+      'royalty-statement',
+      'payment-history',
+      'order-history',
+      'subscription',
+      'distribution'
+    ];
+    for (const reportType of artistTypes) {
+      const xlsxRes = await req(workerA, `/api/dashboard/reports?type=${reportType}`, {
+        headers: { Authorization: `Bearer ${artistA.token}` }
+      });
+      expect(xlsxRes.status).toBe(200);
+      expect(xlsxRes.headers.get('Content-Type')).toBe(MIME_XLSX);
+      expect(xlsxRes.headers.get('Content-Disposition')).toContain('.xlsx');
+      const parsed = await parseXlsxPreview(new Uint8Array(await xlsxRes.arrayBuffer()));
+      expect(parsed.previewable).toBe(true);
+      const joined = parsed.rows.map((r) => r.join('|')).join('\n');
+      expect(joined).not.toContain('CONFIDENTIAL_ARTIST_B_TRACK');
+      expect(joined).not.toContain('report-artist-b@example.com');
+
+      const csvRes = await req(workerB, `/api/dashboard/reports?type=${reportType}&format=csv`, {
+        headers: { Authorization: `Bearer ${artistA.token}` }
+      });
+      expect(csvRes.status).toBe(200);
+      expect(csvRes.headers.get('Content-Type')).toBe(MIME_CSV);
+      const csvText = await csvRes.text();
+      expect(csvText).not.toContain('CONFIDENTIAL_ARTIST_B_TRACK');
+      if (reportType === 'my-releases' || reportType === 'distribution') {
+        expect(csvText).toContain('नादफेरी संध्या गीत');
+      }
+    }
+
+    // 5. Royalties export defaults to XLSX and supports CSV
+    const royXlsxRes = await req(workerA, '/api/dashboard/royalties/export', {
+      headers: { Authorization: `Bearer ${artistA.token}` }
+    });
+    expect(royXlsxRes.status).toBe(200);
+    expect(royXlsxRes.headers.get('Content-Type')).toBe(MIME_XLSX);
+    expect(royXlsxRes.headers.get('Content-Disposition')).toContain('.xlsx');
+    const royParsed = await parseXlsxPreview(new Uint8Array(await royXlsxRes.arrayBuffer()));
+    expect(royParsed.rows.map((r) => r.join('|')).join('\n')).toContain('STMT-UNI-2026-06');
+
+    const royCsvRes = await req(workerA, '/api/dashboard/royalties/export?format=csv', {
+      headers: { Authorization: `Bearer ${artistA.token}` }
+    });
+    expect(royCsvRes.status).toBe(200);
+    expect(royCsvRes.headers.get('Content-Type')).toBe(MIME_CSV);
+    expect((await royCsvRes.text())).toContain('STMT-UNI-2026-06');
+
+    // 6. AI compliance report defaults to XLSX, supports CSV, redacts internal duplicates for Artist, enforces cross-artist 403
+    const compXlsxRes = await req(workerA, '/api/ai/releases/rel_hindi_a/report', {
+      headers: { Authorization: `Bearer ${artistA.token}` }
+    });
+    expect(compXlsxRes.status).toBe(200);
+    expect(compXlsxRes.headers.get('Content-Type')).toBe(MIME_XLSX);
+    const compParsed = await parseXlsxPreview(new Uint8Array(await compXlsxRes.arrayBuffer()));
+    expect(compParsed.sheets).toContain('Compliance Summary');
+    expect(compParsed.rows.map((r) => r.join('=')).join('\n')).toContain('नादफेरी संध्या गीत');
+    expect(compParsed.rows.map((r) => r.join('=')).join('\n')).not.toContain('internal-ref@example.com');
+
+    const compCrossArtist = await req(workerA, '/api/ai/releases/rel_hindi_a/report', {
+      headers: { Authorization: `Bearer ${artistB.token}` }
+    });
+    expect(compCrossArtist.status).toBe(403);
+
+    // 7. Reject non-spreadsheet download formats (pdf, json, html, txt) with HTTP 400 everywhere
+    for (const forbiddenFormat of ['pdf', 'json', 'html', 'txt']) {
+      expect(
+        (await req(workerA, `/api/super-admin/reports?type=revenue&format=${forbiddenFormat}`, { headers: { Authorization: `Bearer ${superToken}` } })).status
+      ).toBe(400);
+      expect(
+        (await req(workerA, `/api/admin/reports?type=revenue&format=${forbiddenFormat}`, { headers: { Authorization: `Bearer ${adminSessToken}` } })).status
+      ).toBe(400);
+      expect(
+        (await req(workerA, `/api/dashboard/reports?type=revenue&format=${forbiddenFormat}`, { headers: { Authorization: `Bearer ${artistA.token}` } })).status
+      ).toBe(400);
+      expect(
+        (await req(workerA, `/api/dashboard/royalties/export?format=${forbiddenFormat}`, { headers: { Authorization: `Bearer ${artistA.token}` } })).status
+      ).toBe(400);
+      expect(
+        (await req(workerA, `/api/ai/releases/rel_hindi_a/report?format=${forbiddenFormat}`, { headers: { Authorization: `Bearer ${artistA.token}` } })).status
+      ).toBe(400);
+    }
   });
 });
 

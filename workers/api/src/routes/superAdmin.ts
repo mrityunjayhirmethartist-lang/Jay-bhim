@@ -120,7 +120,9 @@ import {
   recordAiChatTurn
 } from '../lib/automationHelpers';
 import { parseJsonBody } from '../lib/requestBody';
+import { generateAdminReport, SUPER_ADMIN_REPORT_CATALOG } from '../lib/reportingService';
 import { getStorageProviderName, getStoredMedia } from '../lib/storage';
+import { buildSpreadsheetResponse, validateExportFormat } from '../lib/xlsxGenerator';
 import {
   authIpRateLimiter,
   getClientIp
@@ -250,20 +252,6 @@ function getTimeBuckets(range: string): Array<{ label: string; startMs: number; 
     buckets.push({ label, startMs: start.getTime(), endMs: end.getTime() });
   }
   return buckets;
-}
-
-function toCsvCell(val: unknown): string {
-  const str = String(val ?? '');
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
-
-function rowsToCsv(headers: string[], rows: Array<Array<unknown>>): string {
-  const head = headers.map(toCsvCell).join(',');
-  const body = rows.map((r) => r.map(toCsvCell).join(',')).join('\n');
-  return `${head}\n${body}`;
 }
 
 interface LivePlatformSnapshot {
@@ -3504,181 +3492,65 @@ superAdminRoutes.get('/api/super-admin/ai/usage', requireSuperAdmin, async (c) =
 // ==================== 10. REPORTS, SEARCH, NOTIFICATIONS, HEALTH, DISTRIBUTION, SECURITY ====================
 
 superAdminRoutes.get('/api/super-admin/reports', requireSuperAdmin, async (c) => {
-  const type = String(c.req.query('type') || 'daily').toLowerCase();
-  const format = String(c.req.query('format') || 'json').toLowerCase();
+  const actor = await getAuthenticatedUser(c);
+  if (!actor) return c.json({ error: 'Unauthorized.' }, 401);
+
+  const type = String(c.req.query('type') || 'daily').trim().toLowerCase();
+  const mode = String(c.req.query('mode') || '').trim().toLowerCase();
+  const isPreview = mode === 'preview' || c.req.query('preview') === 'true';
   const includeTest = c.req.query('includeTest') === 'true';
-  const sql = c.get('sql');
+  const fromDate = c.req.query('fromDate') || undefined;
+  const toDate = c.req.query('toDate') || undefined;
+  const status = c.req.query('status') || undefined;
 
-  const [snapshot, aiStats] = await Promise.all([
-    loadLiveSnapshot(sql, { includeTest, includeAi: true }),
-    dbGetAiUsageStats(sql)
-  ]);
-
-  const generatedAt = new Date().toISOString();
-  const windowDays = type === 'daily' ? 1 : type === 'weekly' ? 7 : type === 'monthly' ? 30 : 3650;
-  const cutoffMs = Date.now() - windowDays * 86_400_000;
-  let report: any;
-
-  if (type === 'daily' || type === 'weekly' || type === 'monthly') {
-    const usersInWindow = snapshot.users.filter((u) => new Date(u.createdAt).getTime() >= cutoffMs);
-    const releasesInWindow = snapshot.releases.filter((r) => new Date(r.submittedAt || r.releaseDate || 0).getTime() >= cutoffMs);
-    const paidInWindow = snapshot.paidOrders.filter((o) => new Date(o.paidAt || o.createdAt).getTime() >= cutoffMs);
-    const revenueINR = paidInWindow.reduce((s, o) => s + Number(o.amount || 0), 0);
-    const rows = [
-      { metric: 'New Registered Artists', value: usersInWindow.length },
-      { metric: 'Total Production Users', value: snapshot.users.length },
-      { metric: 'Releases Submitted in Window', value: releasesInWindow.length },
-      { metric: 'Verified Paid Orders in Window', value: paidInWindow.length },
-      { metric: 'Verified Paid Revenue (INR)', value: revenueINR },
-      { metric: 'Pending KYC Queue', value: snapshot.users.filter((u) => u.kyc?.status === 'Pending').length }
-    ];
-    report = {
-      ok: true,
-      reportType: type,
-      title: `${type.charAt(0).toUpperCase() + type.slice(1)} Platform Summary Report`,
-      generatedAt,
-      dataSource: snapshot.dataSource,
-      windowDays,
-      summary: { newUsers: usersInWindow.length, releasesSubmitted: releasesInWindow.length, paidOrders: paidInWindow.length, paidRevenueINR: revenueINR },
-      headers: ['Metric', 'Verified Value'],
-      rows,
-      csv: rowsToCsv(['Metric', 'Verified Value'], rows.map((r) => [r.metric, r.value])),
-      missingOrUnavailable: []
-    };
-  } else if (type === 'users') {
-    const rows = snapshot.users.map((u) => ({
-      id: u.id,
-      fullName: u.fullName,
-      email: u.email,
-      country: u.country,
-      accountStatus: u.accountStatus || 'active',
-      kycStatus: u.kyc?.status || 'Not Submitted',
-      isActive: u.isActive ? 'Verified' : 'Unverified',
-      createdAt: u.createdAt
-    }));
-    report = {
-      ok: true,
-      reportType: 'users',
-      title: 'User Registration Report',
-      generatedAt,
-      dataSource: snapshot.dataSource,
-      summary: { totalUsers: rows.length, active: rows.filter((r) => r.accountStatus === 'active').length },
-      headers: ['User ID', 'Full Name', 'Email', 'Country', 'Account Status', 'KYC Status', 'Email Verified', 'Registered At'],
-      rows,
-      csv: rowsToCsv(
-        ['User ID', 'Full Name', 'Email', 'Country', 'Account Status', 'KYC Status', 'Email Verified', 'Registered At'],
-        rows.map((r) => [r.id, r.fullName, r.email, r.country, r.accountStatus, r.kycStatus, r.isActive, r.createdAt])
-      ),
-      missingOrUnavailable: []
-    };
-  } else if (type === 'releases') {
-    const rows = snapshot.releases.map((r) => ({
-      id: r.id,
-      title: r.title,
-      artist: r.artist,
-      ownerEmail: r.ownerEmail,
-      type: r.type,
-      upc: r.upc || 'Pending',
-      tracksCount: r.tracks?.length || 0,
-      status: r.status,
-      submittedAt: r.submittedAt || ''
-    }));
-    report = {
-      ok: true,
-      reportType: 'releases',
-      title: 'Release Operations Report',
-      generatedAt,
-      dataSource: snapshot.dataSource,
-      summary: { totalReleases: rows.length },
-      headers: ['Release ID', 'Title', 'Artist', 'Owner Email', 'Format', 'UPC', 'Tracks', 'Status', 'Submitted At'],
-      rows,
-      csv: rowsToCsv(
-        ['Release ID', 'Title', 'Artist', 'Owner Email', 'Format', 'UPC', 'Tracks', 'Status', 'Submitted At'],
-        rows.map((r) => [r.id, r.title, r.artist, r.ownerEmail, r.type, r.upc, r.tracksCount, r.status, r.submittedAt])
-      ),
-      missingOrUnavailable: []
-    };
-  } else if (type === 'revenue') {
-    const rows = snapshot.orders.map((o) => ({
-      orderId: o.orderId,
-      paymentId: o.paymentId || '—',
-      userEmail: o.userEmail,
-      planName: o.planName,
-      amountINR: Number(o.amount || 0),
-      status: o.status,
-      countedInRevenue: o.status === 'paid' ? 'YES' : 'NO',
-      createdAt: o.createdAt
-    }));
-    report = {
-      ok: true,
-      reportType: 'revenue',
-      title: 'Verified Revenue Report',
-      generatedAt,
-      dataSource: snapshot.dataSource,
-      summary: {
-        totalOrders: rows.length,
-        paidOrders: snapshot.paidOrders.length,
-        verifiedPaidRevenueINR: snapshot.paidOrders.reduce((s, o) => s + Number(o.amount || 0), 0)
-      },
-      headers: ['Order ID', 'Payment ID', 'Customer Email', 'Plan', 'Amount (INR)', 'Order Status', 'Counted In Revenue', 'Timestamp'],
-      rows,
-      csv: rowsToCsv(
-        ['Order ID', 'Payment ID', 'Customer Email', 'Plan', 'Amount (INR)', 'Order Status', 'Counted In Revenue', 'Timestamp'],
-        rows.map((r) => [r.orderId, r.paymentId, r.userEmail, r.planName, r.amountINR, r.status, r.countedInRevenue, r.createdAt])
-      ),
-      missingOrUnavailable: []
-    };
-  } else if (type === 'security') {
-    const rows = snapshot.auditLogs.slice(0, 200);
-    report = {
-      ok: true,
-      reportType: 'security',
-      title: 'Security & Audit Trail Report',
-      generatedAt,
-      dataSource: snapshot.dataSource,
-      summary: { totalLoggedEvents: snapshot.auditLogs.length },
-      headers: ['Event ID', 'Timestamp', 'Actor', 'Role', 'Action', 'Entity', 'Details'],
-      rows,
-      csv: rowsToCsv(
-        ['Event ID', 'Timestamp', 'Actor', 'Role', 'Action', 'Entity', 'Details'],
-        rows.map((r) => [r.id, r.timestamp, r.actorEmail, r.actorRole, r.action, r.entityType, r.details])
-      ),
-      missingOrUnavailable: []
-    };
-  } else {
-    const rows = aiStats.logs;
-    report = {
-      ok: true,
-      reportType: 'ai',
-      title: 'AI Activity & Usage Report',
-      generatedAt,
-      dataSource: snapshot.dataSource,
-      summary: {
-        totalAiReviewScans: snapshot.aiJobs.length,
-        completedReviews: snapshot.aiResults.length,
-        assistantAndApiCalls: rows.length,
-        totalTokensLogged: aiStats.totalTokens
-      },
-      headers: ['ID', 'Feature', 'Model', 'Total Tokens', 'Actor', 'Success', 'Timestamp'],
-      rows,
-      csv: rowsToCsv(
-        ['ID', 'Feature', 'Model', 'Total Tokens', 'Actor', 'Success', 'Timestamp'],
-        rows.map((r) => [r.id, r.feature, r.model, r.totalTokens, r.actorEmail || 'system', r.success, r.createdAt])
-      ),
-      missingOrUnavailable: []
-    };
+  if (!isPreview) {
+    const formatCheck = validateExportFormat(c.req.query('format'), 'xlsx');
+    if (!formatCheck.ok) {
+      return c.json({ error: formatCheck.error }, 400);
+    }
   }
 
-  if (format === 'csv') {
-    return new Response(report.csv, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="naadferry-${type}-report.csv"`
-      }
+  try {
+    const report = await generateAdminReport({
+      sql: c.get('sql'),
+      rawType: type,
+      actorUser: actor,
+      filters: { includeTest, fromDate, toDate, status }
     });
+
+    if (isPreview) {
+      return c.json({
+        ok: true,
+        reportType: report.reportType,
+        title: report.title,
+        generatedAt: report.generatedAt,
+        dataSource: report.dataSource,
+        windowDays: report.windowDays,
+        summary: report.summary,
+        headers: report.headers,
+        columns: report.columns,
+        rows: report.rows,
+        filtersApplied: report.filtersApplied,
+        catalog: SUPER_ADMIN_REPORT_CATALOG,
+        missingOrUnavailable: []
+      });
+    }
+
+    const formatCheck = validateExportFormat(c.req.query('format'), 'xlsx');
+    if (!formatCheck.ok) {
+      return c.json({ error: formatCheck.error }, 400);
+    }
+
+    return buildSpreadsheetResponse({
+      format: formatCheck.format,
+      filenameBase: report.filenameBase,
+      sheets: report.sheets,
+      meta: report.meta
+    });
+  } catch (err: any) {
+    const statusCode = Number(err?.statusCode) || 500;
+    return c.json({ error: err?.message || 'Failed to generate spreadsheet report.' }, statusCode as any);
   }
-  return c.json(report);
 });
 
 superAdminRoutes.get('/api/super-admin/search', requireSuperAdmin, async (c) => {
@@ -3821,9 +3693,15 @@ superAdminRoutes.get('/api/super-admin/system-health', requireSuperAdmin, async 
     },
     database: {
       mode: resolveDatabaseUrl(c.env) ? 'postgresql' : 'mock-sql',
+      provider: 'neon-postgresql-serverless',
+      driver: 'neon-http-serverless',
       healthy: dbHealthy,
       latencyMs: Date.now() - t0,
       pool: null,
+      poolSupported: false,
+      poolStatus: 'Not Available in Cloudflare Workers',
+      poolReason:
+        'Cloudflare Workers executes stateless Neon HTTP queries and request-scoped transactions; persistent TCP pool counters are not supported.',
       error: dbError
     },
     storage: {
@@ -4766,31 +4644,88 @@ superAdminRoutes.post('/api/super-admin/financial-governance/payouts/:payoutId/p
 superAdminRoutes.get('/api/super-admin/infrastructure', requireSuperAdmin, async (c) => {
   const sql = c.get('sql');
   const t0 = Date.now();
-  const [users, dashboards, orders, promotions, emailQueue] = await Promise.all([
-    dbListUsers(sql),
-    dbListDashboards(sql),
-    dbListOrders(sql),
-    dbListPromotions(sql),
-    dbGetEmailQueueStats(sql)
-  ]);
+  const hasDbUrl = Boolean(resolveDatabaseUrl(c.env));
+  const poolReason =
+    'Cloudflare Workers executes stateless Neon HTTP queries and request-scoped transactions; persistent TCP pool counters are not supported.';
 
-  return c.json({
-    runtime: 'cloudflare-workers',
-    database: {
-      provider: 'neon-postgresql-serverless',
-      latencyMs: Date.now() - t0,
-      healthy: true
-    },
-    counters: {
-      users: users.length,
-      dashboards: dashboards.length,
-      orders: orders.length,
-      promotionalSlots: promotions.length,
-      releases: dashboards.reduce((s, d) => s + (d.data?.releases?.length || 0), 0)
-    },
-    storageProvider: getStorageProviderName(c.env),
-    emailQueue
-  });
+  try {
+    await sql.query('SELECT 1');
+    const pingLatencyMs = Date.now() - t0;
+
+    const [settings, users, dashboards, orders, promotions, emailQueue] = await Promise.all([
+      dbGetPlatformSettings(sql),
+      dbListUsers(sql),
+      dbListDashboards(sql),
+      dbListOrders(sql),
+      dbListPromotions(sql),
+      dbGetEmailQueueStats(sql).catch(() => ({ queued: 0, sent: 0, failed: 0, recent: [] }))
+    ]);
+
+    const totalPromoSlots = settings.first10PromoLimit || 10;
+
+    return c.json({
+      checkedAt: new Date().toISOString(),
+      runtime: 'cloudflare-workers',
+      database: {
+        connected: true,
+        healthy: true,
+        mode: hasDbUrl ? 'PostgreSQL Connected (Neon Serverless)' : 'PostgreSQL Mock SQL Driver',
+        engine: hasDbUrl ? 'postgresql' : 'mock-sql',
+        provider: 'neon-postgresql-serverless',
+        driver: 'neon-http-serverless',
+        latencyMs: pingLatencyMs,
+        poolSupported: false,
+        pool: null,
+        poolStatus: 'Not Available in Cloudflare Workers',
+        poolReason,
+        error: null
+      },
+      counters: {
+        users: users.length,
+        dashboards: dashboards.length,
+        orders: orders.length,
+        promotionalSlots: promotions.length,
+        releases: dashboards.reduce((s, d) => s + (d.data?.releases?.length || 0), 0)
+      },
+      promotionalSlots: {
+        total: totalPromoSlots,
+        used: promotions.length,
+        remaining: Math.max(0, totalPromoSlots - promotions.length)
+      },
+      limits: {
+        authRateLimitPer15Min: 15,
+        maxAudioSizeMB: 150,
+        maxArtworkSizeMB: 25,
+        maxProfileImageSizeMB: 10
+      },
+      storageProvider: getStorageProviderName(c.env),
+      emailQueue
+    });
+  } catch (err: any) {
+    const dbError = err?.message || 'Database health check failed';
+    return c.json(
+      {
+        checkedAt: new Date().toISOString(),
+        runtime: 'cloudflare-workers',
+        error: dbError,
+        database: {
+          connected: false,
+          healthy: false,
+          mode: 'PostgreSQL Connection Error',
+          engine: hasDbUrl ? 'postgresql' : 'mock-sql',
+          provider: 'neon-postgresql-serverless',
+          driver: 'neon-http-serverless',
+          latencyMs: Date.now() - t0,
+          poolSupported: false,
+          pool: null,
+          poolStatus: 'Not Available in Cloudflare Workers',
+          poolReason,
+          error: dbError
+        }
+      },
+      503
+    );
+  }
 });
 
 superAdminRoutes.get('/api/super-admin/infrastructure/backup', requireSuperAdmin, async (c) => {

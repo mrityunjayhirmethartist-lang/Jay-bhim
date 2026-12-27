@@ -11,6 +11,11 @@ import {
   Lock
 } from 'lucide-react';
 import { apiUrl } from '../../utils/api';
+import {
+  buildReportAuthHeaders,
+  downloadSpreadsheetReport,
+  type SpreadsheetFormat
+} from '../../utils/reportDownload';
 import type {
   OwnerApprovalProposalInput,
   ExecutiveSessionInfo,
@@ -424,14 +429,20 @@ export const ExecutiveReportsPanel: React.FC<{
   title?: string;
 }> = ({ token, includeTest, showToast, allowedTypes, defaultType, title }) => {
   const allReportTypes = [
-    { id: 'daily', label: 'Daily Platform' },
-    { id: 'weekly', label: 'Weekly Platform' },
-    { id: 'monthly', label: 'Monthly Platform' },
-    { id: 'users', label: 'User Registration' },
-    { id: 'releases', label: 'Release Operations' },
+    { id: 'daily', label: 'Daily Platform Report' },
+    { id: 'weekly', label: 'Weekly Platform Report' },
+    { id: 'monthly', label: 'Monthly Platform Report' },
+    { id: 'users', label: 'User Registration Report' },
+    { id: 'artists', label: 'Artist Reports' },
+    { id: 'releases', label: 'Release Operations Report' },
     { id: 'revenue', label: 'Revenue Report' },
+    { id: 'royalties', label: 'Royalty Reports' },
+    { id: 'payments', label: 'Payment Reports' },
+    { id: 'orders', label: 'Order Reports' },
+    { id: 'support', label: 'Support Reports' },
     { id: 'security', label: 'Security Report' },
-    { id: 'ai', label: 'AI Activity' }
+    { id: 'ai', label: 'AI Activity Report' },
+    { id: 'audit-trail', label: 'Audit Trail Reports' }
   ];
 
   const reportTypes = allowedTypes?.length
@@ -443,18 +454,36 @@ export const ExecutiveReportsPanel: React.FC<{
       ? defaultType
       : reportTypes[0]?.id || 'daily'
   );
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [report, setReport] = useState<any | null>(null);
   const [loading, setLoading] = useState(false);
+  const [downloadingFormat, setDownloadingFormat] = useState<SpreadsheetFormat | null>(null);
+
+  const buildQueryParams = (type: string, extra?: Record<string, string>) => {
+    const params = new URLSearchParams();
+    params.set('type', type);
+    params.set('includeTest', String(includeTest));
+    if (fromDate) params.set('fromDate', fromDate);
+    if (toDate) params.set('toDate', toDate);
+    if (extra) {
+      for (const [k, v] of Object.entries(extra)) {
+        params.set(k, v);
+      }
+    }
+    return params.toString();
+  };
 
   const loadReport = async (type = selectedType) => {
     if (!token) return;
     setSelectedType(type);
     setLoading(true);
     try {
-      const res = await fetch(
-        apiUrl(`/api/super-admin/reports?type=${encodeURIComponent(type)}&includeTest=${includeTest}`),
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
+      const query = buildQueryParams(type, { mode: 'preview' });
+      const res = await fetch(apiUrl(`/api/super-admin/reports?${query}`), {
+        credentials: 'include',
+        headers: buildReportAuthHeaders(token)
+      });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to generate report.');
       setReport(data);
@@ -466,23 +495,21 @@ export const ExecutiveReportsPanel: React.FC<{
     }
   };
 
-  const downloadFile = async (format: 'csv' | 'json') => {
+  const downloadFile = async (format: SpreadsheetFormat) => {
     if (!token) return;
+    setDownloadingFormat(format);
     try {
-      const res = await fetch(
-        apiUrl(`/api/super-admin/reports?type=${encodeURIComponent(selectedType)}&includeTest=${includeTest}&format=${format}`),
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-      if (!res.ok) throw new Error('Report export failed.');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `naadferry-${selectedType}-report.${format}`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const query = buildQueryParams(selectedType, { format });
+      const { filename } = await downloadSpreadsheetReport({
+        path: `/api/super-admin/reports?${query}`,
+        token,
+        fallbackFilename: `naadferry-${selectedType}-report.${format}`
+      });
+      showToast('ok', `Downloaded ${filename}`);
     } catch (err: any) {
       showToast('err', err.message);
+    } finally {
+      setDownloadingFormat(null);
     }
   };
 
@@ -491,10 +518,10 @@ export const ExecutiveReportsPanel: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3.5">
         <div>
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <FileSpreadsheet className="w-4 h-4 text-[#d4af37]" /> {title || 'Executive Reports'}
+            <FileSpreadsheet className="w-4 h-4 text-[#d4af37]" /> {title || 'Executive Spreadsheet Reports'}
           </h3>
           <p className="text-xs text-slate-400 mt-0.5">
-            Generated directly from verified database records with CSV and JSON export.
+            Spreadsheet-only reporting generated from verified database records. Export in Microsoft Excel (.xlsx) or CSV (.csv).
           </p>
         </div>
 
@@ -502,28 +529,72 @@ export const ExecutiveReportsPanel: React.FC<{
           <button
             onClick={() => loadReport(selectedType)}
             disabled={loading}
-            className="h-9 px-3.5 rounded-xl bg-[#d4af37]/15 border border-[#d4af37]/40 text-xs font-medium text-[#f0cf65] inline-flex items-center gap-1.5 transition-colors"
+            className="h-9 px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.1] text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             {report ? 'Regenerate' : 'Generate Report'}
           </button>
-          {report && !report.dataUnavailable && (
-            <>
-              <button
-                onClick={() => downloadFile('csv')}
-                className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-xs font-medium text-slate-200 inline-flex items-center gap-1.5"
-              >
-                <FileDown className="w-3.5 h-3.5" /> CSV
-              </button>
-              <button
-                onClick={() => downloadFile('json')}
-                className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] text-xs font-medium text-slate-200 inline-flex items-center gap-1.5"
-              >
-                <FileDown className="w-3.5 h-3.5" /> JSON
-              </button>
-            </>
-          )}
+          <button
+            onClick={() => downloadFile('xlsx')}
+            disabled={downloadingFormat !== null}
+            className="h-9 px-3.5 rounded-xl bg-[#d4af37] hover:bg-[#e5c158] text-xs font-semibold text-[#090a0e] inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+          >
+            {downloadingFormat === 'xlsx' ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <FileDown className="w-3.5 h-3.5" />
+            )}
+            Download Excel (.xlsx)
+          </button>
+          <button
+            onClick={() => downloadFile('csv')}
+            disabled={downloadingFormat !== null}
+            className="h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.1] text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
+          >
+            {downloadingFormat === 'csv' ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <FileDown className="w-3.5 h-3.5" />
+            )}
+            Download CSV (.csv)
+          </button>
         </div>
+      </div>
+
+      {/* Date Range Filters */}
+      <div className="flex flex-wrap items-center gap-3 text-xs">
+        <div className="flex items-center gap-2">
+          <label className="text-slate-400">From Date</label>
+          <input
+            type="date"
+            value={fromDate}
+            onChange={e => setFromDate(e.target.value)}
+            aria-label="Report start date"
+            className="h-8 px-2.5 rounded-lg bg-[#090a0e] border border-white/[0.08] text-slate-200 focus:outline-none focus:border-[#d4af37]/50"
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="text-slate-400">To Date</label>
+          <input
+            type="date"
+            value={toDate}
+            onChange={e => setToDate(e.target.value)}
+            aria-label="Report end date"
+            className="h-8 px-2.5 rounded-lg bg-[#090a0e] border border-white/[0.08] text-slate-200 focus:outline-none focus:border-[#d4af37]/50"
+          />
+        </div>
+        {(fromDate || toDate) && (
+          <button
+            type="button"
+            onClick={() => {
+              setFromDate('');
+              setToDate('');
+            }}
+            className="h-8 px-2.5 rounded-lg bg-[#090a0e] border border-white/[0.08] text-slate-400 hover:text-white"
+          >
+            Clear Dates
+          </button>
+        )}
       </div>
 
       {reportTypes.length > 1 && (
@@ -592,15 +663,20 @@ export const ExecutiveReportsPanel: React.FC<{
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.05]">
-                {(report.rows || []).slice(0, 50).map((row: any, rIdx: number) => (
-                  <tr key={rIdx} className="hover:bg-white/[0.02]">
-                    {Object.values(row).map((cell: any, cIdx: number) => (
-                      <td key={cIdx} className="py-2.5 px-3.5 text-slate-300 tabular-nums whitespace-nowrap">
-                        {String(cell ?? '—')}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
+                {(report.rows || []).slice(0, 50).map((row: any, rIdx: number) => {
+                  const colKeys: string[] = Array.isArray(report.columns)
+                    ? report.columns.map((c: any) => c.key)
+                    : Object.keys(row || {});
+                  return (
+                    <tr key={rIdx} className="hover:bg-white/[0.02]">
+                      {colKeys.map((key: string, cIdx: number) => (
+                        <td key={cIdx} className="py-2.5 px-3.5 text-slate-300 tabular-nums whitespace-nowrap">
+                          {String(row?.[key] ?? '—')}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
                 {(report.rows || []).length === 0 && (
                   <tr>
                     <td colSpan={report.headers?.length || 1} className="py-6 text-center text-slate-500">

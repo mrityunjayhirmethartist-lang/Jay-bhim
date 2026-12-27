@@ -294,9 +294,9 @@ export const RevenueAnalyticsPage: React.FC<RevenueAnalyticsPageProps> = ({
         token={token}
         includeTest={includeTest}
         showToast={showToast}
-        allowedTypes={['revenue']}
+        allowedTypes={['revenue', 'royalties', 'payments', 'orders']}
         defaultType="revenue"
-        title="Financial & Revenue Report"
+        title="Financial, Royalty, Payment & Order Reports"
       />
     </div>
   );

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { apiUrl } from '../../utils/api';
+import { downloadSpreadsheetReport, type SpreadsheetFormat } from '../../utils/reportDownload';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -283,25 +284,16 @@ export const FinancialPage: React.FC = () => {
   // Threshold Calculation (₹100 min)
   const thresholdPercent = Math.min(100, Math.round((balance / 100) * 100));
 
-  // CSV Export Trigger (sends Authorization Bearer header across Netlify -> Render)
-  const handleDownloadStatement = async (month?: string) => {
+  const handleDownloadStatement = async (month?: string, format: SpreadsheetFormat = 'xlsx') => {
     if (!token) return;
-    const url = apiUrl(
-      month
-        ? `/api/dashboard/royalties/export?month=${encodeURIComponent(month)}`
-        : '/api/dashboard/royalties/export'
-    );
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const blobUrl = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = blobUrl;
-    a.download = `Naadferry_Royalty_Statement_${month || 'All_Time'}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(blobUrl);
+    const params = new URLSearchParams();
+    params.set('format', format);
+    if (month) params.set('month', month);
+    await downloadSpreadsheetReport({
+      path: `/api/dashboard/royalties/export?${params.toString()}`,
+      token,
+      fallbackFilename: `Naadferry_Royalty_Statement_${month || 'All_Time'}.${format}`
+    });
   };
 
   return (
@@ -317,7 +309,7 @@ export const FinancialPage: React.FC = () => {
               <span className="text-xs text-slate-400">Account: {user?.fullName || 'Artist'}</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold text-white font-display mt-1">
-              Financials & Royalty Intelligence
+              Financials &amp; Royalty Intelligence
             </h1>
             <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
               Verified digital streaming royalties, DSP revenue shares, and bank payout settlements from database records
@@ -326,13 +318,23 @@ export const FinancialPage: React.FC = () => {
 
           <div className="flex flex-wrap items-center gap-2.5">
             <button
-              onClick={() => handleDownloadStatement()}
+              onClick={() => handleDownloadStatement(undefined, 'xlsx')}
+              disabled={monthlyRoyalties.length === 0}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-emerald-300 hover:text-white border border-emerald-700/60 rounded-xl text-xs font-semibold transition-all shadow-sm"
+              title="Download consolidated royalty ledger as Microsoft Excel (.xlsx)"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Download Excel (.xlsx)</span>
+            </button>
+
+            <button
+              onClick={() => handleDownloadStatement(undefined, 'csv')}
               disabled={monthlyRoyalties.length === 0}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-slate-300 hover:text-white border border-slate-700/80 rounded-xl text-xs font-semibold transition-all shadow-sm"
               title="Download consolidated royalty ledger CSV"
             >
               <Download className="w-3.5 h-3.5 text-blue-400" />
-              <span>Export All Statements (.CSV)</span>
+              <span>Download CSV (.csv)</span>
             </button>
 
             <button
@@ -1166,14 +1168,24 @@ export const FinancialPage: React.FC = () => {
                 </p>
               </div>
 
-              <button
-                onClick={() => handleDownloadStatement()}
-                disabled={monthlyRoyalties.length === 0}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-semibold transition-all shadow-md shadow-blue-600/20"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Export Full Ledger (.CSV)</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => handleDownloadStatement(undefined, 'xlsx')}
+                  disabled={monthlyRoyalties.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-semibold transition-all shadow-md shadow-emerald-600/20"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Download Excel (.xlsx)</span>
+                </button>
+                <button
+                  onClick={() => handleDownloadStatement(undefined, 'csv')}
+                  disabled={monthlyRoyalties.length === 0}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-xl text-xs font-semibold transition-all shadow-md shadow-blue-600/20"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download CSV (.csv)</span>
+                </button>
+              </div>
             </div>
 
             {monthlyRoyalties.length === 0 ? (
@@ -1232,13 +1244,22 @@ export const FinancialPage: React.FC = () => {
                         {stmt.payoutDate ? new Date(stmt.payoutDate).toLocaleDateString() : 'Awaiting Cycle'}
                       </td>
                       <td className="py-3.5 text-right">
-                        <button
-                          onClick={() => handleDownloadStatement(stmt.month)}
-                          className="p-1.5 hover:bg-slate-800 text-blue-400 hover:text-blue-300 rounded-lg transition-colors"
-                          title="Download statement CSV"
-                        >
-                          <Download className="w-4 h-4" />
-                        </button>
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            onClick={() => handleDownloadStatement(stmt.month, 'xlsx')}
+                            className="px-2 py-1 hover:bg-emerald-950/60 text-emerald-400 hover:text-emerald-300 rounded-lg transition-colors text-[11px] font-semibold"
+                            title="Download statement Excel (.xlsx)"
+                          >
+                            XLSX
+                          </button>
+                          <button
+                            onClick={() => handleDownloadStatement(stmt.month, 'csv')}
+                            className="p-1.5 hover:bg-slate-800 text-blue-400 hover:text-blue-300 rounded-lg transition-colors"
+                            title="Download statement CSV"
+                          >
+                            <Download className="w-4 h-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

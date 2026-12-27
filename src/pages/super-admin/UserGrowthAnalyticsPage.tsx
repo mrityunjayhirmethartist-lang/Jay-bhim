@@ -238,9 +238,9 @@ export const UserGrowthAnalyticsPage: React.FC<UserGrowthAnalyticsPageProps> = (
         token={token}
         includeTest={includeTest}
         showToast={showToast}
-        allowedTypes={['users']}
+        allowedTypes={['users', 'artists']}
         defaultType="users"
-        title="User Growth & Registration Report"
+        title="User Growth & Artist Directory Reports"
       />
     </div>
   );
