@@ -652,7 +652,7 @@ export function registerAiRoutes(
     }
     if (
       typeof body.activeModel === 'string' &&
-      ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-2.5-flash'].includes(body.activeModel)
+      ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-helium'].includes(body.activeModel)
     ) {
       ctx.aiSettings.activeModel = body.activeModel;
     }

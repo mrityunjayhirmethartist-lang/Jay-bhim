@@ -3,10 +3,11 @@ import { useRouter } from '../context/RouterContext';
 import { useAuth } from '../context/AuthContext';
 import { PublicHeader } from '../components/layout/PublicHeader';
 import { PublicFooter } from '../components/layout/PublicFooter';
-import { Disc3, Lock, Mail, User as UserIcon, Globe, ArrowRight, CheckCircle2, AlertCircle, RefreshCw, KeyRound, ServerCrash, ShieldCheck, ArrowLeft, Edit3, Check, X } from 'lucide-react';
+import { Disc3, Lock, Mail, User as UserIcon, Globe, ArrowRight, CheckCircle2, AlertCircle, RefreshCw, KeyRound, ServerCrash, ShieldCheck, ArrowLeft, Edit3, Check, X, Building2, Mic2 } from 'lucide-react';
 import { BrandLogo } from '../components/common/BrandLogo';
 import { OtpInput } from '../components/auth/OtpInput';
 import { apiUrl, parseJsonSafe, formatNetworkError } from '../utils/api';
+import { getPostLoginRedirectPath } from '../utils/artistAccess';
 
 export const SignUpPage: React.FC = () => {
   const { navigate, queryParam } = useRouter();
@@ -15,11 +16,19 @@ export const SignUpPage: React.FC = () => {
   const planFromQuery = queryParam('planId') || queryParam('plan');
   const noticeParam = queryParam('notice');
   const verifyEmailFromQuery = queryParam('verifyEmail');
-  const redirectTarget = queryParam('redirect') || (planFromQuery ? `/checkout?planId=${planFromQuery}` : (selectedPlanId ? `/checkout?planId=${selectedPlanId}` : '/dashboard'));
+  const typeFromQuery = (queryParam('type') || queryParam('accountType') || '').trim().toUpperCase();
+  const redirectTarget = queryParam('redirect') || (planFromQuery ? `/checkout?planId=${planFromQuery}` : (selectedPlanId ? `/checkout?planId=${selectedPlanId}` : ''));
 
   useEffect(() => {
     if (planFromQuery) setSelectedPlanId(planFromQuery);
   }, [planFromQuery, setSelectedPlanId]);
+
+  // Step 0: Account Type Selection ('ARTIST' | 'LABEL' | null)
+  const [accountType, setAccountType] = useState<'ARTIST' | 'LABEL' | null>(() => {
+    if (typeFromQuery === 'LABEL') return 'LABEL';
+    if (typeFromQuery === 'ARTIST') return 'ARTIST';
+    return null;
+  });
 
   // Form State
   const [fullName, setFullName] = useState('');
@@ -117,6 +126,11 @@ export const SignUpPage: React.FC = () => {
       return;
     }
 
+    if (!accountType) {
+      setError('Please choose whether you are registering as an Independent Artist or a Music Label.');
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -131,6 +145,7 @@ export const SignUpPage: React.FC = () => {
           password,
           confirmPassword,
           termsAccepted,
+          accountType,
           selectedPlanId: selectedPlanId || 'growth-monthly'
         })
       });
@@ -189,10 +204,10 @@ export const SignUpPage: React.FC = () => {
         } catch {
           // Ignore
         }
-        // Account verified and activated! Open session
+        // Account verified and activated! Open session and route strictly by account type & approval stage
         login(data.token, data.user);
-        const target = redirectTarget.startsWith('/') ? redirectTarget : '/dashboard';
-        navigate(target);
+        const safeTarget = getPostLoginRedirectPath(data.user, redirectTarget || null, data.accessState);
+        navigate(safeTarget);
       } else {
         setOtpError(data?.error || 'Invalid or expired verification code.');
       }
@@ -281,7 +296,7 @@ export const SignUpPage: React.FC = () => {
       <PublicHeader />
 
       <main className="flex-1 py-12 sm:py-16 flex items-center justify-center px-4">
-        <div className="w-full max-w-lg">
+        <div className={`w-full transition-all duration-200 ${!otpStep && !accountType ? 'max-w-3xl' : 'max-w-lg'}`}>
           <div className="p-7 sm:p-9 rounded-2xl bg-[#090e1a] border border-slate-800 shadow-2xl">
             {otpStep ? (
               /* STEP 2: 6-DIGIT EMAIL OTP VERIFICATION */
@@ -460,18 +475,182 @@ export const SignUpPage: React.FC = () => {
                   </div>
                 </form>
               </div>
+            ) : !accountType ? (
+              /* STEP 0: CHOOSE YOUR ACCOUNT TYPE */
+              <div className="space-y-7">
+                <div className="text-center">
+                  <div className="flex justify-center mb-3">
+                    <BrandLogo size="lg" variant="icon" />
+                  </div>
+                  <h1 className="text-2xl sm:text-3xl font-bold text-white font-display">
+                    Choose Your Account Type
+                  </h1>
+                  <p className="text-xs sm:text-sm text-slate-400 mt-2 max-w-xl mx-auto">
+                    Select how you want to distribute music on Naadferry. Your chosen account type is saved securely and requires Super Admin approval to change later.
+                  </p>
+                </div>
+
+                {noticeParam && (
+                  <div className="p-3.5 rounded-xl bg-amber-950/50 border border-amber-500/60 flex items-start gap-3 text-amber-200 text-xs shadow-lg shadow-amber-950/30">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+                    <div>
+                      <p className="font-semibold text-amber-100">{noticeParam}</p>
+                      {(planFromQuery || selectedPlanId) && (
+                        <p className="text-[11px] text-amber-300/80 mt-1">
+                          Plan Selected: <span className="font-mono text-white font-bold">{planFromQuery || selectedPlanId}</span>. Select your account type to continue.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  {/* Option 1: Independent Artist */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError(null);
+                      setAccountType('ARTIST');
+                    }}
+                    className="group text-left p-6 rounded-2xl bg-slate-900/70 border border-slate-800 hover:border-blue-500/80 hover:bg-slate-900 transition-all flex flex-col justify-between gap-5 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  >
+                    <div className="space-y-3">
+                      <div className="w-12 h-12 rounded-xl bg-blue-600/15 border border-blue-500/30 flex items-center justify-center group-hover:bg-blue-600/25 transition-colors">
+                        <Mic2 className="w-6 h-6 text-blue-400" />
+                      </div>
+                      <div>
+                        <h2 className="text-lg font-bold text-white font-display">Independent Artist</h2>
+                        <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                          For solo artists and creators who want to distribute and monetize their own music globally.
+                        </p>
+                      </div>
+                      <ul className="space-y-1.5 text-[11px] text-slate-300 pt-1">
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                          <span>Independent Artist Registration Form</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                          <span>Profile &amp; Super Admin approval process</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                          <span>Full Artist Dashboard access on approval</span>
+                        </li>
+                      </ul>
+                    </div>
+                    <div className="w-full py-2.5 px-4 rounded-xl bg-blue-600/90 group-hover:bg-blue-500 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors">
+                      <span>Continue as Independent Artist</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </div>
+                  </button>
+
+                  {/* Option 2: Music Label */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError(null);
+                      setAccountType('LABEL');
+                    }}
+                    className="group text-left p-6 rounded-2xl bg-slate-900/70 border border-slate-800 hover:border-cyan-500/80 hover:bg-slate-900 transition-all flex flex-col justify-between gap-5 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                  >
+                    <div className="space-y-3">
+                      <div className="w-12 h-12 rounded-xl bg-cyan-600/15 border border-cyan-500/30 flex items-center justify-center group-hover:bg-cyan-600/25 transition-colors">
+                        <Building2 className="w-6 h-6 text-cyan-400" />
+                      </div>
+                      <div>
+                        <h2 className="text-lg font-bold text-white font-display">Music Label</h2>
+                        <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
+                          For record labels distributing under a company name and managing multiple artists, splits, and team members.
+                        </p>
+                      </div>
+                      <ul className="space-y-1.5 text-[11px] text-slate-300 pt-1">
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                          <span>Music Label Registration Form</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                          <span>Profile &amp; Super Admin approval process</span>
+                        </li>
+                        <li className="flex items-center gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                          <span>Full Label Dashboard access on approval</span>
+                        </li>
+                      </ul>
+                    </div>
+                    <div className="w-full py-2.5 px-4 rounded-xl bg-cyan-600/90 group-hover:bg-cyan-500 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors">
+                      <span>Continue as Music Label</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </div>
+                  </button>
+                </div>
+
+                {/* Login Link */}
+                {(() => {
+                  const p = new URLSearchParams();
+                  const effectivePlan = planFromQuery || selectedPlanId;
+                  if (effectivePlan) p.set('planId', effectivePlan);
+                  const explicitRedirect = queryParam('redirect');
+                  if (explicitRedirect || effectivePlan) p.set('redirect', redirectTarget);
+                  if (noticeParam) p.set('notice', noticeParam);
+                  const q = p.toString();
+                  const loginHref = q ? `/login?${q}` : '/login';
+                  return (
+                    <div className="text-center text-sm text-slate-300 pt-4 border-t border-slate-800">
+                      Already have an account?{' '}
+                      <a
+                        href={loginHref}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          navigate(loginHref);
+                        }}
+                        className="inline-flex items-center text-blue-400 hover:text-blue-300 hover:underline font-semibold py-1 focus:outline-none focus:ring-2 focus:ring-blue-500/50 rounded"
+                      >
+                        Sign In
+                      </a>
+                    </div>
+                  );
+                })()}
+              </div>
             ) : (
               /* STEP 1: INITIAL REGISTRATION FORM */
               <div className="space-y-6">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError(null);
+                      setAccountType(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-white transition-colors"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                    <span>Change Account Type</span>
+                  </button>
+                  <span
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${
+                      accountType === 'LABEL'
+                        ? 'bg-cyan-950/50 border-cyan-500/40 text-cyan-300'
+                        : 'bg-blue-950/50 border-blue-500/40 text-blue-300'
+                    }`}
+                  >
+                    {accountType === 'LABEL' ? <Building2 className="w-3 h-3" /> : <Mic2 className="w-3 h-3" />}
+                    <span>{accountType === 'LABEL' ? 'Music Label' : 'Independent Artist'}</span>
+                  </span>
+                </div>
+
                 <div className="text-center">
                   <div className="flex justify-center mb-3">
                     <BrandLogo size="lg" variant="icon" />
                   </div>
                   <h1 className="text-2xl font-bold text-white font-display">
-                    Create Artist Account
+                    {accountType === 'LABEL' ? 'Create Music Label Account' : 'Create Independent Artist Account'}
                   </h1>
                   <p className="text-xs text-slate-400 mt-1">
-                    Register with Naadferry Music Distribution to distribute and monetize your catalog
+                    {accountType === 'LABEL'
+                      ? 'Register your record label to manage multiple artists, releases, and royalties'
+                      : 'Register with Naadferry Music Distribution to distribute and monetize your catalog'}
                   </p>
                 </div>
 
@@ -500,16 +679,20 @@ export const SignUpPage: React.FC = () => {
                 <form onSubmit={handleRegisterSubmit} className="space-y-4">
                   <div>
                     <label className="block text-xs font-medium text-slate-300 mb-1">
-                      Full Legal Name / Stage Name *
+                      {accountType === 'LABEL' ? 'Music Label / Company Name *' : 'Full Legal Name / Stage Name *'}
                     </label>
                     <div className="relative">
-                      <UserIcon className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      {accountType === 'LABEL' ? (
+                        <Building2 className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      ) : (
+                        <UserIcon className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      )}
                       <input
                         type="text"
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
                         required
-                        placeholder="Aarav Mehta"
+                        placeholder={accountType === 'LABEL' ? 'Rudra Records Pvt. Ltd.' : 'Aarav Mehta'}
                         className="w-full pl-10 pr-3.5 py-2.5 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
                       />
                     </div>

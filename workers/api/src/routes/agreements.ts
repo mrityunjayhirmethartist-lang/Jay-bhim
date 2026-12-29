@@ -43,6 +43,7 @@ import { parseJsonBody } from '../lib/requestBody';
 import { sanitizeDownloadFilename, validateDocumentFile } from '../lib/spreadsheet';
 import { deleteStoredMedia, getStoredMedia, saveUploadedMedia } from '../lib/storage';
 import { getArtistAccessForUser, getAuthenticatedUser, requireAuth, requireSuperAdmin } from '../middleware/auth';
+import { generatePersonalizedLouPdfBytes } from '../lib/pdf';
 
 export const agreementRoutes = new Hono<AppHonoEnv>();
 
@@ -687,23 +688,14 @@ agreementRoutes.get('/api/artist/agreement/template/download', requireAuth, asyn
 
   const sql = c.get('sql');
   const submission = await dbGetArtistProfileSubmission(sql, user.id);
-  const accountType = resolveAgreementAccountType(user, submission?.profileData || user.artistProfile);
-  const tpl = await dbGetActiveAgreementTemplate(sql, accountType);
-  if (!tpl) {
-    return c.json(
-      {
-        error: `No active official ${accountType === 'label' ? 'Label' : 'Artist'} Distribution Agreement has been uploaded by Naadferry yet. Please contact support@naadferry.online.`,
-        code: 'AGREEMENT_TEMPLATE_NOT_CONFIGURED'
-      },
-      404
-    );
-  }
-
-  const stored = await getStoredMedia(c.env, sql, tpl.fileId, c.get('fetcher'));
-  if (!stored) return c.json({ error: 'Agreement PDF file missing from storage.' }, 404);
+  const profileData = submission?.profileData || user.artistProfile || {};
+  const effectiveDate = submission?.reviewedAt || submission?.submittedAt || new Date().toISOString();
+  const accountType = resolveAgreementAccountType(user, profileData);
+  const pdfBytes = generatePersonalizedLouPdfBytes({ ...profileData, accountType }, user, effectiveDate);
+  const safeName = `Naadferry-${accountType}-Letter-of-Understanding-${user.fullName || 'Artist'}.pdf`;
 
   const disposition = c.req.query('disposition') === 'inline' ? 'inline' : 'attachment';
-  return buildPrivatePdfResponse(stored.bytes, tpl.originalName, disposition);
+  return buildPrivatePdfResponse(pdfBytes, safeName, disposition);
 });
 
 agreementRoutes.post('/api/artist/agreement/upload', requireAuth, async (c) => {

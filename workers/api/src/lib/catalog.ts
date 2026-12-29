@@ -61,7 +61,7 @@ export const DEFAULT_AI_SETTINGS: AiServiceSettings = {
   autoApproveThreshold: 22,
   autoRejectThreshold: 80,
   acoustIdThreshold: 0.72,
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: 'gemini-3.5-flash-lite',
   maxRetries: 3
 };
 
@@ -540,14 +540,27 @@ export function createEmptyDashboard(user: StoredUser): UserDashboardData {
   };
 }
 
+export function resolveCanonicalAccountType(
+  user: Pick<StoredUser, 'role'>
+): 'ARTIST' | 'LABEL' {
+  const roleUpper = String(user.role || '').trim().toUpperCase();
+  if (roleUpper === 'LABEL' || roleUpper === 'LABEL_MANAGER') {
+    return 'LABEL';
+  }
+  return 'ARTIST';
+}
+
 export function resolveAgreementAccountType(
   user: Pick<StoredUser, 'role' | 'artistProfile'>,
   profile?: Partial<ArtistProfilePayload> | null
 ): AgreementAccountType {
-  const artistType = String(profile?.artistType || user.artistProfile?.artistType || '').trim().toLowerCase();
-  const role = String(user.role || '').trim().toLowerCase();
-  if (artistType === 'label' || role === 'label_manager' || role === 'label') {
+  const roleUpper = String(user.role || '').trim().toUpperCase();
+  if (roleUpper === 'LABEL' || roleUpper === 'LABEL_MANAGER') {
     return 'label';
+  }
+  if (roleUpper === 'SUPER_ADMIN' || roleUpper === 'ADMIN') {
+    const artistType = String(profile?.artistType || user.artistProfile?.artistType || '').trim().toLowerCase();
+    if (artistType === 'label') return 'label';
   }
   return 'artist';
 }
@@ -700,6 +713,7 @@ export function evaluateArtistAccessState(
   const reviewNotes = submission?.reviewNotes || (profileData as any)?.reviewNotes;
 
   const accountType = resolveAgreementAccountType(user, profileData);
+  const portalBase = accountType === 'label' ? '/label' : '/dashboard';
   const agreementRejectionReason =
     rawStatus === 'AGREEMENT_REJECTED'
       ? submission?.rejectionReason || (profileData as any)?.lastAgreementRejectionReason || submission?.reviewNotes
@@ -751,7 +765,7 @@ export function evaluateArtistAccessState(
       isResubmission,
       resubmissionCount,
       resubmittedAt,
-      redirectTo: '/dashboard'
+      redirectTo: portalBase
     };
   }
 
@@ -778,7 +792,7 @@ export function evaluateArtistAccessState(
       isResubmission,
       resubmissionCount,
       resubmittedAt,
-      redirectTo: '/dashboard/approval-pending'
+      redirectTo: `${portalBase}/approval-pending`
     };
   }
 
@@ -805,7 +819,7 @@ export function evaluateArtistAccessState(
       isResubmission,
       resubmissionCount,
       resubmittedAt,
-      redirectTo: '/dashboard/approval-pending'
+      redirectTo: `${portalBase}/approval-pending`
     };
   }
 
@@ -836,7 +850,7 @@ export function evaluateArtistAccessState(
       isResubmission,
       resubmissionCount,
       resubmittedAt,
-      redirectTo: '/dashboard/approval-pending'
+      redirectTo: `${portalBase}/approval-pending`
     };
   }
 
@@ -863,7 +877,7 @@ export function evaluateArtistAccessState(
       isResubmission,
       resubmissionCount,
       resubmittedAt,
-      redirectTo: '/dashboard/approval-pending'
+      redirectTo: `${portalBase}/approval-pending`
     };
   }
 
@@ -891,7 +905,7 @@ export function evaluateArtistAccessState(
       isResubmission,
       resubmissionCount,
       resubmittedAt,
-      redirectTo: '/dashboard/profile'
+      redirectTo: `${portalBase}/profile`
     };
   }
 
@@ -917,7 +931,7 @@ export function evaluateArtistAccessState(
     isResubmission,
     resubmissionCount,
     resubmittedAt,
-    redirectTo: '/dashboard/profile'
+    redirectTo: `${portalBase}/profile`
   };
 }
 
@@ -1320,18 +1334,29 @@ export function sanitizeUserForClient(
   user: StoredUser,
   access?: ArtistAccessSummary
 ): Omit<StoredUser, 'passwordHash'> & {
+  accountType?: 'ARTIST' | 'LABEL';
   accessState?: ArtistAccessSummary['state'];
   isProfileApproved?: boolean;
   profileCompletion?: number;
   artistAccess?: ArtistAccessSummary;
 } {
   const { passwordHash: _ignored, ...rest } = user;
-  if (String(rest.role || '').trim().toUpperCase() === 'SUPER_ADMIN') {
+  const roleUpper = String(rest.role || '').trim().toUpperCase();
+  if (roleUpper === 'SUPER_ADMIN') {
     rest.role = 'SUPER_ADMIN';
+  } else if (roleUpper === 'LABEL') {
+    rest.role = 'LABEL';
+  } else if (roleUpper === 'ARTIST' && rest.role === 'ARTIST') {
+    rest.role = 'ARTIST';
   }
+  const accountType = resolveCanonicalAccountType(rest);
+  const withAccountType =
+    roleUpper === 'SUPER_ADMIN' || roleUpper === 'ADMIN'
+      ? rest
+      : { ...rest, accountType };
   if (access) {
     return {
-      ...rest,
+      ...withAccountType,
       artistProfileStatus: access.rawStatus,
       accessState: access.state,
       isProfileApproved: access.isApproved,
@@ -1339,5 +1364,5 @@ export function sanitizeUserForClient(
       artistAccess: access
     };
   }
-  return rest;
+  return withAccountType;
 }

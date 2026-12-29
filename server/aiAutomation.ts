@@ -47,7 +47,7 @@ export interface AiAutomationSettings {
   aiBehaviour: {
     aiMasterPaused: boolean;
     aiEnabled: boolean;
-    activeModel: 'gemini-4-hydrogen' | 'gemini-3.8-flash' | 'gemini-2.5-flash';
+    activeModel: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite' | 'gemini-helium';
     temperature: number;
     responseTone: 'professional' | 'concise' | 'warm';
     systemGuidance: string;
@@ -117,7 +117,7 @@ export const DEFAULT_AI_AUTOMATION_SETTINGS: AiAutomationSettings = {
   aiBehaviour: {
     aiMasterPaused: false,
     aiEnabled: true,
-    activeModel: 'gemini-2.5-flash',
+    activeModel: 'gemini-3.5-flash-lite',
     temperature: 0.3,
     responseTone: 'professional',
     systemGuidance:
@@ -157,7 +157,7 @@ export const DEFAULT_AI_AUTOMATION_SETTINGS: AiAutomationSettings = {
     failureRatePauseThresholdPct: 40
   },
   apiIntegrations: {
-    geminiPreferredModel: 'gemini-2.5-flash',
+    geminiPreferredModel: 'gemini-3.5-flash-lite',
     appsScriptRelayTimeoutMs: 15000
   },
   accountManagement: {
@@ -894,7 +894,7 @@ export async function processSupportTicketWithAi(
   if (apiKey && automationSettings.privacySecurity.allowExternalAiContext) {
     try {
       const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
-      const activeModel = automationSettings.aiBehaviour.activeModel || 'gemini-2.5-flash';
+      const activeModel = automationSettings.aiBehaviour.activeModel || 'gemini-3.5-flash-lite';
       const prompt = `You are Rudra AI Support Triage for Naadferry Music Distribution.
 Analyze the support ticket below and return ONLY valid JSON with keys:
 { "category": string, "urgency": "Low"|"Medium"|"High"|"Urgent", "shouldEscalate": boolean, "escalationReason": string, "confidence": number, "draftReply": string }.
@@ -1459,7 +1459,7 @@ export function registerAiAutomationRoutes(app: express.Express, deps: AiAutomat
       try {
         const ai = new GoogleGenAI({ apiKey, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
         const resp = await ai.models.generateContent({
-          model: automationSettings.aiBehaviour.activeModel || 'gemini-2.5-flash',
+          model: automationSettings.aiBehaviour.activeModel || 'gemini-3.5-flash-lite',
           contents: `Create a high-trust promotional email draft for Naadferry Music Distribution (segment: ${audienceSegment || 'all_eligible'}). Topic: ${cleanTopic}.
 Return ONLY valid JSON: { "subject": string, "headline": string, "preheader": string, "categoryLabel": string, "bodyText": string, "ctaLabel": string }. Keep claims honest and relevant to music distribution.`
         });

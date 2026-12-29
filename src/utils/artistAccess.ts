@@ -15,6 +15,29 @@ export function isPrivilegedUser(user?: User | null): boolean {
   return r === 'SUPER_ADMIN' || r === 'ADMIN';
 }
 
+export function getCanonicalAccountType(user?: User | null): 'ARTIST' | 'LABEL' {
+  if (!user) return 'ARTIST';
+  const r = String(user.role || '').trim().toUpperCase();
+  if (r === 'LABEL' || r === 'LABEL_MANAGER') return 'LABEL';
+  if (r === 'ARTIST') return 'ARTIST';
+  if (String(user.accountType || '').trim().toUpperCase() === 'LABEL') return 'LABEL';
+  return 'ARTIST';
+}
+
+export function isLabelAccount(user?: User | null): boolean {
+  if (!user || isPrivilegedUser(user)) return false;
+  return getCanonicalAccountType(user) === 'LABEL';
+}
+
+export function isArtistAccount(user?: User | null): boolean {
+  if (!user || isPrivilegedUser(user)) return false;
+  return getCanonicalAccountType(user) === 'ARTIST';
+}
+
+export function getPortalBasePath(user?: User | null): '/label' | '/dashboard' {
+  return isLabelAccount(user) ? '/label' : '/dashboard';
+}
+
 export function isAgreementStageState(state: CanonicalAccessState): boolean {
   return (
     state === 'AGREEMENT_PENDING' ||
@@ -96,9 +119,10 @@ export function isArtistApproved(user?: User | null): boolean {
 }
 
 export function getLockedArtistRedirectPath(user?: User | null): string {
+  const base = getPortalBasePath(user);
   const state = deriveArtistAccessState(user);
-  if (isApprovalPendingRouteState(state)) return '/dashboard/approval-pending';
-  return '/dashboard/profile';
+  if (isApprovalPendingRouteState(state)) return `${base}/approval-pending`;
+  return `${base}/profile`;
 }
 
 export function getPostLoginRedirectPath(
@@ -110,12 +134,16 @@ export function getPostLoginRedirectPath(
   const roleUpper = String(user.role || '').trim().toUpperCase();
   if (roleUpper === 'SUPER_ADMIN') return '/super-admin';
 
+  const base = getPortalBasePath(user);
+  const labelUser = isLabelAccount(user);
+  const artistUser = isArtistAccount(user);
+
   const state = deriveArtistAccessState(user, explicitAccessState);
   if (state === 'PROFILE_INCOMPLETE' || state === 'REJECTED') {
-    return '/dashboard/profile';
+    return `${base}/profile`;
   }
   if (isApprovalPendingRouteState(state)) {
-    return '/dashboard/approval-pending';
+    return `${base}/approval-pending`;
   }
 
   if (
@@ -123,7 +151,14 @@ export function getPostLoginRedirectPath(
     requestedRedirect.startsWith('/') &&
     !requestedRedirect.startsWith('/super-admin')
   ) {
+    // Strictly prevent cross-portal redirect manipulation via URL query params
+    if (labelUser && (requestedRedirect === '/dashboard' || requestedRedirect.startsWith('/dashboard/'))) {
+      return '/label';
+    }
+    if (artistUser && (requestedRedirect === '/label' || requestedRedirect.startsWith('/label/'))) {
+      return '/dashboard';
+    }
     return requestedRedirect;
   }
-  return '/dashboard';
+  return base;
 }

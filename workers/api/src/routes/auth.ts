@@ -19,7 +19,7 @@ import {
   dbSaveSession,
   dbUpsertUser
 } from '../db/neon';
-import { createEmptyDashboard, evaluateArtistAccessState, sanitizeUserForClient } from '../lib/catalog';
+import { createEmptyDashboard, evaluateArtistAccessState, resolveCanonicalAccountType, sanitizeUserForClient } from '../lib/catalog';
 import { hashPassword, randomHex, verifyAndUpgradePassword } from '../lib/crypto';
 import { getSafeEmailDiagnostics, sendAppsScriptOtpEmail } from '../lib/email';
 import {
@@ -59,8 +59,24 @@ authRoutes.post('/api/auth/register', authIpRateLimiter, async (c) => {
     country?: string;
     password?: string;
     selectedPlanId?: string;
+    accountType?: string;
   }>(c);
   const { fullName, email, country, password, selectedPlanId } = body;
+
+  const rawAccountType = body.accountType === undefined || body.accountType === null || String(body.accountType).trim() === ''
+    ? 'ARTIST'
+    : String(body.accountType).trim().toUpperCase();
+  if (rawAccountType !== 'ARTIST' && rawAccountType !== 'LABEL') {
+    return c.json(
+      {
+        error: 'Please choose a valid account type: Independent Artist or Music Label.',
+        code: 'INVALID_ACCOUNT_TYPE'
+      },
+      400
+    );
+  }
+  const chosenAccountType: 'ARTIST' | 'LABEL' = rawAccountType;
+  const lockedArtistType: 'Individual Artist' | 'Label' = chosenAccountType === 'LABEL' ? 'Label' : 'Individual Artist';
 
   if (!fullName || !email || !country || !password) {
     return c.json({ error: 'All fields are required for registration.' }, 400);
@@ -100,16 +116,32 @@ authRoutes.post('/api/auth/register', authIpRateLimiter, async (c) => {
 
   const passwordHash = await hashPassword(password);
   const user: StoredUser = existing
-    ? { ...existing, fullName: fullName.trim(), country: country.trim(), passwordHash, selectedPlanId: selectedPlanId || existing.selectedPlanId }
+    ? {
+        ...existing,
+        fullName: fullName.trim(),
+        country: country.trim(),
+        passwordHash,
+        // Allow changing account type only before the account is verified & activated.
+        role: chosenAccountType,
+        artistProfile: {
+          ...(existing.artistProfile || {}),
+          artistType: lockedArtistType
+        },
+        selectedPlanId: selectedPlanId || existing.selectedPlanId
+      }
     : {
         id: 'usr_' + randomHex(4),
         fullName: fullName.trim(),
         email: cleanEmail,
         country: country.trim(),
         passwordHash,
-        role: 'artist',
+        role: chosenAccountType,
         isActive: false,
         accountStatus: 'active',
+        artistProfile: {
+          artistType: lockedArtistType
+        },
+        artistProfileStatus: 'DRAFT',
         selectedPlanId,
         createdAt: new Date().toISOString()
       };
@@ -131,6 +163,7 @@ authRoutes.post('/api/auth/register', authIpRateLimiter, async (c) => {
     success: true,
     message: `A 6-digit verification code has been sent to ${cleanEmail}. Please check your inbox.`,
     email: cleanEmail,
+    accountType: chosenAccountType,
     expiresInSeconds: OTP_EXPIRY_SECONDS,
     cooldownSeconds: OTP_COOLDOWN_SECONDS
   });
@@ -190,11 +223,19 @@ async function handleVerifySignupOtp(c: any) {
   await dbSaveSession(sql, session);
   c.header('Set-Cookie', buildSessionCookieHeader(c, token, Math.round(SESSION_IDLE_TIMEOUT_MS / 1000)));
 
+  const submission = await dbGetArtistProfileSubmission(sql, user.id);
+  const access = evaluateArtistAccessState(user, submission);
+  const accountType = resolveCanonicalAccountType(user);
+
   return c.json({
     success: true,
     token,
     expiresAt: session.expiresAt,
-    user: sanitizeUserForClient(user)
+    accountType,
+    redirectTo: access.redirectTo,
+    accessState: access.state,
+    artistAccess: access,
+    user: sanitizeUserForClient(user, access)
   });
 }
 
@@ -460,9 +501,11 @@ authRoutes.post('/api/auth/verify-login-otp', authIpRateLimiter, async (c) => {
 
   const submission = await dbGetArtistProfileSubmission(sql, user.id);
   const access = evaluateArtistAccessState(user, submission);
+  const accountType = resolveCanonicalAccountType(user);
 
   return c.json({
     success: true,
+    accountType,
     redirectTo: access.redirectTo,
     accessState: access.state,
     artistAccess: access,
@@ -662,9 +705,12 @@ authRoutes.get('/api/auth/session', async (c) => {
   }
   const submission = await dbGetArtistProfileSubmission(c.get('sql'), resolved.user.id);
   const access = evaluateArtistAccessState(resolved.user, submission);
+  const accountType = resolveCanonicalAccountType(resolved.user);
   return c.json({
     authenticated: true,
     expiresAt: resolved.session.expiresAt,
+    accountType,
+    redirectTo: access.redirectTo,
     accessState: access.state,
     artistAccess: access,
     user: sanitizeUserForClient(resolved.user, access)

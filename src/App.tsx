@@ -42,11 +42,54 @@ import { SeoHead } from './components/common/SeoHead';
 import { SeoLandingPage } from './pages/SeoLandingPage';
 import { SEO_LANDING_PAGES } from './data/seoLandingPagesData';
 import { ApprovalPendingPage } from './pages/dashboard/ApprovalPendingPage';
+import { LabelOverviewPage } from './pages/label/LabelOverviewPage';
+import {
+  LabelArtistRosterPage,
+  LabelInviteArtistPage,
+  LabelArtistInvitationsPage,
+  LabelArtistDetailsPage
+} from './pages/label/LabelArtistPages';
+import {
+  LabelCataloguePage,
+  LabelArtistCataloguePage,
+  LabelBulkUploadPage,
+  LabelBulkMetadataPage
+} from './pages/label/LabelCataloguePages';
+import {
+  LabelArtistRoyaltiesPage,
+  LabelRevenueDistributionPage,
+  LabelRoyaltyReportsPage,
+  LabelPayoutRecordsPage
+} from './pages/label/LabelRoyaltyPages';
+import {
+  LabelTeamMembersPage,
+  LabelInviteTeamMemberPage,
+  LabelRolesPermissionsPage
+} from './pages/label/LabelTeamPages';
+import {
+  LabelPerformancePage,
+  LabelArtistPerformancePage,
+  LabelReleasePerformancePage,
+  LabelFinancialReportsPage
+} from './pages/label/LabelAnalyticsPages';
+import {
+  LabelRightsManagementPage,
+  LabelArtistAgreementsPage,
+  LabelRightsAuthorizationPage
+} from './pages/label/LabelRightsPages';
+import {
+  LabelTransferRequestsPage,
+  LabelRequestHistoryPage,
+  LabelActivityLogPage,
+  LabelChangeHistoryPage
+} from './pages/label/LabelRequestAuditPages';
 import {
   deriveArtistAccessState,
+  getLockedArtistRedirectPath,
   getPostLoginRedirectPath,
   isApprovalPendingRouteState,
   isArtistApproved,
+  isLabelAccount,
   isPrivilegedUser
 } from './utils/artistAccess';
 
@@ -74,11 +117,114 @@ const RouteRenderer: React.FC = () => {
     );
   }
 
+  // Protected Label Dashboard Routes (/label & /label/*)
+  // Reuses existing Artist Dashboard modules seamlessly inside LabelLayout
+  if (path === '/label' || path.startsWith('/label/')) {
+    if (!user || !token) {
+      return <Redirect to={`/login?redirect=${encodeURIComponent(path)}`} />;
+    }
+
+    const cleanPath = path.split('?')[0].replace(/\/+$/, '') || '/label';
+    const labelUser = isLabelAccount(user);
+    const approved = isArtistApproved(user);
+    const accessState = deriveArtistAccessState(user);
+
+    // Always allow profile, approval-pending, and support routes for Label onboarding
+    if (cleanPath === '/label/profile') return <ProfilePage />;
+    if (cleanPath === '/label/approval-pending') {
+      if (approved) return <Redirect to="/label" />;
+      if (accessState === 'PROFILE_INCOMPLETE' || accessState === 'REJECTED') {
+        return <Redirect to="/label/profile" />;
+      }
+      return <ApprovalPendingPage />;
+    }
+    if (cleanPath === '/label/support') return <SupportPage />;
+
+    // Enforce the same Stage 1 Profile + Stage 2 Agreement approval gate for Label accounts
+    if (labelUser && !approved) {
+      return (
+        <Redirect
+          to={isApprovalPendingRouteState(accessState) ? '/label/approval-pending' : '/label/profile'}
+        />
+      );
+    }
+
+    // Overview
+    if (cleanPath === '/label' || cleanPath === '/label/dashboard') return <LabelOverviewPage />;
+
+    // A. Artist Management
+    if (cleanPath === '/label/artists/roster') return <LabelArtistRosterPage />;
+    if (cleanPath === '/label/artists/invite') return <LabelInviteArtistPage />;
+    if (cleanPath === '/label/artists/invitations') return <LabelArtistInvitationsPage />;
+    if (cleanPath === '/label/artists/details') return <LabelArtistDetailsPage />;
+    if (cleanPath.startsWith('/label/artists/')) {
+      const artistId = decodeURIComponent(cleanPath.replace('/label/artists/', '').split('/')[0] || '');
+      return <LabelArtistDetailsPage artistId={artistId || undefined} />;
+    }
+
+    // B. Catalogue Management
+    if (cleanPath === '/label/catalogue') return <LabelCataloguePage />;
+    if (cleanPath === '/label/catalogue/by-artist') return <LabelArtistCataloguePage />;
+    if (cleanPath === '/label/catalogue/bulk-upload') return <LabelBulkUploadPage />;
+    if (cleanPath === '/label/catalogue/bulk-metadata') return <LabelBulkMetadataPage />;
+
+    // C. Royalty & Revenue
+    if (cleanPath === '/label/royalties/by-artist') return <LabelArtistRoyaltiesPage />;
+    if (cleanPath === '/label/royalties/distribution') return <LabelRevenueDistributionPage />;
+    if (cleanPath === '/label/royalties/reports') return <LabelRoyaltyReportsPage />;
+    if (cleanPath === '/label/royalties/payouts') return <LabelPayoutRecordsPage />;
+
+    // D. Team Management
+    if (cleanPath === '/label/team/members') return <LabelTeamMembersPage />;
+    if (cleanPath === '/label/team/invite') return <LabelInviteTeamMemberPage />;
+    if (cleanPath === '/label/team/roles') return <LabelRolesPermissionsPage />;
+
+    // E. Reports & Analytics
+    if (cleanPath === '/label/analytics/label') return <LabelPerformancePage />;
+    if (cleanPath === '/label/analytics/artists') return <LabelArtistPerformancePage />;
+    if (cleanPath === '/label/analytics/releases') return <LabelReleasePerformancePage />;
+    if (cleanPath === '/label/analytics/financial') return <LabelFinancialReportsPage />;
+
+    // F. Rights & Agreements
+    if (cleanPath === '/label/rights/management') return <LabelRightsManagementPage />;
+    if (cleanPath === '/label/rights/agreements') return <LabelArtistAgreementsPage />;
+    if (cleanPath === '/label/rights/authorizations') return <LabelRightsAuthorizationPage />;
+
+    // G. Requests & Transfers
+    if (cleanPath === '/label/requests/transfer') return <LabelTransferRequestsPage />;
+    if (cleanPath === '/label/requests/history') return <LabelRequestHistoryPage />;
+
+    // H. Activity & Audit
+    if (cleanPath === '/label/audit/activity') return <LabelActivityLogPage />;
+    if (cleanPath === '/label/audit/changes') return <LabelChangeHistoryPage />;
+
+    // Reused Artist Portal Tools rendered inside LabelLayout
+    if (cleanPath.startsWith('/label/releases')) return <ReleasesPage />;
+    if (cleanPath === '/label/labels') return <MyLabelsPage />;
+    if (cleanPath === '/label/profile') return <ProfilePage />;
+    if (cleanPath === '/label/reports') return <ReportsPage />;
+    if (cleanPath === '/label/financial') return <FinancialPage />;
+    if (cleanPath === '/label/subscription') return <SubscriptionPlanPage />;
+    if (cleanPath === '/label/wallet-transactions') return <WalletTransactionsPage />;
+    if (cleanPath === '/label/youtube') return <YouTubePage />;
+    if (cleanPath === '/label/smart-links') return <SmartLinksPage />;
+    if (cleanPath === '/label/documents') return <DocumentsPage />;
+    if (cleanPath === '/label/support') return <SupportPage />;
+    if (cleanPath === '/label/other-requests') return <OtherRequestsPage />;
+    if (cleanPath === '/label/others') return <OthersPage />;
+    return <LabelOverviewPage />;
+  }
+
   // Protected Dashboard Routes - Strictly redirect unauthenticated users to /login
   // and enforce mandatory Artist Profile completion & Super Admin approval gate
   if (path === '/dashboard' || path.startsWith('/dashboard/')) {
     if (!user || !token) {
       return <Redirect to={`/login?redirect=${encodeURIComponent(path)}`} />;
+    }
+
+    // Strictly block Label accounts from entering Artist Dashboard via URL manipulation
+    if (isLabelAccount(user)) {
+      return <Redirect to={getPostLoginRedirectPath(user)} />;
     }
 
     const approved = isArtistApproved(user);
@@ -126,7 +272,7 @@ const RouteRenderer: React.FC = () => {
       return <Redirect to="/super-admin" />;
     }
     if (user && token && String(user.role || '').toUpperCase() !== 'SUPER_ADMIN') {
-      return <Redirect to="/dashboard" />;
+      return <Redirect to={getPostLoginRedirectPath(user)} />;
     }
     return <SuperAdminLoginPage />;
   }
@@ -136,7 +282,7 @@ const RouteRenderer: React.FC = () => {
       return <Redirect to="/super-admin/login" />;
     }
     if (String(user.role || '').toUpperCase() !== 'SUPER_ADMIN') {
-      return <Redirect to="/dashboard" />;
+      return <Redirect to={getPostLoginRedirectPath(user)} />;
     }
     return <SuperAdminDashboardPage />;
   }
@@ -171,12 +317,7 @@ const RouteRenderer: React.FC = () => {
   if (path === '/pricing') return <PricingPage />;
   if (path === '/checkout' || path === '/checkout/success' || path === '/checkout/failure') {
     if (user && token && !isArtistApproved(user) && !isPrivilegedUser(user)) {
-      const accessState = deriveArtistAccessState(user);
-      return (
-        <Redirect
-          to={isApprovalPendingRouteState(accessState) ? '/dashboard/approval-pending' : '/dashboard/profile'}
-        />
-      );
+      return <Redirect to={getLockedArtistRedirectPath(user)} />;
     }
     return <CheckoutPage />;
   }

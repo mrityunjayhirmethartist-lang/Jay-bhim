@@ -1672,7 +1672,7 @@ export function registerCommandCenterRoutes(
           dataSource: snapshot.dataSource
         };
 
-    const activeModel = autoCfg.aiBehaviour.activeModel || aiCtx.aiSettings?.activeModel || 'gemini-2.5-flash';
+    const activeModel = autoCfg.aiBehaviour.activeModel || aiCtx.aiSettings?.activeModel || 'gemini-3.5-flash-lite';
     const apiKey = process.env.GEMINI_API_KEY?.trim();
 
     if (!apiKey) {
@@ -1891,7 +1891,7 @@ SUPER_ADMIN_MESSAGE: ${String(message).trim()}`;
 
     const { subject, body, userEmail, category } = req.body || {};
     const apiKey = process.env.GEMINI_API_KEY?.trim();
-    const activeModel = autoCfg.aiBehaviour.activeModel || aiCtx.aiSettings?.activeModel || 'gemini-2.5-flash';
+    const activeModel = autoCfg.aiBehaviour.activeModel || aiCtx.aiSettings?.activeModel || 'gemini-3.5-flash-lite';
 
     if (!apiKey) {
       const draft = `Namaste,\n\nThank you for reaching out to Naadferry Music Distribution regarding "${subject || 'your inquiry'}". Our team has reviewed your ticket and will update you shortly with the verified resolution.\n\nWarm regards,\nNaadferry Support Desk`;

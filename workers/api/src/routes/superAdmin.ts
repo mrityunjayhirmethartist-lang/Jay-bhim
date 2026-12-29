@@ -521,7 +521,7 @@ async function buildPlatformIntelligence(
   }
 
   if (hasGeminiKey) {
-    working.push(`Gemini API Configured (${aiSettings.geminiModel || 'gemini-2.5-flash'})`);
+    working.push(`Gemini API Configured (${aiSettings.geminiModel || 'gemini-3.5-flash-lite'})`);
   } else {
     needsConfiguration.push('GEMINI_API_KEY missing — AI compliance and executive assistant run in deterministic mode');
     nextSteps.push({
@@ -3363,7 +3363,7 @@ superAdminRoutes.post('/api/super-admin/ai-assistant/chat', requireSuperAdmin, a
   const snapshot = await loadLiveSnapshot(sql, { includeTest: false, includeAi: true });
   const intelligence = await buildPlatformIntelligence(c.env, sql, snapshot);
   const paidRevenue = snapshot.paidOrders.reduce((s, o) => s + Number(o.amount || 0), 0);
-  const activeModel = autoCfg.aiBehaviour.activeModel || 'gemini-2.5-flash';
+  const activeModel = autoCfg.aiBehaviour.activeModel || 'gemini-3.5-flash-lite';
 
   if (!c.env.GEMINI_API_KEY?.trim()) {
     const reply = [
@@ -3483,7 +3483,7 @@ superAdminRoutes.get('/api/super-admin/ai/usage', requireSuperAdmin, async (c) =
       failedCalls,
       totalTokens: stats.totalTokens,
       estimatedMonthlyCostUsd: stats.estimatedMonthlyCostUsd,
-      activeModel: settings.geminiModel || 'gemini-2.5-flash',
+      activeModel: settings.geminiModel || 'gemini-3.5-flash-lite',
       geminiConfigured: Boolean(c.env.GEMINI_API_KEY?.trim())
     }
   });
@@ -3716,7 +3716,7 @@ superAdminRoutes.get('/api/super-admin/system-health', requireSuperAdmin, async 
       razorpayConfigured: Boolean(c.env.RAZORPAY_KEY_ID?.trim() && c.env.RAZORPAY_KEY_SECRET?.trim()),
       razorpayWebhookConfigured: Boolean(c.env.RAZORPAY_WEBHOOK_SECRET?.trim()),
       geminiConfigured: Boolean(c.env.GEMINI_API_KEY?.trim()),
-      geminiModel: aiSettings.geminiModel || 'gemini-2.5-flash',
+      geminiModel: aiSettings.geminiModel || 'gemini-3.5-flash-lite',
       acoustIdConfigured: Boolean(c.env.ACOUSTID_API_KEY?.trim()),
       ffmpeg: { installed: false, reason: 'Native binary unavailable in Cloudflare Workers isolate' },
       chromaprint: { installed: false, reason: 'Native binary unavailable in Cloudflare Workers isolate' }
@@ -4760,6 +4760,71 @@ superAdminRoutes.get('/api/super-admin/database-identity', requireSuperAdmin, as
       503
     );
   }
+});
+
+// Super Admin-only endpoint to approve/change a user's account type (ARTIST <-> LABEL)
+superAdminRoutes.patch('/api/super-admin/users/:id/account-type', requireSuperAdmin, async (c) => {
+  const admin = (await getAuthenticatedUser(c))!;
+  const sql = c.get('sql');
+  const userId = c.req.param('id').trim();
+  const body = await parseJsonBody<{ accountType?: string; reason?: string }>(c);
+  const requestedType = String(body.accountType || '').trim().toUpperCase();
+
+  if (requestedType !== 'ARTIST' && requestedType !== 'LABEL') {
+    return c.json({ error: 'Invalid accountType. Allowed values: ARTIST or LABEL.' }, 400);
+  }
+
+  const targetUser = await dbGetUserById(sql, userId);
+  if (!targetUser) {
+    return c.json({ error: 'User not found.' }, 404);
+  }
+
+  const currentRoleUpper = String(targetUser.role || '').trim().toUpperCase();
+  if (currentRoleUpper === 'SUPER_ADMIN' || currentRoleUpper === 'ADMIN') {
+    return c.json({ error: 'Cannot change account type for Admin or Super Admin accounts.' }, 403);
+  }
+
+  const previousRole = targetUser.role;
+  const nextArtistType: 'Individual Artist' | 'Label' = requestedType === 'LABEL' ? 'Label' : 'Individual Artist';
+  const updatedProfile = {
+    ...(targetUser.artistProfile || {}),
+    artistType: nextArtistType,
+    updatedAt: new Date().toISOString()
+  };
+
+  targetUser.role = requestedType as 'ARTIST' | 'LABEL';
+  targetUser.artistProfile = updatedProfile;
+  await dbUpsertUser(sql, targetUser);
+
+  const existingSub = await dbGetArtistProfileSubmission(sql, targetUser.id);
+  if (existingSub) {
+    await dbSaveArtistProfileSubmission(sql, {
+      ...existingSub,
+      profileData: {
+        ...(existingSub.profileData || {}),
+        artistType: nextArtistType,
+        updatedAt: new Date().toISOString()
+      }
+    });
+  }
+
+  await dbSaveAuditLog(sql, {
+    id: `aud_${Date.now()}`,
+    actorEmail: admin.email,
+    actorRole: 'SUPER_ADMIN',
+    action: 'USER_ACCOUNT_TYPE_UPDATED',
+    entityType: 'User',
+    entityId: targetUser.id,
+    details: `Super Admin changed account type for ${targetUser.email} from ${previousRole} to ${requestedType}${body.reason ? ` (Reason: ${String(body.reason).trim()})` : ''}.`,
+    timestamp: new Date().toISOString()
+  });
+
+  return c.json({
+    success: true,
+    user: sanitizeUserForClient(targetUser),
+    accountType: requestedType,
+    previousRole
+  });
 });
 
 superAdminRoutes.get('/api/super-admin/infrastructure/backup', requireSuperAdmin, async (c) => {

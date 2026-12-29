@@ -14,6 +14,7 @@ import { archiveRoutes } from './routes/archive';
 import { adminRoutes } from './routes/admin';
 import { aiRoutes } from './routes/ai';
 import { superAdminRoutes } from './routes/superAdmin';
+import { labelRoutes } from './routes/label';
 
 export interface CreateAppOptions {
   sqlDriverFactory?: (env: WorkerEnv) => SqlDriver;
@@ -118,6 +119,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<AppHonoEnv> {
   app.route('/', adminRoutes);
   app.route('/', aiRoutes);
   app.route('/', superAdminRoutes);
+  app.route('/', labelRoutes);
 
   app.notFound((c) => c.json({ error: 'API endpoint not found.', path: c.req.path }, 404));
 

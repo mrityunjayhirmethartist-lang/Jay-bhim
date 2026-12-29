@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { apiUrl } from '../../utils/api';
 import type { AdminTab } from './adminTypes';
+import { SuperAdminLabelTransfersCard } from './SuperAdminLabelTransfersCard';
 
 interface AgreementTemplateItem {
   id: string;
@@ -851,6 +852,7 @@ export const SuperAdminAgreementsManager: React.FC<Props> = ({ token, activeSubm
           </div>
         </div>
       )}
+      <SuperAdminLabelTransfersCard token={token} showToast={showToast} />
     </div>
   );
 };

@@ -120,13 +120,21 @@ export interface User {
   fullName: string;
   email: string;
   country: string;
-  role: 'artist' | 'label_manager' | 'admin' | 'SUPER_ADMIN';
+  role: 'artist' | 'ARTIST' | 'label_manager' | 'LABEL' | 'admin' | 'SUPER_ADMIN';
+  accountType?: 'ARTIST' | 'LABEL';
   isActive?: boolean;
   accountStatus?: 'active' | 'suspended' | 'terminated';
   selectedPlanId?: string;
   artistProfileStatus?: ArtistProfileStatus | string;
   profileCompletion?: number;
-  accessState?: 'PROFILE_INCOMPLETE' | 'PENDING_APPROVAL' | 'REJECTED' | 'APPROVED';
+  accessState?:
+    | 'PROFILE_INCOMPLETE'
+    | 'PENDING_APPROVAL'
+    | 'AGREEMENT_PENDING'
+    | 'AGREEMENT_UNDER_REVIEW'
+    | 'AGREEMENT_REJECTED'
+    | 'REJECTED'
+    | 'APPROVED';
   isProfileApproved?: boolean;
   artistAccess?: ArtistAccessSummaryClient;
   artistProfile?: ArtistProfileForm;

@@ -1590,7 +1590,12 @@ dashboardRoutes.get('/api/artist-profile', async (c) => {
     dbListPromotions(sql)
   ]);
 
-  const profileData = submission?.profileData || user.artistProfile || {};
+  const roleUpper = String(user.role || '').trim().toUpperCase();
+  const isPrivileged = roleUpper === 'SUPER_ADMIN' || roleUpper === 'ADMIN';
+  const lockedArtistType: 'Individual Artist' | 'Label' =
+    roleUpper === 'LABEL' || roleUpper === 'LABEL_MANAGER' ? 'Label' : 'Individual Artist';
+  const rawProfileData = submission?.profileData || user.artistProfile || {};
+  const profileData = isPrivileged ? rawProfileData : { ...rawProfileData, artistType: lockedArtistType };
   const completion = computeArtistProfileCompletion(profileData);
   const access = evaluateArtistAccessState(user, submission);
   const promo = promotions.find((p) => p.userId === user.id);
@@ -1672,6 +1677,24 @@ async function handleArtistProfileDraft(c: any) {
   }
 
   const body = await parseJsonBody<Record<string, any>>(c);
+  const roleUpper = String(user.role || '').trim().toUpperCase();
+  const isPrivileged = roleUpper === 'SUPER_ADMIN' || roleUpper === 'ADMIN';
+  const lockedArtistType: 'Individual Artist' | 'Label' =
+    roleUpper === 'LABEL' || roleUpper === 'LABEL_MANAGER' ? 'Label' : 'Individual Artist';
+
+  if (!isPrivileged && body.artistType !== undefined && String(body.artistType || '').trim() !== '') {
+    const requestedType = String(body.artistType).trim();
+    if (requestedType !== lockedArtistType) {
+      return c.json(
+        {
+          error: 'Account type cannot be changed after signup. Super Admin approval is required to change your account type.',
+          code: 'ACCOUNT_TYPE_LOCKED'
+        },
+        403
+      );
+    }
+  }
+
   const prevProfile = (existing?.profileData || user.artistProfile || {}) as Record<string, any>;
   const prevCountry = String(prevProfile.country || user.country || '').trim();
   const nextCountry = body.country !== undefined ? String(body.country || '').trim() : prevCountry;
@@ -1682,6 +1705,7 @@ async function handleArtistProfileDraft(c: any) {
   const merged = {
     ...prevProfile,
     ...body,
+    ...(!isPrivileged ? { artistType: lockedArtistType } : {}),
     ...(countryChanged ? { country: nextCountry, previousCountry: prevCountry, countryChangedAt: new Date().toISOString() } : {}),
     updatedAt: new Date().toISOString()
   };
@@ -1800,6 +1824,24 @@ dashboardRoutes.post('/api/artist-profile/submit', async (c) => {
   }
 
   const body = await parseJsonBody<Record<string, any>>(c);
+  const roleUpper = String(user.role || '').trim().toUpperCase();
+  const isPrivileged = roleUpper === 'SUPER_ADMIN' || roleUpper === 'ADMIN';
+  const lockedArtistType: 'Individual Artist' | 'Label' =
+    roleUpper === 'LABEL' || roleUpper === 'LABEL_MANAGER' ? 'Label' : 'Individual Artist';
+
+  if (!isPrivileged && body.artistType !== undefined && String(body.artistType || '').trim() !== '') {
+    const requestedType = String(body.artistType).trim();
+    if (requestedType !== lockedArtistType) {
+      return c.json(
+        {
+          error: 'Account type cannot be changed after signup. Super Admin approval is required to change your account type.',
+          code: 'ACCOUNT_TYPE_LOCKED'
+        },
+        403
+      );
+    }
+  }
+
   const prevProfile = (existing?.profileData || user.artistProfile || {}) as Record<string, any>;
   const nowIso = new Date().toISOString();
   const isResubmission = existingStatus === 'REJECTED' || existingStatus === 'CHANGES_REQUIRED';
@@ -1808,6 +1850,7 @@ dashboardRoutes.post('/api/artist-profile/submit', async (c) => {
   const merged = {
     ...prevProfile,
     ...body,
+    ...(!isPrivileged ? { artistType: lockedArtistType } : {}),
     ...(isResubmission
       ? {
           isResubmission: true,

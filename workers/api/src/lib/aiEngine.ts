@@ -42,7 +42,7 @@ export async function callGeminiJson(
   fetcher: typeof fetch = fetch
 ): Promise<{ text: string; parsedJson?: any; model: string; tokens?: number }> {
   const apiKey = (env.GEMINI_API_KEY || '').trim();
-  const model = (params.model || 'gemini-2.5-flash').trim();
+  const model = (params.model || 'gemini-3.5-flash-lite').trim();
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY is not configured.');
   }

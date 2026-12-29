@@ -686,8 +686,8 @@ export const SuperAdminSettingsHub: React.FC<Props> = ({
                   onChange={e => updateSectionField('aiBehaviour', 'activeModel', e.target.value)}
                   className="w-full h-10 px-3 rounded-xl bg-[#090a0e] border border-white/[0.08] focus:border-[#d4af37]/60 outline-none text-white"
                 >
-                  <option value="gemini-2.5-flash">gemini-2.5-flash</option>
-                  <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                  <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                  <option value="gemini-helium">gemini-helium</option>
                   <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
                 </select>
               </div>

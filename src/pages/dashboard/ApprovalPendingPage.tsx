@@ -15,7 +15,7 @@ import { DashboardLayout } from '../../components/dashboard/DashboardLayout';
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from '../../context/RouterContext';
 import { apiUrl } from '../../utils/api';
-import { deriveArtistAccessState } from '../../utils/artistAccess';
+import { deriveArtistAccessState, getPortalBasePath } from '../../utils/artistAccess';
 
 interface SignedHistoryItem {
   id: string;
@@ -39,6 +39,7 @@ export const ApprovalPendingPage: React.FC = () => {
 
   const access = user?.artistAccess;
   const state = deriveArtistAccessState(user);
+  const portalBase = getPortalBasePath(user);
 
   const authHeaders = useMemo<Record<string, string>>(() => {
     const h: Record<string, string> = {};
@@ -85,11 +86,11 @@ export const ApprovalPendingPage: React.FC = () => {
       const updated = await refreshSession();
       const nextState = deriveArtistAccessState(updated);
       if (nextState === 'APPROVED') {
-        navigate('/dashboard', { replace: true });
+        navigate(getPortalBasePath(updated || user), { replace: true });
         return;
       }
       if (nextState === 'REJECTED' || nextState === 'PROFILE_INCOMPLETE') {
-        navigate('/dashboard/profile', { replace: true });
+        navigate(`${getPortalBasePath(updated || user)}/profile`, { replace: true });
         return;
       }
       await loadAgreementHistory();
@@ -403,7 +404,7 @@ export const ApprovalPendingPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/dashboard/profile')}
+                onClick={() => navigate(`${portalBase}/profile`)}
                 className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-2"
               >
                 <FileText className="w-3.5 h-3.5" />
@@ -411,7 +412,7 @@ export const ApprovalPendingPage: React.FC = () => {
               </button>
               <button
                 type="button"
-                onClick={() => navigate('/dashboard/support')}
+                onClick={() => navigate(`${portalBase}/support`)}
                 className="px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 text-slate-300 text-xs font-medium inline-flex items-center gap-2"
               >
                 <LifeBuoy className="w-3.5 h-3.5" />

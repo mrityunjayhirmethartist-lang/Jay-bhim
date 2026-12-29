@@ -217,7 +217,7 @@ export interface StoredUser {
   email: string;
   country: string;
   passwordHash: string;
-  role: 'artist' | 'label_manager' | 'admin' | 'SUPER_ADMIN';
+  role: 'artist' | 'ARTIST' | 'label_manager' | 'LABEL' | 'admin' | 'SUPER_ADMIN';
   isActive: boolean;
   isTestUser?: boolean;
   accountStatus?: 'active' | 'suspended' | 'terminated';

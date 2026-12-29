@@ -150,8 +150,15 @@ export async function dbCheckSchemaReady(sql: SqlDriver): Promise<{
 
 function mapUserRow(r: Record<string, any>): StoredUser {
   const rawRole = String(r.role || 'artist').trim();
+  const roleUpper = rawRole.toUpperCase();
   const normalizedRole: StoredUser['role'] =
-    rawRole.toUpperCase() === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : (rawRole as StoredUser['role']);
+    roleUpper === 'SUPER_ADMIN'
+      ? 'SUPER_ADMIN'
+      : roleUpper === 'LABEL'
+        ? 'LABEL'
+        : roleUpper === 'ARTIST' && rawRole === 'ARTIST'
+          ? 'ARTIST'
+          : (rawRole as StoredUser['role']);
   return {
     id: r.id,
     email: r.email,

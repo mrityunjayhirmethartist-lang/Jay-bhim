@@ -12,7 +12,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from '../../context/RouterContext';
 import { apiUrl } from '../../utils/api';
-import { deriveArtistAccessState, isPrivilegedUser } from '../../utils/artistAccess';
+import { deriveArtistAccessState, getPortalBasePath, isPrivilegedUser } from '../../utils/artistAccess';
 
 interface ActiveTemplateMeta {
   id: string;
@@ -183,7 +183,7 @@ export const AgreementApprovalPopup: React.FC = () => {
       setSuccessMsg('Signed Distribution Agreement uploaded! Redirecting to review status...');
       setSelectedFile(null);
       await refreshSession();
-      navigate('/dashboard/approval-pending', { replace: true });
+      navigate(`${getPortalBasePath(user)}/approval-pending`, { replace: true });
     } catch {
       setError('Network error while uploading your signed Distribution Agreement.');
     } finally {

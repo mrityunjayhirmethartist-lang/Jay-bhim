@@ -5,7 +5,9 @@ import { useTheme } from '../../context/ThemeContext';
 import { ArtistNotificationPopup } from './ArtistNotificationPopup';
 import { AgreementApprovalPopup } from './AgreementApprovalPopup';
 import { BrandLogo } from '../common/BrandLogo';
+import { LabelLayout } from '../label/LabelLayout';
 import {
+  Building2,
   LayoutDashboard,
   Tag,
   User as UserIcon,
@@ -124,6 +126,11 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, titl
 
   const unreadNotifsCount = notifications.filter(n => !n.read_at).length;
 
+  // Reuse all existing Artist Dashboard pages seamlessly inside LabelLayout when accessed under /label/*
+  if (path === '/label' || path.startsWith('/label/')) {
+    return <LabelLayout title={title}>{children}</LabelLayout>;
+  }
+
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-100 flex flex-col font-sans dashboard-root transition-colors duration-200">
       {/* 48-Hour Active Decision Popup */}
@@ -163,6 +170,17 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children, titl
 
         {/* Right actions: Public Site Link, Theme Toggle, Admin Desk, Notifications, User Menu */}
         <div className="flex items-center gap-2.5 sm:gap-3">
+          {isPrivilegedUser(user) && (
+            <button
+              onClick={() => navigate('/label')}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-300 hover:text-white bg-blue-950/50 border border-blue-800/70 hover:bg-blue-900/50 rounded-lg transition-colors"
+              title="Open Label Dashboard"
+            >
+              <Building2 className="w-3.5 h-3.5 text-blue-400" />
+              <span>Label Portal</span>
+            </button>
+          )}
+
           <button
             onClick={() => navigate('/')}
             className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 text-xs text-slate-300 hover:text-white bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-lg transition-colors"

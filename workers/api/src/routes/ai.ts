@@ -1080,7 +1080,7 @@ aiRoutes.post('/api/super-admin/ai-automation/campaigns/ai-draft', requireSuperA
         c.env,
         sql,
         {
-          model: settings.aiBehaviour.activeModel || 'gemini-2.5-flash',
+          model: settings.aiBehaviour.activeModel || 'gemini-3.5-flash-lite',
           prompt: `Create a high-trust promotional email draft for Naadferry Music Distribution (segment: ${body.audienceSegment || 'all_eligible'}). Topic: ${cleanTopic}. Return ONLY valid JSON: { "subject": string, "headline": string, "preheader": string, "categoryLabel": string, "bodyText": string, "ctaLabel": string }.`,
           feature: 'promo_campaign_draft',
           actorEmail: admin.email

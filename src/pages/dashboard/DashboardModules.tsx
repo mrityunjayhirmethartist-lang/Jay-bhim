@@ -12,12 +12,14 @@ import {
 } from '../../data/pricingData';
 import { ARTIST_DASHBOARD_CONTACTS } from '../../data/emailDirectory';
 import { apiUrl, parseJsonSafe, formatNetworkError } from '../../utils/api';
+import { getPortalBasePath, isLabelAccount, isPrivilegedUser } from '../../utils/artistAccess';
 import {
   buildReportAuthHeaders,
   downloadSpreadsheetReport,
   type SpreadsheetFormat
 } from '../../utils/reportDownload';
 import { AdminReleaseManagement } from '../../components/admin/AdminReleaseManagement';
+import { LabelInvitationsBanner } from '../../components/dashboard/LabelInvitationsBanner';
 import {
   Tag,
   Plus,
@@ -120,6 +122,8 @@ export const MyLabelsPage: React.FC = () => {
           </div>
         </div>
 
+        <LabelInvitationsBanner />
+
         {/* Create Label Input */}
         <div className="p-5 rounded-2xl bg-[#090e1a] border border-slate-800">
           <form onSubmit={handleCreate} className="flex gap-3">
@@ -188,10 +192,16 @@ export const ProfilePage: React.FC = () => {
   const { user, token, refreshSession } = useAuth();
   const { navigate } = useRouter();
 
+  const portalBase = getPortalBasePath(user);
+  const lockedArtistType: 'Individual Artist' | 'Label' = isLabelAccount(user) ? 'Label' : 'Individual Artist';
+  const accountTypeLocked = !isPrivilegedUser(user);
+
   // Artist Onboarding Profile State (11 required + 3 optional)
   const [legalName, setLegalName] = useState(user?.fullName || '');
   const [displayName, setDisplayName] = useState(user?.fullName || '');
-  const [artistType, setArtistType] = useState<'Individual Artist' | 'Label' | ''>('');
+  const [artistType, setArtistType] = useState<'Individual Artist' | 'Label' | ''>(
+    accountTypeLocked ? lockedArtistType : ''
+  );
   const [country, setCountry] = useState(user?.country || '');
   const [stateRegion, setStateRegion] = useState('');
   const [city, setCity] = useState('');
@@ -268,7 +278,7 @@ export const ProfilePage: React.FC = () => {
                       : rawStatus;
         setLegalName(ap.legalName || user?.fullName || '');
         setDisplayName(ap.displayName || ap.stageName || user?.fullName || '');
-        setArtistType(ap.artistType || '');
+        setArtistType(accountTypeLocked ? lockedArtistType : (ap.artistType || ''));
         setCountry(ap.country || user?.country || '');
         setStateRegion(ap.stateRegion || '');
         setCity(ap.city || '');
@@ -456,7 +466,7 @@ export const ProfilePage: React.FC = () => {
       });
       await refreshSession();
       await loadArtistOnboardingData();
-      navigate('/dashboard/approval-pending');
+      navigate(`${portalBase}/approval-pending`);
     } catch {
       setProfileFeedback({ type: 'err', text: 'Network error submitting Artist Profile.' });
     } finally {
@@ -616,7 +626,7 @@ export const ProfilePage: React.FC = () => {
               </span>
               <button
                 type="button"
-                onClick={() => navigate('/dashboard/approval-pending')}
+                onClick={() => navigate(`${portalBase}/approval-pending`)}
                 className="px-3 py-1.5 rounded-lg bg-blue-600/30 border border-blue-400/40 text-blue-100 font-semibold whitespace-nowrap"
               >
                 View Approval Status
@@ -688,14 +698,20 @@ export const ProfilePage: React.FC = () => {
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">Account Type *</label>
               <select
-                value={artistType}
+                value={accountTypeLocked ? lockedArtistType : artistType}
                 onChange={e => setArtistType(e.target.value as any)}
-                className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white"
+                disabled={accountTypeLocked}
+                className="w-full px-3 py-2 bg-slate-900 border border-slate-800 rounded-lg text-xs text-white disabled:opacity-70 disabled:cursor-not-allowed"
               >
                 <option value="">Select Individual Artist or Label</option>
                 <option value="Individual Artist">Individual Artist</option>
                 <option value="Label">Label</option>
               </select>
+              {accountTypeLocked && (
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Locked after signup. Contact Support / Super Admin approval to change account type.
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">Primary Genre / Music Category *</label>

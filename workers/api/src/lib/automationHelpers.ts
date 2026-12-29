@@ -35,7 +35,7 @@ export interface AiAutomationSettings {
   aiBehaviour: {
     aiMasterPaused: boolean;
     aiEnabled: boolean;
-    activeModel: 'gemini-4-hydrogen' | 'gemini-3.8-flash' | 'gemini-2.5-flash';
+    activeModel: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite' | 'gemini-helium';
     temperature: number;
     responseTone: 'professional' | 'concise' | 'warm';
     systemGuidance: string;
@@ -105,7 +105,7 @@ export const DEFAULT_AI_AUTOMATION_SETTINGS: AiAutomationSettings = {
   aiBehaviour: {
     aiMasterPaused: false,
     aiEnabled: true,
-    activeModel: 'gemini-2.5-flash',
+    activeModel: 'gemini-3.5-flash-lite',
     temperature: 0.3,
     responseTone: 'professional',
     systemGuidance:
@@ -145,7 +145,7 @@ export const DEFAULT_AI_AUTOMATION_SETTINGS: AiAutomationSettings = {
     failureRatePauseThresholdPct: 40
   },
   apiIntegrations: {
-    geminiPreferredModel: 'gemini-2.5-flash',
+    geminiPreferredModel: 'gemini-3.5-flash-lite',
     appsScriptRelayTimeoutMs: 15000
   },
   accountManagement: {
@@ -179,7 +179,7 @@ export function mergeAiServiceSettings(stored?: Partial<ExtendedAiSettings> | nu
     autoApproveThreshold: stored?.autoApproveThreshold ?? 22,
     autoRejectThreshold: stored?.autoRejectThreshold ?? 80,
     acoustIdThreshold: stored?.acoustIdThreshold ?? 0.72,
-    geminiModel: stored?.geminiModel || stored?.activeModel || 'gemini-2.5-flash',
+    geminiModel: stored?.geminiModel || stored?.activeModel || 'gemini-3.5-flash-lite',
     maxRetries: stored?.maxRetries ?? 3,
     aiReviewEnabled: stored?.aiReviewEnabled ?? stored?.aiAutoReviewEnabled ?? true,
     geminiAnalysisEnabled: stored?.geminiAnalysisEnabled ?? true,
@@ -193,7 +193,7 @@ export function mergeAiServiceSettings(stored?: Partial<ExtendedAiSettings> | nu
     confidenceThreshold: stored?.confidenceThreshold ?? 78,
     maxAudioFileSizeMB: stored?.maxAudioFileSizeMB ?? 150,
     jobConcurrency: stored?.jobConcurrency ?? 2,
-    activeModel: stored?.activeModel || stored?.geminiModel || 'gemini-2.5-flash'
+    activeModel: stored?.activeModel || stored?.geminiModel || 'gemini-3.5-flash-lite'
   };
 }
 
